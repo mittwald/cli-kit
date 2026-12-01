@@ -29,29 +29,44 @@ type Theme struct {
 	// TitleBar is the line at the top of the screen.
 	TitleBar theme.Style
 	// Bar is the title bar of a panel or a dialog; Badge the title on it
-	// while it has the focus, BadgeBlurred without.
+	// while it has the focus, BadgeBlurred without. DialogTitle is the
+	// title of a dialog or a menu, set apart from the selection inside it.
 	Bar          theme.Style
 	Badge        theme.Style
 	BadgeBlurred theme.Style
+	DialogTitle  theme.Style
 	// Header is the header row of a table.
 	Header theme.Style
 	// Cursor is the row under the cursor of a focused list; Cursor
-	// without focus, CursorBlurred. Give Cursor a background rather than
-	// reverse video: text drawn on it keeps its color, in a shade that
-	// reads on that background.
+	// without focus, CursorBlurred, a quieter background. Give them a
+	// background rather than reverse video or an underline: text drawn on
+	// it keeps its color, in a shade that reads on that background.
 	Cursor        theme.Style
 	CursorBlurred theme.Style
-	// Marked is a row marked for a bulk action, and the mark in front of
-	// it.
+	// Marked is the background of a row marked for a bulk action, under
+	// the colors of its cells; Mark the check mark in front of it, which
+	// stands out.
 	Marked theme.Style
-	// Key is a key in the legend and the help, KeyHelp what it does.
+	Mark   theme.Style
+	// CursorMarked is the background of a marked row under the cursor:
+	// between Marked and Cursor.
+	CursorMarked theme.Style
+
+	// Key is a key in the legend and the help, quiet, and KeyHelp what it
+	// does, in color: the eye finds the command first. KeySep is the
+	// bar between the keys of one action.
 	Key     theme.Style
 	KeyHelp theme.Style
+	KeySep  theme.Style
+	// Separator is a separator between items of a line, such as the
+	// middle dot between the keys of the legend.
+	Separator theme.Style
 	// Accent marks something worth noticing, such as the active tab.
 	Accent theme.Style
 	// Match is the part of a row a filter matched.
 	Match theme.Style
-	// Field is a text field, FieldFocused one that has the focus.
+	// Field is a text field, a filled row; FieldFocused one that has the
+	// focus.
 	Field        theme.Style
 	FieldFocused theme.Style
 	// On and Off are the two states of a switch.
@@ -86,14 +101,14 @@ var Schemes = map[theme.Scheme]Scheme{
 	theme.SchemeDefault: {
 		Dark: build(palette{
 			text: "#D0D0D8", muted: "#8C8AA0", border: "#4E4E62",
-			titleBar: "#16161E", bar: "#262633", dialog: "#1E1E28", status: "#1E1E28", cursor: "#3A3A52",
+			titleBar: "#16161E", bar: "#262633", dialog: "#1E1E28", status: "#1E1E28", cursor: "#444470", marked: "#5462C4",
 			badge: "#4B38E8", badgeText: "#FFFFFF", badgeBlurred: "#3A3A52",
 			accent: "#E7A086", key: "#9C94FF",
 			info: "#5FAFD7", success: "#5ECC96", warning: "#F0BE64", error: "#F06276",
 		}),
 		Light: build(palette{
 			text: "#22262E", muted: "#6A7080", border: "#C4C8D0",
-			titleBar: "#DCDFE6", bar: "#E6E8EE", dialog: "#F2F3F6", status: "#E6E8EE", cursor: "#D4D0F6",
+			titleBar: "#DCDFE6", bar: "#E6E8EE", dialog: "#F2F3F6", status: "#E6E8EE", cursor: "#C4BCF6", marked: "#B8CCFF",
 			badge: "#4B38E8", badgeText: "#FFFFFF", badgeBlurred: "#C4C8D0",
 			accent: "#B0502E", key: "#4B38E8",
 			info: "#1F5F99", success: "#2E7D32", warning: "#A66B00", error: "#C0392B",
@@ -102,14 +117,14 @@ var Schemes = map[theme.Scheme]Scheme{
 	theme.SchemeMuted: {
 		Dark: build(palette{
 			text: "#E4E7EC", muted: "#7A8290", border: "#4A5160",
-			titleBar: "#1A1D23", bar: "#2C3038", dialog: "#23272E", status: "#23272E", cursor: "#3A404C",
+			titleBar: "#1A1D23", bar: "#2C3038", dialog: "#23272E", status: "#23272E", cursor: "#3E5470", marked: "#3F6FA8",
 			badge: "#4C8DB8", badgeText: "#F2F8FC", badgeBlurred: "#4A5160",
 			accent: "#A99BE0", key: "#7FC4EA",
 			info: "#7FB2D6", success: "#6CBF83", warning: "#E6B85C", error: "#E07A7A",
 		}),
 		Light: build(palette{
 			text: "#333333", muted: "#8A9099", border: "#C9CDD3",
-			titleBar: "#DFE3E8", bar: "#E9EBEF", dialog: "#F4F5F7", status: "#E9EBEF", cursor: "#D6DEE8",
+			titleBar: "#DFE3E8", bar: "#E9EBEF", dialog: "#F4F5F7", status: "#E9EBEF", cursor: "#BFD0E4", marked: "#BCD4F2",
 			badge: "#3B6E91", badgeText: "#FFFFFF", badgeBlurred: "#C9CDD3",
 			accent: "#5B4BA8", key: "#2A6496",
 			info: "#3B6E91", success: "#2F7A45", warning: "#9A6E14", error: "#A33A3A",
@@ -118,14 +133,14 @@ var Schemes = map[theme.Scheme]Scheme{
 	theme.SchemeDeep: {
 		Dark: build(palette{
 			text: "#DCEAF4", muted: "#6B7484", border: "#2E333C",
-			titleBar: "#0C1A26", bar: "#102434", dialog: "#0F1C28", status: "#102434", cursor: "#1D3B53",
+			titleBar: "#0C1A26", bar: "#102434", dialog: "#0F1C28", status: "#102434", cursor: "#24507A", marked: "#2A74B8",
 			badge: "#8FD0F2", badgeText: "#102434", badgeBlurred: "#2E333C",
 			accent: "#F2BD55", key: "#8FD0F2",
 			info: "#8FD0F2", success: "#77C26E", warning: "#F2BD55", error: "#E06C6C",
 		}),
 		Light: build(palette{
 			text: "#202020", muted: "#6B7484", border: "#B8C2CE",
-			titleBar: "#C9D6E2", bar: "#D3DEE8", dialog: "#E6EDF3", status: "#D3DEE8", cursor: "#B9CCDD",
+			titleBar: "#C9D6E2", bar: "#D3DEE8", dialog: "#E6EDF3", status: "#D3DEE8", cursor: "#A2BFDA", marked: "#A8CCEE",
 			badge: "#1D3B53", badgeText: "#FFFFFF", badgeBlurred: "#B8C2CE",
 			accent: "#7A4A00", key: "#1D4F7A",
 			info: "#1D4F7A", success: "#1C4A29", warning: "#5E4512", error: "#6E1C1C",
@@ -134,14 +149,14 @@ var Schemes = map[theme.Scheme]Scheme{
 	theme.SchemePastel: {
 		Dark: build(palette{
 			text: "#E0E0E0", muted: "#8A8F98", border: "#4A4E58",
-			titleBar: "#2A2D34", bar: "#3A3E46", dialog: "#30333A", status: "#30333A", cursor: "#4A4F5A",
+			titleBar: "#2A2D34", bar: "#3A3E46", dialog: "#30333A", status: "#30333A", cursor: "#556078", marked: "#5C78B0",
 			badge: "#B4D8F0", badgeText: "#0D2638", badgeBlurred: "#5A5F6A",
 			accent: "#F0B27A", key: "#BBA8F0",
 			info: "#B4D8F0", success: "#B8E6C2", warning: "#F6D58E", error: "#F4B4B4",
 		}),
 		Light: build(palette{
 			text: "#22262E", muted: "#6A7080", border: "#D3D8E0",
-			titleBar: "#E3F0F9", bar: "#ECEFF3", dialog: "#F7F8FA", status: "#ECEFF3", cursor: "#DCE6F5",
+			titleBar: "#E3F0F9", bar: "#ECEFF3", dialog: "#F7F8FA", status: "#ECEFF3", cursor: "#C4D6F0", marked: "#BCD4F6",
 			badge: "#B4D8F0", badgeText: "#0D2638", badgeBlurred: "#D3D8E0",
 			accent: "#8A2A00", key: "#5B2A9A",
 			info: "#1F6FA8", success: "#2E7D3E", warning: "#9A6A00", error: "#B03030",
@@ -157,11 +172,12 @@ var PlainTheme = Theme{
 	Title:         theme.Bold,
 	Badge:         theme.Join(theme.Bold, theme.Reverse),
 	BadgeBlurred:  theme.Bold,
+	DialogTitle:   theme.Join(theme.Bold, theme.Reverse),
 	Header:        theme.Bold,
 	Cursor:        theme.Reverse,
-	CursorBlurred: theme.Underline,
+	CursorBlurred: theme.Bold,
 	Marked:        theme.Bold,
-	Key:           theme.Bold,
+	KeyHelp:       theme.Bold,
 	Accent:        theme.Bold,
 	Match:         theme.Underline,
 	Field:         theme.Underline,
@@ -192,10 +208,10 @@ func DefaultTheme() Theme { return ThemeOf(theme.SchemeDefault) }
 
 // palette is the colors a built-in theme is built from, each "#rrggbb".
 type palette struct {
-	text, muted, border                         string
-	titleBar, bar, dialog, status, cursor       string
-	badge, badgeText, badgeBlurred, accent, key string
-	info, success, warning, error               string
+	text, muted, border                           string
+	titleBar, bar, dialog, status, cursor, marked string
+	badge, badgeText, badgeBlurred, accent, key   string
+	info, success, warning, error                 string
 }
 
 func build(p palette) Theme {
@@ -211,16 +227,21 @@ func build(p palette) Theme {
 		Bar:           theme.Join(bg(p.bar), fg(p.text)),
 		Badge:         theme.Join(theme.Bold, bg(p.badge), fg(p.badgeText)),
 		BadgeBlurred:  theme.Join(theme.Bold, bg(p.badgeBlurred), fg(p.text)),
+		DialogTitle:   theme.Join(theme.Bold, bg(p.text), fg(p.titleBar)),
 		Header:        theme.Join(theme.Bold, fg(p.text)),
 		Cursor:        theme.Join(bg(p.cursor), fg(p.text)),
-		CursorBlurred: theme.Underline,
-		Marked:        fg(p.accent),
-		Key:           theme.Join(theme.Bold, fg(p.key)),
-		KeyHelp:       fg(p.muted),
+		CursorBlurred: theme.Join(bg(p.bar), fg(p.text)),
+		Marked:        bg(p.marked),
+		Mark:          theme.Join(theme.Bold, fg(markColor(p))),
+		CursorMarked:  bg(mixHex(p.marked, p.cursor, 0.5)),
+		Key:           fg(p.muted),
+		KeyHelp:       fg(p.key),
+		KeySep:        fg(mixHex(p.border, p.muted, 0.25)),
+		Separator:     fg(mixHex(p.border, p.muted, 0.85)),
 		Accent:        fg(p.accent),
-		Match:         theme.Join(theme.Underline, fg(p.accent)),
-		Field:         theme.Underline,
-		FieldFocused:  theme.Join(theme.Underline, theme.Bold),
+		Match:         theme.Join(theme.Bold, fg(p.accent)),
+		Field:         theme.Join(bg(p.bar), fg(p.text)),
+		FieldFocused:  theme.Join(bg(p.cursor), fg(p.text)),
 		On:            theme.Join(theme.Bold, fg(p.success)),
 		Off:           fg(p.muted),
 		Info:          fg(p.info),
@@ -232,6 +253,39 @@ func build(p palette) Theme {
 		StatusBar:     theme.Join(bg(p.status), fg(p.text)),
 		Dialog:        theme.Join(bg(p.dialog), fg(p.text)),
 	}
+}
+
+// mixHex is a moved the fraction t of the way to b, both "#rrggbb".
+func mixHex(a, b string, t float64) string {
+	m := mix(hexRGB(a), hexRGB(b), t)
+	return "#" + strconv.FormatUint(uint64(m.r)<<16|uint64(m.g)<<8|uint64(m.b)|1<<24, 16)[1:]
+}
+
+// markColor is the check mark in front of a marked row: white on a dark
+// background, near black on a light one.
+func markColor(p palette) string {
+	if light(p) {
+		return "#1A1A24"
+	}
+	return "#FFFFFF"
+}
+
+// light reports whether p is a theme for a light background.
+func light(p palette) bool { return luminance(hexRGB(p.titleBar)) > 0.18 }
+
+// hexRGB is "#rrggbb" as a color.
+func hexRGB(hex string) rgb {
+	if len(hex) != 7 || hex[0] != '#' {
+		panic("tui: bad color " + hex)
+	}
+	ch := func(i int) uint8 {
+		v, err := strconv.ParseUint(hex[i:i+2], 16, 8)
+		if err != nil {
+			panic("tui: bad color " + hex)
+		}
+		return uint8(v)
+	}
+	return rgb{ch(1), ch(3), ch(5)}
 }
 
 // hexColor is the SGR of "#rrggbb" as a 24-bit color, the foreground with

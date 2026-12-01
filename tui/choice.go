@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"strings"
+
 	"github.com/mittwald/cli-kit/term"
 	"github.com/mittwald/cli-kit/theme"
 )
@@ -13,6 +15,9 @@ type Toggle struct {
 	isSwitch bool
 	disabled bool
 	keymap   *Keymap
+	// width is the width the label of a switch is padded to, so the
+	// switches of a form line up.
+	width int
 
 	// OnChange is called with the new value after every flip.
 	OnChange func(on bool)
@@ -27,6 +32,9 @@ func NewSwitch(label string, on bool) *Toggle { return newToggle(label, on, true
 func newToggle(label string, on, isSwitch bool) *Toggle {
 	t := &Toggle{label: term.PlainLine(label), on: on, isSwitch: isSwitch, keymap: NewKeymap()}
 	t.keymap.Bind("toggle", t.Flip, "space", "enter")
+	// ← turns it off and → on, as on a switch.
+	t.keymap.Bind("off", func() { t.set(false) }, "left").Hide()
+	t.keymap.Bind("on", func() { t.set(true) }, "right").Hide()
 	return t
 }
 
@@ -44,6 +52,13 @@ func (t *Toggle) SetLabel(label string) { t.label = term.PlainLine(label) }
 
 // SetDisabled keeps the toggle from taking the focus.
 func (t *Toggle) SetDisabled(disabled bool) *Toggle { t.disabled = disabled; return t }
+
+// set turns the toggle on or off, as Flip does, where it is not already.
+func (t *Toggle) set(on bool) {
+	if t.on != on {
+		t.Flip()
+	}
+}
 
 // Flip turns the toggle on or off and calls OnChange.
 func (t *Toggle) Flip() {
@@ -82,11 +97,21 @@ func (t *Toggle) Draw(c Canvas) {
 		label = th.Muted
 	}
 	if t.isSwitch {
-		x := c.Text(0, 0, t.label, label)
+		// The label is a badge that lights up with the focus, as a
+		// button's does, and the state a solid badge beside it.
+		badge := th.BadgeBlurred
+		switch {
+		case t.disabled:
+			badge = th.Muted
+		case c.Focused(t):
+			badge = th.Badge
+		}
+		pad := strings.Repeat(" ", max(t.width-textWidth(t.label), 0))
+		x := c.Text(0, 0, " "+t.label+pad+" ", badge)
 		if t.on {
-			c.Text(x+1, 0, " ON ", theme.Join(th.On, theme.Reverse))
+			c.Text(x, 0, " ON ", Solid(th.On))
 		} else {
-			c.Text(x+1, 0, " OFF ", th.Off)
+			c.Text(x, 0, " OFF ", Solid(th.Off))
 		}
 		return
 	}
@@ -98,9 +123,9 @@ func (t *Toggle) Draw(c Canvas) {
 	c.Text(x+1, 0, t.label, label)
 }
 
-// Size is the width of the label and the box, and one line.
+// Size is the width of the label and the box or the state, and one line.
 func (t *Toggle) Size(width, _ int) (int, int) {
-	return min(textWidth(t.label)+6, width), 1
+	return min(max(textWidth(t.label), t.width)+7, width), 1
 }
 
 // choices is what RadioGroup and CheckList share: options, a cursor and a
@@ -113,14 +138,17 @@ type choices struct {
 	horizontal bool
 	disabled   bool
 	keymap     *Keymap
+	// mark is the width of the mark in front of each option, "(●)" or
+	// "[x]".
+	mark int
 }
 
-func newChoices(options []string) choices {
+func newChoices(options []string, mark int) choices {
 	clean := make([]string, len(options))
 	for i, o := range options {
 		clean[i] = term.PlainLine(o)
 	}
-	return choices{options: clean, keymap: NewKeymap()}
+	return choices{options: clean, keymap: NewKeymap(), mark: mark}
 }
 
 func (c *choices) move(n int) {
@@ -150,7 +178,7 @@ func (c *choices) draw(cv Canvas, focused bool, mark func(i int) (string, theme.
 		span := func(from int) int {
 			w := 0
 			for _, o := range c.options[from : c.cursor+1] {
-				w += textWidth(o) + 6
+				w += textWidth(o) + c.mark + 3
 			}
 			return w - 2
 		}
@@ -198,13 +226,13 @@ func (c *choices) size(width, height int) (int, int) {
 	if c.horizontal {
 		w := 0
 		for _, o := range c.options {
-			w += textWidth(o) + 6
+			w += textWidth(o) + c.mark + 3
 		}
 		return min(w, width), 1
 	}
 	w := 0
 	for _, o := range c.options {
-		w = max(w, textWidth(o)+6)
+		w = max(w, textWidth(o)+c.mark+3)
 	}
 	return min(w, width), min(len(c.options), height)
 }
@@ -216,7 +244,7 @@ func (c *choices) click(m Mouse) (int, bool) {
 	if c.horizontal {
 		x := 0
 		for i := c.top; i < len(c.options); i++ {
-			x += textWidth(c.options[i]) + 6
+			x += textWidth(c.options[i]) + c.mark + 3
 			if m.X < x {
 				return i, true
 			}
@@ -240,7 +268,7 @@ type RadioGroup struct {
 // NewRadioGroup returns a radio group with the option of index selected
 // chosen; -1 for none.
 func NewRadioGroup(options []string, selected int) *RadioGroup {
-	r := &RadioGroup{choices: newChoices(options), selected: selected}
+	r := &RadioGroup{choices: newChoices(options, 3), selected: selected}
 	r.cursor = max(selected, 0)
 	r.bindMoves()
 	r.keymap.Bind("choose", func() { r.Select(r.cursor) }, "space", "enter").InGroup("Choice")
@@ -304,7 +332,7 @@ func (r *RadioGroup) Draw(c Canvas) {
 	th := c.Theme()
 	r.draw(c, c.Focused(r), func(i int) (string, theme.Style) {
 		if i == r.selected {
-			return "(•)", th.On
+			return "(●)", th.On
 		}
 		return "( )", th.Off
 	})
@@ -326,7 +354,7 @@ type CheckList struct {
 
 // NewCheckList returns a check list with nothing checked.
 func NewCheckList(options []string) *CheckList {
-	l := &CheckList{choices: newChoices(options), checked: make([]bool, len(options))}
+	l := &CheckList{choices: newChoices(options, 3), checked: make([]bool, len(options))}
 	l.bindMoves()
 	l.keymap.Bind("check", func() { l.Toggle(l.cursor) }, "space", "enter").InGroup("Choice")
 	l.keymap.Bind("all", func() { l.setAll(true) }, "a").InGroup("Choice")
@@ -418,11 +446,15 @@ func (l *CheckList) Draw(c Canvas) {
 // Size is the options laid out.
 func (l *CheckList) Size(width, height int) (int, int) { return l.size(width, height) }
 
-// Button does something when pressed with Enter, Space or a click.
+// Button does something when pressed with Enter, Space or a click. The
+// arrow keys move the focus to the widget before or after it.
 type Button struct {
 	label    string
 	disabled bool
 	keymap   *Keymap
+	// app is the application the button was last drawn in, which moves
+	// the focus for the arrow keys.
+	app *App
 
 	// OnPress is called when the button is pressed.
 	OnPress func()
@@ -432,6 +464,11 @@ type Button struct {
 func NewButton(label string, onPress func()) *Button {
 	b := &Button{label: term.PlainLine(label), OnPress: onPress, keymap: NewKeymap()}
 	b.keymap.Bind("press", b.Press, "enter", "space")
+	// The arrows move to the button or field before or after, as Tab and
+	// Shift-Tab do.
+	moves := func() bool { return b.app != nil }
+	b.keymap.Bind("move", func() { b.app.FocusNext(-1) }, "left", "up").When(moves).Hide()
+	b.keymap.Bind("move", func() { b.app.FocusNext(1) }, "right", "down").When(moves).Hide()
 	return b
 }
 
@@ -471,6 +508,7 @@ func (b *Button) HandleMouse(m Mouse) bool {
 
 // Draw draws the button.
 func (b *Button) Draw(c Canvas) {
+	b.app = c.App()
 	th := c.Theme()
 	style := th.BadgeBlurred
 	switch {

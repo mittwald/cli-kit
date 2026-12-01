@@ -114,6 +114,9 @@ func WithoutHelp() Option { return func(a *App) { a.noHelp = true } }
 // goroutine that runs it. Work that blocks, such as a request, goes through
 // [App.Go]; other goroutines reach the application through [App.Post].
 type App struct {
+	// column is where the text after a title starts, the second column of
+	// the table on the screen, as the last frame found it; -1 for none.
+	column int
 	root   *layer
 	layers []*layer
 	keymap *Keymap
@@ -153,6 +156,7 @@ type App struct {
 // New returns an application that shows root.
 func New(root Widget, opts ...Option) *App {
 	a := &App{
+		column:  -1,
 		root:    &layer{w: root},
 		keymap:  NewKeymap(),
 		theme:   DefaultTheme(),
@@ -693,9 +697,25 @@ func layerRect(l *layer, w, h int) (x, y, lw, lh int) {
 
 // render draws a frame of the whole application.
 func (a *App) render(w, h int) (*buffer, *frame) {
+	buf, f := a.renderOnce(w, h)
+	if f.column < 0 {
+		// Without a table, the titles line up with the first panel's.
+		f.column = f.titleColumn
+	}
+	if f.column != a.column {
+		// The titles are drawn before the table that says where its
+		// second column starts: once more, now that it is known.
+		a.column = f.column
+		buf, f = a.renderOnce(w, h)
+	}
+	return buf, f
+}
+
+// renderOnce draws a frame, its titles aligned to the column of the last.
+func (a *App) renderOnce(w, h int) (*buffer, *frame) {
 	buf := newBuffer(w, h)
 	path := a.focusPath()
-	f := &frame{buf: buf, theme: a.theme, cursorX: -1, cursorY: -1}
+	f := &frame{buf: buf, theme: a.theme, cursorX: -1, cursorY: -1, align: a.column, column: -1, titleColumn: -1, base: true}
 	f.focusPath = path
 	f.focus = path[len(path)-1]
 	f.app = a
@@ -705,6 +725,7 @@ func (a *App) render(w, h int) (*buffer, *frame) {
 			app.Draw(l.w)
 			continue
 		}
+		f.base = false
 		x, y, lw, lh := layerRect(l, w, h)
 		c := app.Sub(x, y, lw, lh).WithStyle(a.theme.Dialog)
 		c.Fill("")

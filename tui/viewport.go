@@ -31,6 +31,8 @@ type Viewport struct {
 	atBottom bool
 	keymap   *Keymap
 	disabled bool
+	// track draws the track of the scroll bar where all lines fit.
+	track bool
 	// pending are the scrolls asked for since the lines changed, done in
 	// order at the next draw, once the lines are laid out.
 	pending []func()
@@ -95,6 +97,10 @@ func (v *Viewport) SetFollow(follow bool) *Viewport {
 	v.follow, v.atBottom = follow, follow
 	return v
 }
+
+// SetTrack draws the track of the scroll bar even where all lines fit, so
+// the right edge always shows a line, as a VRule beside it does.
+func (v *Viewport) SetTrack(on bool) *Viewport { v.track = on; return v }
 
 // SetDisabled keeps the viewport from taking the focus, for text that is
 // only shown.
@@ -315,7 +321,11 @@ func (v *Viewport) Draw(c Canvas) {
 		}
 		c.Line(0, y, l)
 	}
-	c.Sub(0, 0, c.Width(), height).VScrollbar(c.Width()-1, v.top, v.height, len(v.wrapped))
+	bar := c.Sub(0, 0, c.Width(), height)
+	if v.track && len(v.wrapped) <= v.height {
+		bar.Sub(c.Width()-1, 0, 1, height).Draw(VRule{})
+	}
+	bar.VScrollbar(c.Width()-1, v.top, v.height, len(v.wrapped))
 	if v.searching {
 		x := c.Text(0, height, "/", th.Key)
 		drawLine(c, x, height, v.query, &v.queryFirst, "", c.Focused(v))

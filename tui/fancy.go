@@ -262,3 +262,23 @@ func animating(root Widget) bool {
 	}
 	return false
 }
+
+// Scale is the color at t, from 0 to 1, of a scale that runs evenly
+// through the foreground colors of stops, such as from Success through
+// Warning to Error for the age of a ticket. Stops that set no color of the
+// 256-color palette or a true color are left out; with none left, Scale
+// is the first stop, or nothing.
+func Scale(t float64, stops ...theme.Style) theme.Style {
+	cs := stopColors(stops)
+	switch {
+	case len(cs) == 0 && len(stops) > 0:
+		return stops[0]
+	case len(cs) == 0:
+		return ""
+	case len(cs) == 1:
+		return paint(cs[0], false)
+	}
+	t = min(max(t, 0), 1) * float64(len(cs)-1)
+	i := min(int(t), len(cs)-2)
+	return paint(mix(cs[i], cs[i+1], t-float64(i)), false)
+}
