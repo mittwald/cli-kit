@@ -186,6 +186,26 @@ type frame struct {
 	regions []region
 	// readable caches what readable makes of a style.
 	readable map[theme.Style]theme.Style
+	// column is where the second column of the first table with a header
+	// drawn on the bottom layer starts, -1 for none; align is the column
+	// of the last frame, which titles drawn before the table align to.
+	column, align int
+	// titleColumn is where the text after the title of the first panel
+	// drawn on the bottom layer starts, -1 for none: what the titles align
+	// to where there is no table.
+	titleColumn int
+	// base is set while the bottom layer draws.
+	base bool
+}
+
+// alignAt is how far right of x the text after a title starts, the start
+// of the second column of the table on the screen, or 0 where there is
+// none right of x.
+func (c Canvas) alignAt(x int) int {
+	if c.f == nil || !c.f.base || c.f.align <= c.x+x {
+		return 0
+	}
+	return c.f.align - c.x
 }
 
 // region is the rectangle a widget was drawn into.
@@ -202,6 +222,11 @@ type Canvas struct {
 	// base is the style everything drawn in the canvas starts from, such
 	// as the background of a dialog.
 	base theme.Style
+	// under is what a span without a background of its own is drawn on,
+	// such as the row under a cursor: it comes after the span's colors
+	// were made readable, so a row under the cursor or marked keeps the
+	// colors it has without.
+	under theme.Style
 }
 
 // Width is how many cells wide the canvas is.
@@ -220,7 +245,7 @@ func (c Canvas) Theme() Theme { return c.f.theme }
 func (c Canvas) Sub(x, y, w, h int) Canvas {
 	x0, y0 := min(max(x, 0), c.w), min(max(y, 0), c.h)
 	x1, y1 := min(max(x+w, x0), c.w), min(max(y+h, y0), c.h)
-	return Canvas{f: c.f, x: c.x + x0, y: c.y + y0, w: x1 - x0, h: y1 - y0, base: c.base}
+	return Canvas{f: c.f, x: c.x + x0, y: c.y + y0, w: x1 - x0, h: y1 - y0, base: c.base, under: c.under}
 }
 
 // WithStyle returns c with base as the style everything drawn in it starts
@@ -230,20 +255,40 @@ func (c Canvas) WithStyle(base theme.Style) Canvas {
 	return c
 }
 
+// withUnder returns c with under as what spans without a background of
+// their own are drawn on, after their colors were made readable without
+// it.
+func (c Canvas) withUnder(under theme.Style) Canvas {
+	c.under = under
+	return c
+}
+
 // style is s drawn on the base of c, its foreground made readable on its
-// background.
+// background, and on the under of c where s sets no background.
 func (c Canvas) style(s theme.Style) theme.Style {
+	own := s
 	if c.base != "" {
 		s = theme.Join(c.base, s)
 	}
-	if r, ok := c.f.readable[s]; ok {
-		return r
+	r, ok := c.f.readable[s]
+	if !ok {
+		r = readable(s)
+		if c.f.readable == nil {
+			c.f.readable = map[theme.Style]theme.Style{}
+		}
+		c.f.readable[s] = r
 	}
-	r := readable(s)
-	if c.f.readable == nil {
-		c.f.readable = map[theme.Style]theme.Style{}
+	return c.onUnder(own, r)
+}
+
+// onUnder is r, the style of a span drawn as own, on the under of c where
+// own sets no background.
+func (c Canvas) onUnder(own, r theme.Style) theme.Style {
+	if c.under != "" && background(own) == "" {
+		// The under's colors and attributes go beneath those of the
+		// span, its background over all.
+		return theme.Join(c.under, r, background(c.under))
 	}
-	c.f.readable[s] = r
 	return r
 }
 
@@ -253,8 +298,15 @@ func (c Canvas) Text(x, y int, s string, style theme.Style) int {
 	if y < 0 || y >= c.h {
 		return 0
 	}
+	return c.put(x, y, s, c.style(style))
+}
+
+// put draws s at x, y in st, the style as it goes to the terminal.
+func (c Canvas) put(x, y int, s string, st theme.Style) int {
+	if y < 0 || y >= c.h {
+		return 0
+	}
 	used := 0
-	st := c.style(style)
 	for _, g := range graphemes(s) {
 		if g.width == 0 {
 			// A character of no width, such as a zero-width space, takes
@@ -270,6 +322,25 @@ func (c Canvas) Text(x, y int, s string, style theme.Style) int {
 		used += g.width
 	}
 	return used
+}
+
+// bgAt is the background of the cell at x, y as drawn so far.
+func (c Canvas) bgAt(x, y int) theme.Style {
+	if x < 0 || x >= c.w || y < 0 || y >= c.h {
+		return ""
+	}
+	return background(c.f.buf.at(c.x+x, c.y+y).style)
+}
+
+// exact draws s as Text does, in style as given: its foreground is not
+// shaded to read on its background, as a style from keepHue is shaded
+// already.
+func (c Canvas) exact(x, y int, s string, style theme.Style) {
+	st := style
+	if c.base != "" {
+		st = theme.Join(c.base, style)
+	}
+	c.put(x, y, s, c.onUnder(style, st))
 }
 
 // Line draws a line at x, y and returns how many cells it took.
@@ -328,6 +399,12 @@ var (
 // not, unless it has a style of its own; the rest of title follows it, and
 // footer sits on the right of the bar.
 func (c Canvas) Card(title, footer Line, focused bool) Canvas {
+	return c.card(title, footer, focused, false)
+}
+
+// card is Card; with align, the text after the badge starts where the
+// second column of the table on the screen does.
+func (c Canvas) card(title, footer Line, focused, align bool) Canvas {
 	if c.w < 1 || c.h < 1 {
 		return c.Sub(0, 0, 0, 0)
 	}
@@ -344,6 +421,16 @@ func (c Canvas) Card(title, footer Line, focused bool) Canvas {
 			}
 		}
 		head.Text = " " + head.Text + " "
+		if align && c.f.base && c.f.titleColumn < 0 {
+			// Recorded before the padding below, so a page without a
+			// table aligns to its own title, not to an earlier table.
+			c.f.titleColumn = c.x + textWidth(head.Text) + 1
+		}
+		if at := c.alignAt(textWidth(head.Text) + 1); align && at > 0 {
+			// The badge runs to the gap before the second column of the
+			// table, so the text after it starts with that column.
+			head.Text += strings.Repeat(" ", at-1-textWidth(head.Text))
+		}
 		line = Line{head}
 		if len(title) > 1 {
 			line = append(append(line, Span{Text: " "}), title[1:]...)
@@ -436,10 +523,16 @@ func (c Canvas) VScrollbar(x, offset, height, total int) {
 		pos = (c.h - size) * offset / (total - height)
 	}
 	for y := range c.h {
+		// The bar keeps the background beneath it, such as of the row
+		// under a cursor.
+		under := theme.Style("")
+		if x >= 0 && x < c.w {
+			under = background(c.f.buf.at(c.x+x, c.y+y).style)
+		}
 		if y >= pos && y < pos+size {
-			c.Text(x, y, "┃", th.ScrollThumb)
+			c.Text(x, y, "┃", theme.Join(th.ScrollThumb, under))
 		} else {
-			c.Text(x, y, "│", th.Scrollbar)
+			c.Text(x, y, "│", theme.Join(th.Scrollbar, under))
 		}
 	}
 }

@@ -22,6 +22,9 @@ type Form struct {
 	fields  []formField
 	buttons []*Button
 	keymap  *Keymap
+	// app is the application the form was last drawn in, which moves the
+	// focus for the arrow keys.
+	app *App
 
 	// OnSubmit is called on Ctrl-S, and by a button that calls Submit,
 	// when no field reports an error.
@@ -32,6 +35,11 @@ type Form struct {
 func NewForm() *Form {
 	f := &Form{keymap: NewKeymap()}
 	f.keymap.Bind("submit", f.Submit, "ctrl+s").When(func() bool { return f.OnSubmit != nil }).InGroup("Form")
+	// ↑ and ↓ move between the fields where the field has no use for them,
+	// as Tab and Shift-Tab do.
+	moves := func() bool { return f.app != nil }
+	f.keymap.Bind("field", func() { f.app.FocusNext(-1) }, "up").When(moves).Hide().InGroup("Form")
+	f.keymap.Bind("field", func() { f.app.FocusNext(1) }, "down").When(moves).Hide().InGroup("Form")
 	return f
 }
 
@@ -41,13 +49,31 @@ func (f *Form) Keymap() *Keymap { return f.keymap }
 // Add adds a field with its label.
 func (f *Form) Add(label string, w Widget) *Form {
 	f.fields = append(f.fields, formField{label: term.PlainLine(label), w: w})
+	f.alignSwitches()
 	return f
+}
+
+// alignSwitches pads the labels of the switches of the form to the widest,
+// so their states line up.
+func (f *Form) alignSwitches() {
+	var switches []*Toggle
+	width := 0
+	for _, fd := range f.fields {
+		if t, ok := fd.w.(*Toggle); ok && t.isSwitch {
+			switches = append(switches, t)
+			width = max(width, textWidth(t.label))
+		}
+	}
+	for _, t := range switches {
+		t.width = width
+	}
 }
 
 // AddHint adds a field with its label and a muted line under it that says
 // what it takes.
 func (f *Form) AddHint(label string, w Widget, hint string) *Form {
 	f.fields = append(f.fields, formField{label: term.PlainLine(label), w: w, hint: term.PlainLine(hint)})
+	f.alignSwitches()
 	return f
 }
 
@@ -114,6 +140,9 @@ func fieldHeight(fd formField, width, height int) (field, total int) {
 
 // Draw draws the fields, their labels, errors and hints, and the buttons.
 func (f *Form) Draw(c Canvas) {
+	f.app = c.App()
+	// A switch may have a new label since it was added.
+	f.alignSwitches()
 	th := c.Theme()
 	lw := f.labelWidth()
 	x := lw + 2
@@ -153,6 +182,7 @@ func (f *Form) Draw(c Canvas) {
 // Size is the fields with their labels, a blank line between them, and the
 // buttons.
 func (f *Form) Size(width, height int) (int, int) {
+	f.alignSwitches()
 	lw := f.labelWidth()
 	inner := width - lw - 2
 	w, h := 0, 0
@@ -185,7 +215,7 @@ type Dialog struct {
 	title   string
 	body    Widget
 	buttons []*Button
-	footer  string
+	keys    []KeyHint
 	width   int
 }
 
@@ -194,8 +224,9 @@ func NewDialog(title string, body Widget, buttons ...*Button) *Dialog {
 	return &Dialog{title: term.PlainLine(title), body: body, buttons: buttons}
 }
 
-// SetFooter sets the muted text on the bottom edge, such as the keys.
-func (d *Dialog) SetFooter(s string) *Dialog { d.footer = term.PlainLine(s); return d }
+// SetKeys sets the keys shown on the title bar, as the legend shows them:
+// SetKeys(Hint("apply", "ctrl+s"), Hint("cancel", "esc")).
+func (d *Dialog) SetKeys(hints ...KeyHint) *Dialog { d.keys = hints; return d }
 
 // SetWidth sets the width of the dialog in cells, where the body would
 // otherwise decide.
@@ -213,13 +244,10 @@ func (d *Dialog) Children() []Widget {
 // Draw draws the title bar, the body and the buttons, right-aligned.
 func (d *Dialog) Draw(c Canvas) {
 	th := c.Theme()
-	var footer Line
-	if d.footer != "" {
-		footer = Text(d.footer, th.Muted)
-	}
+	footer := Hints(th, d.keys...)
 	// The row under the bar and the one at the bottom stay blank, as the
 	// columns on either side do.
-	inner := c.Card(Line{{Text: d.title}}, footer, true)
+	inner := c.Card(Line{{Text: d.title, Style: th.DialogTitle}}, footer, true)
 	inner = inner.Sub(2, 1, inner.Width()-4, inner.Height()-2)
 	bodyH := inner.Height()
 	if len(d.buttons) > 0 {
@@ -254,9 +282,15 @@ func (d *Dialog) Size(width, height int) (int, int) {
 		x, _ := b.Size(width, 1)
 		bw += x + 2
 	}
-	w = max(w, bw, textWidth(d.title)+4, textWidth(d.footer)+4)
+	// The title bar holds the title as a badge, a gap and the keys, so
+	// the title is never cut.
+	bar := textWidth(d.title) + 2
+	if len(d.keys) > 0 {
+		bar += 3 + Hints(Theme{}, d.keys...).Width()
+	}
+	w = max(w, bw, bar-4)
 	if d.width > 0 {
-		w = d.width - 4
+		w = max(d.width-4, bar-4)
 	}
 	if len(d.buttons) > 0 {
 		h += 2
@@ -271,7 +305,7 @@ func (a *App) Confirm(title, message string, onYes func()) {
 	var outer *Keyed
 	yes := NewButton("Yes", func() { a.Close(outer); onYes() })
 	no := NewButton("No", func() { a.Close(outer) })
-	d := NewDialog(title, body, yes, no).SetFooter("y yes · n no")
+	d := NewDialog(title, body, yes, no).SetKeys(Hint("yes", "y"), Hint("no", "n"))
 	d.width = min(max(textWidth(message)+4, 40), 72)
 	outer = NewKeyed(d)
 	outer.keymap.Bind("yes", yes.Press, "y")
@@ -302,6 +336,7 @@ func (a *App) Choose(title string, options []string, selected int, onChoose func
 	list.SetItems(items)
 	list.SetCursor(selected)
 	panel := NewPanel(title, list)
+	panel.layer = true
 	list.OnSelect = func(o option) {
 		a.Close(panel)
 		onChoose(o.i)
@@ -325,7 +360,7 @@ func (a *App) Prompt(title, label, value string, onSubmit func(text string)) *In
 	}
 	in.OnSubmit = func(string) { submit() }
 	d = NewDialog(title, form, NewButton("OK", submit), NewButton("Cancel", func() { a.Close(d) })).
-		SetFooter("enter ok · esc cancel")
+		SetKeys(Hint("ok", "enter"), Hint("cancel", "esc"))
 	d.width = 64
 	a.Push(d, LayerOptions{Focus: in})
 	return in
@@ -341,7 +376,7 @@ func (a *App) EditText(title, value string, onSave func(text string)) *TextArea 
 	form := NewForm().Add("", &sized{Widget: ta, h: 12})
 	form.OnSubmit = save
 	d = NewDialog(title, form, NewButton("Save", save), NewButton("Cancel", func() { a.Close(d) })).
-		SetFooter("ctrl+s save · esc cancel")
+		SetKeys(Hint("save", "ctrl+s"), Hint("cancel", "esc"))
 	d.width = 72
 	a.Push(d, LayerOptions{Focus: ta})
 	return ta
@@ -400,8 +435,10 @@ func (a *App) Menu(title string, items []MenuItem) {
 	for _, it := range items {
 		w = max(w, textWidth(it.Label)+textWidth(it.Key)+6)
 	}
-	panel := NewPanel(title, m)
-	a.Push(panel, LayerOptions{Width: w + 2, Height: len(items) + 2, Focus: m})
+	// A blank row under the title bar, as a dialog has.
+	panel := NewPanel(title, Pad(m, 1, 0, 0, 0))
+	panel.layer = true
+	a.Push(panel, LayerOptions{Width: w + 2, Height: len(items) + 3, Focus: m})
 }
 
 func (m *menu) step(delta int) {

@@ -131,7 +131,7 @@ func (*Legend) Draw(c Canvas) {
 		shown = append(shown, b)
 	}
 	item := func(b *Binding) Line {
-		return Line{{Text: b.Label(), Style: th.Key}, {Text: " " + b.Help, Style: th.KeyHelp}}
+		return hintLine(th, b.Keys, 2, b.Help)
 	}
 	var tail Line
 	if help != nil {
@@ -139,15 +139,21 @@ func (*Legend) Draw(c Canvas) {
 	}
 	x := 0
 	room := c.Width()
+	gap := textWidth(hintSep)
+	sep := func() {
+		if x > 0 {
+			x += c.Text(x, 0, hintSep, th.Separator)
+		}
+	}
 	for i, b := range shown {
 		l := item(b)
 		need := l.Width()
 		if x > 0 {
-			need += 2
+			need += gap
 		}
 		rest := 0
 		if tail != nil && i < len(shown) {
-			rest = tail.Width() + 2
+			rest = tail.Width() + gap
 		}
 		if x+need+rest > room {
 			if tail != nil {
@@ -155,15 +161,11 @@ func (*Legend) Draw(c Canvas) {
 			}
 			break
 		}
-		if x > 0 {
-			x += 2
-		}
+		sep()
 		x += c.Line(x, 0, l)
 	}
 	if tail != nil {
-		if x > 0 {
-			x += 2
-		}
+		sep()
 		c.Line(x, 0, tail)
 	}
 }
@@ -235,9 +237,35 @@ func (s *StatusBar) Draw(c Canvas) {
 	room := c.Width() - rw - 2
 	if left == nil && s.left != nil {
 		left = append(Line{{Text: " "}}, s.left()...)
+		left = c.tabs(left)
 	}
 	c.Line(0, 0, TruncateLine(left, max(room, 0)))
 }
+
+// tabs is l with each span of a lone Tab widened to the start of the
+// second column of the table on the screen, or two blanks where there is
+// none: the text after it lines up with the table.
+func (c Canvas) tabs(l Line) Line {
+	out := make(Line, 0, len(l))
+	x := 0
+	for _, s := range l {
+		if s.Text == Tab {
+			gap := 2
+			if at := c.alignAt(x + 1); at > 0 {
+				gap = at - x
+			}
+			s.Text = strings.Repeat(" ", gap)
+		}
+		out = append(out, s)
+		x += textWidth(s.Text)
+	}
+	return out
+}
+
+// Tab is the text of a span in the line of a title bar that widens so the
+// text after it lines up with the second column of the table on the
+// screen: Line{{Text: "tool"}, {Text: tui.Tab}, {Text: "page"}}.
+const Tab = "\t"
 
 // Size is one line.
 func (*StatusBar) Size(width, _ int) (int, int) { return width, 1 }
@@ -264,7 +292,7 @@ func newHelp(a *App) *help {
 	keyWidth := 0
 	for _, bs := range groups {
 		for _, b := range bs {
-			keyWidth = max(keyWidth, textWidth(strings.Join(b.Keys, " ")))
+			keyWidth = max(keyWidth, keysLine(b.Keys, -1, "", "", keySep).Width())
 		}
 	}
 	keyWidth = min(keyWidth, 24)
@@ -275,9 +303,10 @@ func newHelp(a *App) *help {
 		}
 		lines = append(lines, Text(g, th.Title))
 		for _, b := range groups[g] {
-			keys := truncate(strings.Join(b.Keys, " "), keyWidth)
-			pad := strings.Repeat(" ", keyWidth-textWidth(keys))
-			lines = append(lines, Line{{Text: "  " + keys + pad + "  ", Style: th.Key}, {Text: b.Help}})
+			keys := TruncateLine(keysLine(b.Keys, -1, th.Key, th.KeySep, keySep), keyWidth)
+			pad := strings.Repeat(" ", keyWidth-keys.Width()+2)
+			line := append(Line{{Text: "  "}}, keys...)
+			lines = append(lines, append(line, Span{Text: pad}, Span{Text: b.Help, Style: th.KeyHelp}))
 		}
 	}
 	h := &help{view: NewViewport()}
@@ -290,7 +319,7 @@ func (h *help) Children() []Widget { return []Widget{h.view} }
 
 func (h *help) Draw(c Canvas) {
 	th := c.Theme()
-	inner := c.Card(Line{{Text: "Keys"}}, Text("esc close", th.Muted), true)
+	inner := c.Card(Line{{Text: "Keys", Style: th.DialogTitle}}, Hints(th, Hint("close", "esc")), true)
 	inner.Sub(2, 1, inner.Width()-2, inner.Height()-1).Draw(h.view)
 }
 

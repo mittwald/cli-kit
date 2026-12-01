@@ -45,6 +45,28 @@ func Badge(s string, style theme.Style) Span {
 	return Span{Text: " " + term.PlainLine(s) + " ", Style: style}
 }
 
+// BadgeWidth is a Badge with s padded to width cells, so badges of
+// different texts line up as one column: BadgeWidth("OPEN", 8, style) is as
+// wide as BadgeWidth("ANSWERED", 8, style). A longer s is cut to width.
+func BadgeWidth(s string, width int, style theme.Style) Span {
+	s = truncate(term.PlainLine(s), width)
+	return Span{Text: " " + s + strings.Repeat(" ", max(width-textWidth(s), 0)) + " ", Style: style}
+}
+
+// Tags is each of texts in its own color, a centered dot in dot between
+// them, such as the labels of a ticket: Tags(labels, func(l string)
+// theme.Style { return theme.Hashed(l, PastelColors) }, th.Muted).
+func Tags(texts []string, color func(text string) theme.Style, dot theme.Style) Line {
+	var l Line
+	for i, t := range texts {
+		if i > 0 {
+			l = append(l, Span{Text: " · ", Style: dot})
+		}
+		l = append(l, Span{Text: term.PlainLine(t), Style: color(t)})
+	}
+	return l
+}
+
 // oneLine makes s safe to show on one line without folding its spaces, as
 // term.PlainLine does: escape sequences go, line breaks and tabs become
 // spaces. Padding a caller put in, such as of a column, stays.

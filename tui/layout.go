@@ -207,6 +207,8 @@ type Panel struct {
 	footer Line
 	border Border
 	pad    int
+	// layer draws the title as the title of a dialog.
+	layer bool
 }
 
 // NewPanel returns a panel around child with a title.
@@ -244,7 +246,13 @@ func (p *Panel) Children() []Widget { return []Widget{p.child} }
 func (p *Panel) Draw(c Canvas) {
 	th := c.Theme()
 	if p.border == (Border{}) {
-		inner := c.Card(p.title, p.footer, c.HasFocus(p))
+		title := p.title
+		if p.layer && len(title) > 0 && title[0].Style == "" {
+			title = append(Line{{Text: title[0].Text, Style: th.DialogTitle}}, title[1:]...)
+		}
+		// The text after the title lines up with the second column of
+		// the table on the screen.
+		inner := c.card(title, p.footer, c.HasFocus(p), !p.layer)
 		inner.Sub(p.pad, 0, inner.Width()-2*p.pad, inner.Height()).Draw(p.child)
 		return
 	}
@@ -408,6 +416,26 @@ type Spacer struct{}
 // Draw draws nothing.
 func (Spacer) Draw(Canvas) {}
 
+// VRule is a vertical line down its whole height, in the style of the
+// track of a scroll bar, so it continues the scroll bar of a widget above
+// or below it: in an HBox, Fixed(1, VRule{}).
+type VRule struct{}
+
+// Draw draws the line, keeping the background beneath it.
+func (VRule) Draw(c Canvas) {
+	if c.Width() < 1 {
+		return
+	}
+	th := c.Theme()
+	for y := range c.Height() {
+		under := background(c.f.buf.at(c.x, c.y+y).style)
+		c.Text(0, y, "│", theme.Join(th.Scrollbar, under))
+	}
+}
+
+// Size is one column down the whole height.
+func (VRule) Size(_, height int) (int, int) { return 1, height }
+
 // Padded draws a widget with blank cells around it.
 type Padded struct {
 	child                    Widget
@@ -435,4 +463,80 @@ func (p *Padded) Size(width, height int) (int, int) {
 		w, h = s.Size(width-p.left-p.right, height-p.top-p.bottom)
 	}
 	return min(w+p.left+p.right, width), min(h+p.top+p.bottom, height)
+}
+
+// Overlay draws a bar over one row of a widget while the bar is shown, such
+// as a progress bar over the last row of a list while it loads: showing the
+// bar takes no room, it covers what is under it for the time.
+type Overlay struct {
+	child  Widget
+	bar    *cover
+	row    int
+	hidden bool
+}
+
+// cover holds the bar of an Overlay and takes the clicks on its row, so
+// none reaches the widget it covers.
+type cover struct{ w Widget }
+
+// Children returns the bar.
+func (c *cover) Children() []Widget { return []Widget{c.w} }
+
+// Draw draws the bar.
+func (c *cover) Draw(cv Canvas) { cv.Draw(c.w) }
+
+// HandleMouse takes every event on the row.
+func (*cover) HandleMouse(Mouse) bool { return true }
+
+// NewOverlay returns child with bar over its last row, hidden until
+// SetHidden(false).
+func NewOverlay(child, bar Widget) *Overlay {
+	return &Overlay{child: child, bar: &cover{bar}, row: -1, hidden: true}
+}
+
+// SetRow sets the row the bar covers: counted from the top from 0, from the
+// bottom from -1. SetRow(1) puts it under the header of a table.
+func (o *Overlay) SetRow(row int) *Overlay { o.row = row; return o }
+
+// SetHidden hides the bar, or shows it.
+func (o *Overlay) SetHidden(hidden bool) *Overlay { o.hidden = hidden; return o }
+
+// Hidden reports whether the bar is hidden.
+func (o *Overlay) Hidden() bool { return o.hidden }
+
+// Children returns the widget, and the bar while it is shown.
+func (o *Overlay) Children() []Widget {
+	if o.hidden {
+		return []Widget{o.child}
+	}
+	return []Widget{o.child, o.bar}
+}
+
+// Draw draws the widget, and the bar over its row.
+func (o *Overlay) Draw(c Canvas) {
+	c.Draw(o.child)
+	if o.hidden || c.Height() == 0 {
+		return
+	}
+	row := o.row
+	if row < 0 {
+		row += c.Height()
+	}
+	row = min(max(row, 0), c.Height()-1)
+	// The row is cleared first, so nothing of the widget shows beside a bar
+	// that paints only part of it.
+	c.FillRow(0, row, "")
+	// A cursor the widget put on the row is covered too.
+	if f := c.f; f.cursorY == c.y+row && f.cursorX >= c.x && f.cursorX < c.x+c.Width() {
+		f.cursorX, f.cursorY = -1, -1
+	}
+	c.Sub(0, row, c.Width(), 1).Draw(o.bar)
+}
+
+// Size is the size of the widget.
+func (o *Overlay) Size(width, height int) (int, int) {
+	if s, ok := o.child.(Sizer); ok {
+		return s.Size(width, height)
+	}
+	return width, height
 }
