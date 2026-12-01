@@ -10,13 +10,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/mittwald/cli-kit/table"
 	"github.com/mittwald/cli-kit/theme"
 	"github.com/mittwald/cli-kit/tui"
 )
 
 func newTUICommand() *cobra.Command {
 	var mouse bool
-	var scheme string
+	var scheme, progress string
 	cmd := &cobra.Command{
 		Use:   "tui",
 		Short: "A ticket tool built from package tui, on made-up tickets (needs a terminal)",
@@ -33,7 +34,10 @@ func newTUICommand() *cobra.Command {
 			if mouse {
 				opts = append(opts, tui.WithMouse())
 			}
-			app := newTicketApp(opts...)
+			if progress != "top" && progress != "bottom" {
+				return fmt.Errorf("--progress %q is neither top nor bottom", progress)
+			}
+			app := newTicketApp(progress == "top", opts...)
 			err := app.Run()
 			if errors.Is(err, tui.ErrNotATerminal) {
 				fmt.Fprintln(os.Stderr, "demo: tui needs a terminal")
@@ -44,6 +48,7 @@ func newTUICommand() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&mouse, "mouse", false, "take clicks and the wheel")
 	cmd.Flags().StringVar(&scheme, "theme", "", "the color scheme: default, muted, deep or pastel")
+	cmd.Flags().StringVar(&progress, "progress", "bottom", "where the progress bar covers the list while it loads: top or bottom")
 	return cmd
 }
 
@@ -128,11 +133,12 @@ type ticketApp struct {
 	list    *tui.List[*ticket]
 	panel   *tui.Panel
 	// wordmark shimmers while tickets load, and progress fills meanwhile,
-	// in progressRow over the list.
+	// over a row of the list, the first under the header with progressTop
+	// and else the last.
 	wordmark    *tui.Shimmer
 	progress    *tui.ProgressBar
-	progressRow tui.Widget
-	listBox     *tui.Box
+	progressTop bool
+	overlay     *tui.Overlay
 	filters     struct {
 		statuses   map[string]bool
 		department string
@@ -157,26 +163,39 @@ type detailRow struct {
 	edit  func()
 }
 
-func newTicketApp(opts ...tui.Option) *tui.App {
-	t := &ticketApp{tickets: sampleTickets()}
+// newTicketApp returns the application; with progressTop, the progress bar
+// covers the first row under the header of the list, else its last row.
+func newTicketApp(progressTop bool, opts ...tui.Option) *tui.App {
+	t := &ticketApp{tickets: sampleTickets(), progressTop: progressTop}
 	t.filters.statuses = map[string]bool{"open": true, "inProgress": true, "waiting": true}
-	t.wordmark = tui.NewShimmer("NEXUS")
+	t.wordmark = tui.NewShimmer("nexus")
 	t.pages = tui.NewPages()
 	t.pages.Add("list", t.listPage())
 	t.pages.Add("ticket", t.ticketPage())
 	status := tui.NewStatusBar(
 		func() tui.Line {
-			return tui.Line{{Text: "demo · tickets", Style: theme.Bold}}
+			sep := t.th().Separator
+			return tui.Line{{Text: "demo", Style: theme.Bold}, {Text: " · ", Style: sep}, {Text: "tickets", Style: theme.Bold}}
 		},
 		func() tui.Line {
+			pos := t.list.Position()
 			if t.pages.Current() == "ticket" {
-				return tui.Text(t.thread.Position()+" ", "")
+				pos = t.thread.Position()
 			}
-			return tui.Text(t.list.Position()+" ", "")
+			// The slash of a position such as 6/24 recedes as separators do.
+			var l tui.Line
+			for i, part := range strings.Split(pos, "/") {
+				if i > 0 {
+					l = append(l, tui.Span{Text: "/", Style: t.th().Separator})
+				}
+				l = append(l, tui.Span{Text: part})
+			}
+			return append(l, tui.Span{Text: " "})
 		})
 	top := tui.NewTitleBar(
 		func() tui.Line {
-			return append(t.wordmark.Line(), tui.Span{Text: "  conversations", Style: theme.Bold})
+			// The page name lines up with the second column of the list.
+			return append(t.wordmark.Line(), tui.Span{Text: tui.Tab}, tui.Span{Text: "conversations", Style: theme.Join(theme.Bold, t.app.Theme().Muted)})
 		},
 		func() tui.Line {
 			return tui.Line{{Text: "support@example.com", Style: t.app.Theme().Muted}}
@@ -212,9 +231,61 @@ func (t *ticketApp) statusStyle(status string) theme.Style {
 		return th.Info
 	case "waiting":
 		return th.Warning
+	case "answered":
+		return th.Success
 	}
 	return th.Muted
 }
+
+// statusLabels are the names a status is shown by, in place of the
+// internal ones.
+var statusLabels = map[string]string{
+	"open": "open", "inProgress": "working", "waiting": "waiting", "answered": "answered", "closed": "closed",
+}
+
+// white is the text of a badge.
+var white = theme.RGB(255, 255, 255)
+
+// statusLabel is the name the status is shown by.
+func statusLabel(status string) string {
+	if label, ok := statusLabels[status]; ok {
+		return label
+	}
+	return status
+}
+
+// statusLabelsOf is the names statuses are shown by, in their order.
+func statusLabelsOf(statuses []string) []string {
+	out := make([]string, len(statuses))
+	for i, s := range statuses {
+		out[i] = statusLabel(s)
+	}
+	return out
+}
+
+// statusBadgeStyle is the status as a badge style, its color with white text.
+func (t *ticketApp) statusBadgeStyle(status string) theme.Style {
+	return tui.SolidWith(t.statusStyle(status), white)
+}
+
+// ageStyle colors the age of a ticket by how long it waits: green for
+// less than an hour, yellow for less than a day, red after that.
+func (t *ticketApp) ageStyle(updated time.Time) theme.Style {
+	th := t.th()
+	switch waited := time.Since(updated); {
+	case waited < time.Hour:
+		return th.Success
+	case waited < 24*time.Hour:
+		return th.Warning
+	}
+	return th.Error
+}
+
+// departmentColor and labelColor give each department and each label a
+// color of its own, the same on every row.
+func departmentColor(d string) theme.Style { return theme.Hashed(d, tui.PastelColors) }
+
+func labelColor(l string) theme.Style { return theme.Hashed(l, tui.PastelColors) }
 
 func age(t time.Time) string {
 	d := time.Since(t)
@@ -228,29 +299,35 @@ func age(t time.Time) string {
 }
 
 func (t *ticketApp) listPage() tui.Widget {
-	t.list = tui.NewList(func(k *ticket) []tui.Span {
-		prio := ""
+	// The columns without colors of their own take the colors of a printed
+	// table in turn, so the list looks like the listings of the tool.
+	columns := table.NewPalette(os.Getenv, "DEMO").Columns
+	t.list = tui.NewList[*ticket](nil).SetCells(func(k *ticket) []tui.Line {
+		return []tui.Line{
+			// The list runs the color of the cell over the gutter and to
+			// the end of the column, so the statuses make one block, with
+			// a blank after the widest.
+			tui.Text(statusLabel(k.status)+" ", t.statusBadgeStyle(k.status)),
+			tui.Text(k.id, ""),
+			tui.Text(k.department, departmentColor(k.department)),
+			tui.Text(k.title, ""),
+			tui.Tags(k.labels, labelColor, t.th().Muted),
+			tui.Text(k.customer, ""),
+			tui.Text(age(k.updated), t.ageStyle(k.updated)),
+		}
+	}).SetFlag(func(k *ticket) tui.Span {
 		if k.high {
-			prio = "!"
+			// A strong red, which the list shades to read on the status.
+			return tui.Span{Text: "‼", Style: theme.Join(theme.Bold, theme.RGB(255, 40, 40))}
 		}
-		return []tui.Span{
-			{Text: k.id},
-			{Text: prio, Style: theme.Join(theme.Bold, t.th().Error)},
-			{Text: k.status, Style: t.statusStyle(k.status)},
-			{Text: k.department, Style: t.th().Accent},
-			{Text: k.title},
-			{Text: strings.Join(k.labels, ", "), Style: t.th().Muted},
-			{Text: k.customer},
-			{Text: age(k.updated), Style: t.th().Muted},
-		}
+		return tui.Span{}
 	}).SetColumns(
-		tui.Column{Title: "ID"},
-		tui.Column{Title: "P", Width: 1},
 		tui.Column{Title: "STATUS"},
+		tui.Column{Title: "ID", Style: columns[0]},
 		tui.Column{Title: "DEPT"},
-		tui.Column{Title: "TITLE", Grow: 1, Min: 12},
+		tui.Column{Title: "TITLE", Grow: 1, Min: 12, Style: columns[1]},
 		tui.Column{Title: "LABELS", Min: 6},
-		tui.Column{Title: "CUSTOMER", Min: 6},
+		tui.Column{Title: "CUSTOMER", Min: 6, Style: columns[2]},
 		tui.Column{Title: "AGE", Align: tui.AlignRight},
 	).SetEmpty("No tickets match the filters").
 		SetRowStyle(func(k *ticket) theme.Style {
@@ -267,11 +344,16 @@ func (t *ticketApp) listPage() tui.Widget {
 	km.Bind("labels", func() { t.labelDialog(t.list.Marked()...) }, "l").InGroup("Tickets")
 	km.Bind("priority", func() { t.togglePrio(t.list.Marked()...) }, "p").InGroup("Tickets")
 	km.Bind("refresh", t.reload, "r", "ctrl+r").InGroup("Tickets")
-	t.panel = tui.NewPanel("Tickets", t.list)
 	t.progress = tui.NewProgressBar("loading tickets", tui.PastelColors[0])
-	t.progressRow = tui.Pad(t.progress, 0, 1, 0, 1)
-	t.listBox = tui.VBox(tui.Fit(t.progressRow), tui.Grow(t.panel))
-	return t.listBox
+	t.overlay = tui.NewOverlay(t.list, t.progress)
+	if t.progressTop {
+		t.overlay.SetRow(1)
+	}
+	t.panel = tui.NewPanel("Tickets", t.overlay)
+	// The list has a gutter of its own, and the row under the cursor runs
+	// from edge to edge.
+	t.panel.SetPadding(0)
+	return t.panel
 }
 
 // refresh applies the filters to the tickets.
@@ -297,18 +379,21 @@ func (t *ticketApp) refresh() {
 	var parts []string
 	for _, s := range statuses {
 		if t.filters.statuses[s] {
-			parts = append(parts, s)
+			parts = append(parts, statusLabel(s))
 		}
+	}
+	if t.filters.mine {
+		parts = append(parts, "mine")
 	}
 	title := tui.Line{{Text: "Tickets"}}
 	if len(parts) > 0 {
-		title = append(title, tui.Span{Text: " · " + strings.Join(parts, ","), Style: t.th().Muted})
+		title = append(title, tui.Span{Text: strings.Join(parts, " · "), Style: t.th().Muted})
 	}
 	if t.filters.department != "" {
-		title = append(title, tui.Span{Text: " "}, tui.Badge(t.filters.department, tui.Solid(t.th().Accent)))
-	}
-	if t.filters.mine {
-		title = append(title, tui.Span{Text: " · mine", Style: t.th().Muted})
+		if len(parts) > 0 {
+			title = append(title, tui.Span{Text: " "})
+		}
+		title = append(title, tui.Badge(t.filters.department, tui.SolidWith(t.th().Accent, white)))
 	}
 	t.panel.SetTitleLine(title)
 }
@@ -320,7 +405,7 @@ func (t *ticketApp) reload() {
 	t.list.SetLoading(true)
 	t.wordmark.SetActive(true)
 	t.progress.SetValue(0)
-	t.listBox.SetHidden(t.progressRow, false)
+	t.overlay.SetHidden(false)
 	const pages = 8
 	t.app.Go(func() func() {
 		for i := range pages {
@@ -334,7 +419,7 @@ func (t *ticketApp) reload() {
 			done()
 			t.list.SetLoading(false)
 			t.wordmark.SetActive(false)
-			t.listBox.SetHidden(t.progressRow, true)
+			t.overlay.SetHidden(true)
 			t.refresh()
 			t.app.Notifyf(tui.LevelSuccess, "%d tickets loaded", len(t.tickets))
 		}
@@ -342,7 +427,7 @@ func (t *ticketApp) reload() {
 }
 
 func (t *ticketApp) filterDialog() {
-	status := tui.NewCheckList(statuses).SetHorizontal(true)
+	status := tui.NewCheckList(statusLabelsOf(statuses)).SetHorizontal(true)
 	for i, s := range statuses {
 		status.SetChecked(i, t.filters.statuses[s])
 	}
@@ -360,8 +445,10 @@ func (t *ticketApp) filterDialog() {
 	var d *tui.Dialog
 	apply := func() {
 		t.filters.statuses = map[string]bool{}
-		for _, v := range status.Values() {
-			t.filters.statuses[v] = true
+		for i, on := range status.Checked() {
+			if on {
+				t.filters.statuses[statuses[i]] = true
+			}
 		}
 		t.filters.department = ""
 		if dept.Selected() > 0 {
@@ -379,25 +466,32 @@ func (t *ticketApp) filterDialog() {
 		t.refresh()
 	}
 	d = tui.NewDialog("Filters", form, tui.NewButton("Apply", apply), tui.NewButton("Reset", reset)).
-		SetFooter("tab next · space toggle · ctrl+s apply · esc cancel")
+		SetKeys(tui.Hint("next", "tab"), tui.Hint("toggle", "space"), tui.Hint("apply", "ctrl+s"), tui.Hint("cancel", "esc"))
 	t.app.Push(d, tui.LayerOptions{})
 }
 
+// rowMenu offers the actions on the marked tickets, or on the one under
+// the cursor when none is marked.
 func (t *ticketApp) rowMenu() {
-	k, ok := t.list.Selected()
-	if !ok {
+	ks := t.list.Marked()
+	if len(ks) == 0 {
 		return
 	}
-	t.app.Menu(k.id, []tui.MenuItem{
-		{Key: "enter", Label: "Open", Action: func() { t.open(k) }},
-		{Key: "a", Label: "Assign to me", Action: func() { t.assign(k) }},
-		{Key: "p", Label: "Toggle priority", Action: func() { t.togglePrio(k) }},
-		{Key: "l", Label: "Labels…", Action: func() { t.labelDialog(k) }},
-		{Key: "s", Label: "Status…", Action: func() { t.statusDialog(k) }},
-		{Key: "w", Label: "Resubmission…", Action: func() { t.resubmitDialog(k) }},
-		{Key: "r", Label: "Rename…", Action: func() { t.rename(k) }},
+	title, one, closeLabel := ks[0].id, len(ks) == 1, "Close ticket"
+	if !one {
+		title, closeLabel = fmt.Sprintf("%d tickets", len(ks)), "Close tickets"
+	}
+	open := slices.ContainsFunc(ks, func(k *ticket) bool { return k.status != "closed" })
+	t.app.Menu(title, []tui.MenuItem{
+		{Key: "enter", Label: "Open", Action: func() { t.open(ks[0]) }, Disabled: !one},
+		{Key: "a", Label: "Assign to me", Action: func() { t.assign(ks...) }},
+		{Key: "p", Label: "Toggle priority", Action: func() { t.togglePrio(ks...) }},
+		{Key: "l", Label: "Labels…", Action: func() { t.labelDialog(ks...) }},
+		{Key: "s", Label: "Status…", Action: func() { t.statusDialog(ks...) }},
+		{Key: "w", Label: "Resubmission…", Action: func() { t.resubmitDialog(ks...) }},
+		{Key: "r", Label: "Rename…", Action: func() { t.rename(ks[0]) }, Disabled: !one},
 		{Separator: true},
-		{Key: "c", Label: "Close ticket", Action: func() { t.closeTicket(k) }, Disabled: k.status == "closed"},
+		{Key: "c", Label: closeLabel, Action: func() { t.closeTickets(ks...) }, Disabled: !open},
 	})
 }
 
@@ -413,9 +507,12 @@ func (t *ticketApp) assign(ks ...*ticket) {
 	t.app.Notifyf(tui.LevelSuccess, "Assigned %d ticket(s) to you", len(ks))
 }
 
+// togglePrio raises the priority of the tickets, or lowers it where all
+// are high already, so the marked tickets end up alike.
 func (t *ticketApp) togglePrio(ks ...*ticket) {
+	high := slices.ContainsFunc(ks, func(k *ticket) bool { return !k.high })
 	for _, k := range ks {
-		k.high = !k.high
+		k.high = high
 	}
 	t.list.ClearMarks()
 	t.refresh()
@@ -426,8 +523,9 @@ func (t *ticketApp) labelDialog(ks ...*ticket) {
 		return
 	}
 	cl := tui.NewCheckList(allLabels)
+	// A label is checked where every ticket has it.
 	for i, l := range allLabels {
-		cl.SetChecked(i, slices.Contains(ks[0].labels, l))
+		cl.SetChecked(i, !slices.ContainsFunc(ks, func(k *ticket) bool { return !slices.Contains(k.labels, l) }))
 	}
 	var d *tui.Dialog
 	save := func() {
@@ -436,31 +534,58 @@ func (t *ticketApp) labelDialog(ks ...*ticket) {
 		}
 		t.app.Close(d)
 		t.list.ClearMarks()
+		// The details show a label a row, so the rows change.
+		t.refreshDetails(ks)
 		t.app.Notifyf(tui.LevelSuccess, "Labels of %d ticket(s) saved", len(ks))
 	}
 	form := tui.NewForm().Add("", cl)
 	form.OnSubmit = save
 	d = tui.NewDialog(fmt.Sprintf("Labels (%d tickets)", len(ks)), form, tui.NewButton("Save", save)).
-		SetFooter("space check · a all · n none · ctrl+s save")
+		SetKeys(tui.Hint("check", "space"), tui.Hint("all", "a"), tui.Hint("none", "n"), tui.Hint("save", "ctrl+s"))
 	t.app.Push(d, tui.LayerOptions{Focus: cl})
 }
 
-func (t *ticketApp) statusDialog(k *ticket) {
-	t.app.Choose("Status of "+k.id, statuses, slices.Index(statuses, k.status), func(i int) {
-		k.status = statuses[i]
+func (t *ticketApp) statusDialog(ks ...*ticket) {
+	if len(ks) == 0 {
+		return
+	}
+	title := "Status of " + ks[0].id
+	if len(ks) > 1 {
+		title = fmt.Sprintf("Status of %d tickets", len(ks))
+	}
+	t.app.Choose(title, statusLabelsOf(statuses), slices.Index(statuses, ks[0].status), func(i int) {
+		for _, k := range ks {
+			k.status = statuses[i]
+		}
+		t.list.ClearMarks()
 		t.refresh()
-		t.app.Notifyf(tui.LevelInfo, "%s is %s now", k.id, k.status)
+		t.refreshDetails(ks)
+		t.app.Notifyf(tui.LevelInfo, "%d ticket(s) %s now", len(ks), statusLabel(statuses[i]))
 	})
 }
 
-func (t *ticketApp) resubmitDialog(k *ticket) {
+func (t *ticketApp) resubmitDialog(ks ...*ticket) {
+	if len(ks) == 0 {
+		return
+	}
 	presets := []string{"in 24 hours", "in 48 hours", "tomorrow 8:00", "in a week", "none"}
-	t.app.Choose("Resubmission of "+k.id, presets, -1, func(i int) {
-		k.resubmit = presets[i]
-		if presets[i] == "none" {
-			k.resubmit = ""
+	t.app.Choose("Resubmission", presets, -1, func(i int) {
+		for _, k := range ks {
+			k.resubmit = presets[i]
+			if presets[i] == "none" {
+				k.resubmit = ""
+			}
 		}
+		t.list.ClearMarks()
+		t.refreshDetails(ks)
 	})
+}
+
+// refreshDetails fills the details again where they show one of ks.
+func (t *ticketApp) refreshDetails(ks []*ticket) {
+	if t.current != nil && slices.Contains(ks, t.current) {
+		t.fillDetails()
+	}
 }
 
 func (t *ticketApp) rename(k *ticket) {
@@ -476,27 +601,47 @@ func (t *ticketApp) rename(k *ticket) {
 	}
 }
 
-func (t *ticketApp) closeTicket(k *ticket) {
-	t.app.Confirm("Close "+k.id, "Close “"+k.title+"”? The customer is notified.", func() {
-		k.status = "closed"
+func (t *ticketApp) closeTickets(ks ...*ticket) {
+	if len(ks) == 0 {
+		return
+	}
+	title, msg := "Close "+ks[0].id, "Close “"+ks[0].title+"”? The customer is notified."
+	if len(ks) > 1 {
+		title, msg = fmt.Sprintf("Close %d tickets", len(ks)), fmt.Sprintf("Close %d tickets? The customers are notified.", len(ks))
+	}
+	t.app.Confirm(title, msg, func() {
+		for _, k := range ks {
+			k.status = "closed"
+		}
+		t.list.ClearMarks()
 		t.refresh()
-		t.app.Notifyf(tui.LevelSuccess, "%s closed", k.id)
+		t.app.Notifyf(tui.LevelSuccess, "%d ticket(s) closed", len(ks))
 	})
 }
 
 // The ticket page.
 
 func (t *ticketApp) ticketPage() tui.Widget {
-	t.thread = tui.NewViewport()
-	t.threadP = tui.NewPanel("Conversation", t.thread)
+	// The scroll bar of the thread and a rule beside the reply make one
+	// line down the whole page, between the messages and the details.
+	t.thread = tui.NewViewport().SetTrack(true)
+	t.threadP = tui.NewPanel("Conversation", tui.Pad(t.thread, 0, 0, 0, 1))
+	t.threadP.SetPadding(0)
 	t.reply = tui.NewTextArea().SetLimit(8000).SetPlaceholder("Write a reply… (Markdown)")
 	t.internal = tui.NewSwitch("internal", true)
-	t.replyP = tui.NewPanel("Reply", tui.VBox(tui.Grow(t.reply), tui.Fit(t.internal)))
+	// The switch sits at the left edge, its label in line with the text.
+	t.replyP = tui.NewPanel("Reply", tui.HBox(
+		tui.Grow(tui.VBox(tui.Grow(tui.Pad(t.reply, 0, 1, 0, 1)), tui.Fit(t.internal))),
+		tui.Fixed(1, tui.VRule{}),
+	))
+	t.replyP.SetPadding(0)
 	t.reply.OnChange = func(string) { t.replyFooter() }
 	t.internal.OnChange = func(bool) { t.replyFooter() }
-	t.details = tui.NewList(func(r detailRow) []tui.Span {
-		return append([]tui.Span{{Text: fmt.Sprintf("%-11s", r.label), Style: t.th().Muted}}, r.value()...)
-	})
+	// The fields of the ticket, a label and a value each, across the whole
+	// pane: a badge runs to its right edge, the labels take a row each.
+	t.details = tui.NewList[detailRow](nil).SetCells(func(r detailRow) []tui.Line {
+		return []tui.Line{tui.Text(r.label, t.th().Muted), r.value()}
+	}).SetColumns(tui.Column{}, tui.Column{Grow: 1, Fill: true}).SetGutter(1)
 	t.details.OnSelect = func(r detailRow) {
 		if r.edit != nil {
 			r.edit()
@@ -506,6 +651,7 @@ func (t *ticketApp) ticketPage() tui.Widget {
 	t.details.Keymap().Unbind("space")
 	left := tui.VBox(tui.GrowBy(3, t.threadP), tui.GrowBy(2, t.replyP))
 	right := tui.NewPanel("Details", t.details)
+	right.SetPadding(0)
 	page := tui.NewKeyed(tui.HBox(tui.GrowBy(3, left), tui.GrowBy(1, right)))
 	km := page.Keymap()
 	km.Bind("back", t.back, "esc").InGroup("Ticket")
@@ -542,7 +688,7 @@ func (t *ticketApp) fillThread() {
 	for _, m := range t.current.messages {
 		head := tui.Line{{Text: m.author, Style: theme.Bold}, {Text: " · " + m.at.Format("02.01. 15:04"), Style: t.th().Muted}}
 		if m.internal {
-			head = append(head, tui.Span{Text: " "}, tui.Badge("internal", tui.Solid(t.th().Warning)))
+			head = append(head, tui.Span{Text: " "}, tui.Badge("internal", tui.SolidWith(t.th().Warning, white)))
 		}
 		lines = append(lines, head)
 		for l := range strings.SplitSeq(m.text, "\n") {
@@ -561,8 +707,8 @@ func (t *ticketApp) fillThread() {
 func (t *ticketApp) fillDetails() {
 	k := t.current
 	val := func(s string) tui.Line { return tui.Text(s, "") }
-	t.details.SetItems([]detailRow{
-		{label: "Status", value: func() tui.Line { return tui.Text(k.status, t.statusStyle(k.status)) }, edit: func() { t.statusDialog(k) }},
+	rows := []detailRow{
+		{label: "Status", value: func() tui.Line { return tui.Line{tui.Badge(statusLabel(k.status), t.statusBadgeStyle(k.status))} }, edit: func() { t.statusDialog(k) }},
 		{label: "Assignee", value: func() tui.Line {
 			if k.assignee == "" {
 				return tui.Text("— (a to take)", t.th().Muted)
@@ -571,14 +717,26 @@ func (t *ticketApp) fillDetails() {
 		}, edit: func() { t.assign(k) }},
 		{label: "Priority", value: func() tui.Line {
 			if k.high {
-				return tui.Line{tui.Badge("high", tui.Solid(t.th().Error))}
+				return tui.Line{tui.Badge("high", tui.SolidWith(t.th().Error, white))}
 			}
 			return val("normal")
 		}, edit: func() { t.togglePrio(k) }},
-		{label: "Department", value: func() tui.Line { return val(k.department) }, edit: func() {
+		{label: "Department", value: func() tui.Line { return tui.Text(k.department, departmentColor(k.department)) }, edit: func() {
 			t.app.Choose("Department", departments, slices.Index(departments, k.department), func(i int) { k.department = departments[i] })
 		}},
-		{label: "Labels", value: func() tui.Line { return val(strings.Join(k.labels, ", ")) }, edit: func() { t.labelDialog(k) }},
+	}
+	// A label a row, so all show however narrow the pane.
+	for i, l := range k.labels {
+		name := ""
+		if i == 0 {
+			name = "Labels"
+		}
+		rows = append(rows, detailRow{label: name, value: func() tui.Line { return tui.Text(l, labelColor(l)) }, edit: func() { t.labelDialog(k) }})
+	}
+	if len(k.labels) == 0 {
+		rows = append(rows, detailRow{label: "Labels", value: func() tui.Line { return tui.Text("—", t.th().Muted) }, edit: func() { t.labelDialog(k) }})
+	}
+	rows = append(rows, []detailRow{
 		{label: "Resubmit", value: func() tui.Line {
 			if k.resubmit == "" {
 				return tui.Text("—", t.th().Muted)
@@ -593,7 +751,8 @@ func (t *ticketApp) fillDetails() {
 		}, edit: func() { k.subscribed = !k.subscribed }},
 		{label: "Customer", value: func() tui.Line { return val(k.customer) }},
 		{label: "Messages", value: func() tui.Line { return val(fmt.Sprint(len(k.messages))) }},
-	})
+	}...)
+	t.details.SetItems(rows)
 }
 
 func (t *ticketApp) replyFooter() {

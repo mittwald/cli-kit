@@ -36,16 +36,18 @@
 // size. Any type can be a widget; the ones here are building blocks:
 //
 //   - Layout: [VBox], [HBox] (children sized [Grow], [GrowBy], [Fixed] or
-//     [Fit]), [Panel], [Pages], [Tabs], [Pad], [Spacer], [Keyed]
-//   - Text: [Label], [Viewport] (a scrolling, searchable pager), [Badge]
-//     (on a [Solid] color), [GradientText]
+//     [Fit]), [Panel], [Pages], [Tabs], [Pad], [Spacer], [Keyed], [Overlay]
+//     (a bar over a row, such as a progress bar while a list loads)
+//   - Text: [Label], [Viewport] (a scrolling, searchable pager), [Badge] and
+//     [BadgeWidth] (on a [Solid] or [SolidWith] color), [Tags], [GradientText],
+//     [Scale] (a color by value, such as by age)
 //   - Motion: [Shimmer] (text whose colors flow while work runs),
 //     [ProgressBar] (a bar with its label inside that glides to its
 //     value); any widget that is [Animated] keeps the screen redrawing
 //   - Input: [Input], [TextArea], [Toggle] (checkbox or switch),
 //     [RadioGroup], [CheckList], [Select], [Button], [Form]
-//   - Choosing: [List] (a list or a table, with a filter, marks and pages
-//     loaded on demand)
+//   - Choosing: [List] (a list or a table, with a filter, marks, flags in
+//     the gutter, cells of several styles and pages loaded on demand)
 //   - Layers: [Dialog], [App.Push], [App.Confirm], [App.Prompt],
 //     [App.Choose], [App.Menu], [App.EditText]
 //   - Chrome: [NewTitleBar], [Legend], [StatusBar], the help on "?"
@@ -73,9 +75,11 @@
 //	?   f1              help                      lazygit, k9s, htop
 //	ctrl+a ctrl+e ...   line editing              readline, emacs
 //
-// The [Legend] shows the bindings of the focused widget first and those
-// around it after, cut to the width of the screen; bindings marked Hidden
-// show only in the help.
+// The [Legend] shows keys as [KeyLabel] makes them: arrows, ⏎ for enter,
+// ⇦ for backspace and ⇧ for shift, short names such as ctrl, alt, esc,
+// tab, space and pgdn for the rest, joined by "-": "ctrl-s", "⇧-tab". It shows the bindings of the focused
+// widget first and those around it after, cut to the width of the screen;
+// bindings marked Hidden show only in the help.
 //
 // # Text
 //

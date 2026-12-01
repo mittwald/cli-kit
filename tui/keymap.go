@@ -3,6 +3,9 @@ package tui
 import (
 	"slices"
 	"strings"
+
+	"github.com/mittwald/cli-kit/term"
+	"github.com/mittwald/cli-kit/theme"
 )
 
 // Binding binds keys to an action.
@@ -36,7 +39,7 @@ func (b *Binding) InGroup(group string) *Binding { b.Group = group; return b }
 func (b *Binding) When(enabled func() bool) *Binding { b.Enabled = enabled; return b }
 
 // Label is how the legend shows the keys: the short forms of the first two,
-// joined by "/".
+// joined by "|".
 func (b *Binding) Label() string {
 	keys := b.Keys
 	if len(keys) > 2 {
@@ -46,7 +49,58 @@ func (b *Binding) Label() string {
 	for i, k := range keys {
 		labels[i] = KeyLabel(k)
 	}
-	return strings.Join(labels, "/")
+	return strings.Join(labels, keySep)
+}
+
+// keySep is between the keys of one action, hintSep between actions.
+const (
+	keySep  = "|"
+	hintSep = " · "
+)
+
+// KeyHint is what keys do, for a line of hints such as the footer of a
+// dialog.
+type KeyHint struct {
+	Keys []string
+	Help string
+}
+
+// Hint is a KeyHint: Hint("apply", "ctrl+s").
+func Hint(help string, keys ...string) KeyHint { return KeyHint{Keys: keys, Help: help} }
+
+// Hints is hints on one line as the legend shows them: the keys in the
+// theme's Key style, joined by "|" in KeySep, what they do in KeyHelp, and a dot in
+// Border between the hints.
+func Hints(th Theme, hints ...KeyHint) Line {
+	var l Line
+	for i, h := range hints {
+		if i > 0 {
+			l = append(l, Span{Text: hintSep, Style: th.Separator})
+		}
+		l = append(l, hintLine(th, h.Keys, 2, h.Help)...)
+	}
+	return l
+}
+
+// hintLine is the first n keys (all with n < 0) and what they do.
+func hintLine(th Theme, keys []string, n int, help string) Line {
+	return append(keysLine(keys, n, th.Key, th.KeySep, keySep), Span{Text: " " + term.PlainLine(help), Style: th.KeyHelp})
+}
+
+// keysLine is the short forms of the first n keys (all with n < 0) in key,
+// joined by sep in muted.
+func keysLine(keys []string, n int, key, muted theme.Style, sep string) Line {
+	if n >= 0 && len(keys) > n {
+		keys = keys[:n]
+	}
+	var l Line
+	for i, k := range keys {
+		if i > 0 {
+			l = append(l, Span{Text: sep, Style: muted})
+		}
+		l = append(l, Span{Text: KeyLabel(k), Style: key})
+	}
+	return l
 }
 
 // Keymap is an ordered set of bindings. The first binding of a key wins.

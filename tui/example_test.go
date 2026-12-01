@@ -37,7 +37,7 @@ func Example() {
 	//   m-3 Mail quota
 	//
 	// /mail
-	// ↑/k move  ⏎ open  space mark  ? more
+	// ↑|k move · ⏎ open · ? more
 	// opened m-3
 }
 
@@ -63,6 +63,6 @@ func ExampleForm() {
 	//   Name
 	//         a name is required
 	//
-	// Notify  by email  ON
+	// Notify   by email  ON
 	// saved Ada false
 }
