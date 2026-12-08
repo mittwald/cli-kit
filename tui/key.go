@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"maps"
 	"strconv"
 	"strings"
 )
@@ -110,29 +111,83 @@ func (k Key) Printable() bool {
 	return k.Code == KeyRune && k.Mod&(ModCtrl|ModAlt) == 0 && textRune(k.Rune)
 }
 
-// keyLabels are the short forms the key legend shows.
-var keyLabels = map[string]string{
+// KeySymbols are how keys are shown in the legend, the help and the
+// hints, by key name and for the modifiers ctrl, alt and shift: a symbol
+// where one reads at a glance, such as ⏎ for enter, and the short name
+// everyone knows otherwise, such as esc. WithKeySymbols changes them for an
+// application, to suit its users' fonts.
+type KeySymbols map[string]string
+
+// defaultKeySymbols are what DefaultKeySymbols returns copies of.
+var defaultKeySymbols = KeySymbols{
 	"up":        "↑",
 	"down":      "↓",
 	"left":      "←",
 	"right":     "→",
 	"enter":     "⏎",
+	"esc":       "esc",
+	"tab":       "tab",
+	"space":     "space",
+	"backspace": "⇦",
+	"delete":    "del",
+	"home":      "home",
+	"end":       "end",
 	"pgup":      "pgup",
 	"pgdown":    "pgdn",
-	"backspace": "⌫",
+	"ctrl":      "ctrl",
+	"alt":       "alt",
+	"shift":     "⇧",
 }
 
-// KeyLabel is the short form of a key name for the legend: "↑" for "up",
-// "⏎" for "enter", "^s" for "ctrl+s". Names it does not shorten come back
-// as they are.
-func KeyLabel(name string) string {
-	if label, ok := keyLabels[name]; ok {
-		return label
+// DefaultKeySymbols returns a copy of the symbols an application shows
+// keys with unless WithKeySymbols changes them.
+func DefaultKeySymbols() KeySymbols { return maps.Clone(defaultKeySymbols) }
+
+// modifierOrder is the modifiers in the order Label shows them, as macOS
+// menus do.
+var modifierOrder = []string{"ctrl", "alt", "shift"}
+
+// KeyLabel is the short form of a key name in DefaultKeySymbols, as
+// KeySymbols.Label gives it.
+func KeyLabel(name string) string { return defaultKeySymbols.Label(name) }
+
+// Label is the short form of a key name for the legend: "↑" for "up", "⏎"
+// for "enter", "ctrl-s" for "ctrl+s", "⇧-tab" for "shift+tab". Modifiers
+// and the key are joined by "-"; a key without a symbol, such as "f1",
+// comes back as it is.
+func (s KeySymbols) Label(name string) string {
+	if name == "+" || !strings.Contains(name, "+") {
+		if label, ok := s[name]; ok {
+			return label
+		}
+		return name
 	}
-	if rest, ok := strings.CutPrefix(name, "ctrl+"); ok && !strings.Contains(rest, "+") && len([]rune(rest)) == 1 {
-		return "^" + rest
+	parts := strings.Split(name, "+")
+	key := parts[len(parts)-1]
+	if key == "" { // "ctrl++"
+		key = "+"
+		parts = parts[:len(parts)-1]
 	}
-	return name
+	held := map[string]bool{}
+	for _, m := range parts[:len(parts)-1] {
+		held[m] = true
+	}
+	var b strings.Builder
+	for _, m := range modifierOrder {
+		if held[m] {
+			if sym, ok := s[m]; ok {
+				b.WriteString(sym)
+			} else {
+				b.WriteString(m)
+			}
+			b.WriteByte('-')
+		}
+	}
+	if label, ok := s[key]; ok {
+		key = label
+	}
+	b.WriteString(key)
+	return b.String()
 }
 
 // Paste is text pasted into the terminal in one piece, with bracketed paste

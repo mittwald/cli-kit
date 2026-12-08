@@ -78,6 +78,8 @@ func NewHeadless(app *App, width, height int) *Headless {
 
 func (h *Headless) draw() {
 	h.app.width, h.app.height = h.width, h.height
+	// The buffer of the last frame is drawn into again.
+	h.app.spare = h.buf
 	buf, f := h.app.render(h.width, h.height)
 	h.buf, h.cursorX, h.cursorY = buf, f.cursorX, f.cursorY
 }
@@ -91,7 +93,7 @@ func (h *Headless) Press(keys ...string) {
 		if err != nil {
 			panic(err)
 		}
-		h.app.HandleKey(k)
+		h.app.handle(k)
 		h.step()
 	}
 }
@@ -99,14 +101,14 @@ func (h *Headless) Press(keys ...string) {
 // Type types text, character by character.
 func (h *Headless) Type(text string) {
 	for _, r := range text {
-		h.app.HandleKey(Key{Code: KeyRune, Rune: r})
+		h.app.handle(Key{Code: KeyRune, Rune: r})
 		h.step()
 	}
 }
 
 // Paste pastes text in one piece.
 func (h *Headless) Paste(text string) {
-	h.app.handlePaste(text)
+	h.app.handle(Paste{Text: text})
 	h.step()
 }
 
@@ -119,7 +121,7 @@ func (h *Headless) Feed(data string) {
 
 // Click clicks the left button at x, y.
 func (h *Headless) Click(x, y int) {
-	h.app.handleMouse(Mouse{X: x, Y: y, Button: MouseLeft, Action: MousePress})
+	h.app.handle(Mouse{X: x, Y: y, Button: MouseLeft, Action: MousePress})
 	h.step()
 }
 
@@ -131,7 +133,7 @@ func (h *Headless) Wheel(x, y, n int) {
 		b, n = MouseWheelUp, -n
 	}
 	for range n {
-		h.app.handleMouse(Mouse{X: x, Y: y, Button: b})
+		h.app.handle(Mouse{X: x, Y: y, Button: b})
 	}
 	h.step()
 }

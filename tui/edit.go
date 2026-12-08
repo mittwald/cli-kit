@@ -12,7 +12,7 @@ import (
 // shown and keeping line breaks out, for a line being edited.
 func clusters(s string) []string {
 	var out []string
-	for _, g := range graphemes(s) {
+	for g := range graphemes(s) {
 		out = append(out, g.text)
 	}
 	return out

@@ -28,6 +28,30 @@ type Focusable interface {
 	HandleKey(k Key) bool
 }
 
+// Attached is a widget that wants the application it is shown in before it
+// is sized or drawn, such as a dialog whose keys are shown in the
+// application's KeySymbols. The application attaches the widgets of the
+// tree it is given in New, SetRoot, Push and Watch, and those shown in
+// every frame, before it lays them out.
+type Attached interface {
+	Widget
+	Attach(a *App)
+}
+
+// attach hands a to w and to every widget w holds that is Attached.
+func attach(a *App, w Widget) {
+	if at, ok := w.(Attached); ok {
+		at.Attach(a)
+	}
+	if c, ok := w.(Container); ok {
+		for _, child := range c.Children() {
+			if child != nil {
+				attach(a, child)
+			}
+		}
+	}
+}
+
 // Container is a widget that holds others. Children returns the ones shown
 // now, in the order the focus moves through them.
 type Container interface {

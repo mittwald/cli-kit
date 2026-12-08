@@ -26,7 +26,7 @@ func newNoticeCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&themeName, "theme", "", "show only this theme: line, badge, bar or block")
-	cmd.Flags().StringVar(&colorsName, "colors", "", "show only these colors: default, muted, deep or pastel")
+	cmd.Flags().StringVar(&colorsName, "colors", "", "show only these colors: default, muted, deep, pastel or nexus")
 	cmd.Flags().StringVar(&background, "background", "auto", "the terminal's background: auto, dark or light")
 	return cmd
 }

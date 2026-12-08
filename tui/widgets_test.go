@@ -151,7 +151,7 @@ func TestListTableAndMouse(t *testing.T) {
 	app := New(l, WithMouse())
 	h := NewHeadless(app, 30, 6)
 	lines := h.Lines()
-	if !strings.HasPrefix(lines[0], "  ID  NAME") || !strings.HasPrefix(lines[2], "  22  two") {
+	if !strings.HasPrefix(lines[0], " ID  NAME") || !strings.HasPrefix(lines[2], " 22  two") {
 		t.Errorf("table:\n%s", h.Screen())
 	}
 	h.Click(5, 3)
@@ -291,7 +291,7 @@ func TestToggleRadioCheckList(t *testing.T) {
 	if got := strings.Join(checks.Values(), ","); got != "a,c" {
 		t.Errorf("checks = %q", got)
 	}
-	wantContains(t, h, "notify  ON", "(•) high", "[x] a", "[ ] b")
+	wantContains(t, h, "notify  ON", "(●) high", "[x] a", "[ ] b")
 }
 
 func TestFormValidatesAndSubmits(t *testing.T) {
@@ -398,7 +398,7 @@ func TestLegendLeavesOutKeysAFieldTakes(t *testing.T) {
 	km.Keymap().Bind("send", func() {}, "ctrl+s")
 	app := New(km)
 	h := NewHeadless(app, 60, 2)
-	wantContains(t, h, "^s send", "f1 help")
+	wantContains(t, h, "ctrl-s send", "f1 help")
 	wantLacks(t, h, "q quit", "?/f1")
 }
 
@@ -842,7 +842,7 @@ func TestChoicesShowAllAfterGrowing(t *testing.T) {
 	r := NewRadioGroup([]string{"a", "b", "c", "d", "e"}, 4)
 	h := NewHeadless(New(r), 10, 2)
 	h.Resize(10, 5)
-	wantContains(t, h, "( ) a", "(•) e")
+	wantContains(t, h, "( ) a", "(●) e")
 }
 
 type valueWidget struct{ lines []string }

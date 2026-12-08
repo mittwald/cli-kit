@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"iter"
 	"strings"
 
 	"github.com/rivo/uniseg"
@@ -45,6 +46,28 @@ func Badge(s string, style theme.Style) Span {
 	return Span{Text: " " + term.PlainLine(s) + " ", Style: style}
 }
 
+// BadgeWidth is a Badge with s padded to width cells, so badges of
+// different texts line up as one column: BadgeWidth("OPEN", 8, style) is as
+// wide as BadgeWidth("ANSWERED", 8, style). A longer s is cut to width.
+func BadgeWidth(s string, width int, style theme.Style) Span {
+	s = truncate(term.PlainLine(s), width)
+	return Span{Text: " " + s + strings.Repeat(" ", max(width-textWidth(s), 0)) + " ", Style: style}
+}
+
+// Tags is each of texts in its own color, a centered dot in dot between
+// them, such as the labels of a ticket: Tags(labels, func(l string)
+// theme.Style { return theme.Hashed(l, PastelColors) }, th.Muted).
+func Tags(texts []string, color func(text string) theme.Style, dot theme.Style) Line {
+	var l Line
+	for i, t := range texts {
+		if i > 0 {
+			l = append(l, Span{Text: " · ", Style: dot})
+		}
+		l = append(l, Span{Text: term.PlainLine(t), Style: color(t)})
+	}
+	return l
+}
+
 // oneLine makes s safe to show on one line without folding its spaces, as
 // term.PlainLine does: escape sequences go, line breaks and tabs become
 // spaces. Padding a caller put in, such as of a column, stays.
@@ -67,25 +90,47 @@ type grapheme struct {
 	width int
 }
 
-// graphemes splits s into its grapheme clusters, leaving out the clusters
+// graphemes yields the grapheme clusters of s, leaving out the clusters
 // that would not draw what they are: control characters and the characters
-// that reorder text. A tab becomes a space.
-func graphemes(s string) []grapheme {
-	var out []grapheme
-	state := -1
-	for s != "" {
-		var cluster string
-		cluster, s, _, state = uniseg.FirstGraphemeClusterInString(s, state)
-		if cluster == "\t" {
-			out = append(out, grapheme{text: " ", width: 1})
-			continue
+// that reorder text. A tab becomes a space. It allocates nothing: a frame
+// splits every string it draws.
+func graphemes(s string) iter.Seq[grapheme] {
+	return func(yield func(grapheme) bool) {
+		if printableASCII(s) {
+			for i := range len(s) {
+				if !yield(grapheme{text: s[i : i+1], width: 1}) {
+					return
+				}
+			}
+			return
 		}
-		if !drawable(cluster) {
-			continue
+		state := -1
+		for s != "" {
+			var cluster string
+			cluster, s, _, state = uniseg.FirstGraphemeClusterInString(s, state)
+			g := grapheme{text: " ", width: 1}
+			if cluster != "\t" {
+				if !drawable(cluster) {
+					continue
+				}
+				g = grapheme{text: cluster, width: term.VisibleWidth(cluster)}
+			}
+			if !yield(g) {
+				return
+			}
 		}
-		out = append(out, grapheme{text: cluster, width: term.VisibleWidth(cluster)})
 	}
-	return out
+}
+
+// printableASCII reports whether s holds only printable ASCII, each byte a
+// cluster one cell wide.
+func printableASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // drawable reports whether cluster draws itself rather than moving the
@@ -101,8 +146,11 @@ func drawable(cluster string) bool {
 
 // textWidth is how many cells s takes up as a canvas draws it.
 func textWidth(s string) int {
+	if printableASCII(s) {
+		return len(s)
+	}
 	n := 0
-	for _, g := range graphemes(s) {
+	for g := range graphemes(s) {
 		n += g.width
 	}
 	return n
@@ -118,7 +166,7 @@ func truncate(s string, width int) string {
 	}
 	var b strings.Builder
 	used := 0
-	for _, g := range graphemes(s) {
+	for g := range graphemes(s) {
 		if used+g.width > width-1 {
 			break
 		}
@@ -146,7 +194,7 @@ func TruncateLine(l Line, width int) Line {
 	for _, s := range l {
 		var b strings.Builder
 		cut := false
-		for _, g := range graphemes(s.Text) {
+		for g := range graphemes(s.Text) {
 			if used+g.width > room {
 				cut = true
 				break
@@ -174,7 +222,7 @@ func WrapLine(l Line, width int) []Line {
 	}
 	var cells []cell
 	for _, s := range l {
-		for _, g := range graphemes(s.Text) {
+		for g := range graphemes(s.Text) {
 			cells = append(cells, cell{g, s.Style})
 		}
 	}

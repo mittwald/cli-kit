@@ -131,7 +131,7 @@ func (*Legend) Draw(c Canvas) {
 		shown = append(shown, b)
 	}
 	item := func(b *Binding) Line {
-		return Line{{Text: b.Label(), Style: th.Key}, {Text: " " + b.Help, Style: th.KeyHelp}}
+		return c.App().KeySymbols().hintLine(th, b.Keys, 2, b.Help)
 	}
 	var tail Line
 	if help != nil {
@@ -139,15 +139,21 @@ func (*Legend) Draw(c Canvas) {
 	}
 	x := 0
 	room := c.Width()
+	gap := textWidth(hintSep)
+	sep := func() {
+		if x > 0 {
+			x += c.Text(x, 0, hintSep, th.Separator)
+		}
+	}
 	for i, b := range shown {
 		l := item(b)
 		need := l.Width()
 		if x > 0 {
-			need += 2
+			need += gap
 		}
 		rest := 0
 		if tail != nil && i < len(shown) {
-			rest = tail.Width() + 2
+			rest = tail.Width() + gap
 		}
 		if x+need+rest > room {
 			if tail != nil {
@@ -155,15 +161,11 @@ func (*Legend) Draw(c Canvas) {
 			}
 			break
 		}
-		if x > 0 {
-			x += 2
-		}
+		sep()
 		x += c.Line(x, 0, l)
 	}
 	if tail != nil {
-		if x > 0 {
-			x += 2
-		}
+		sep()
 		c.Line(x, 0, tail)
 	}
 }
@@ -180,7 +182,13 @@ type StatusBar struct {
 	left, right func() Line
 	// top makes it a title bar: no notices, in the theme's TitleBar style.
 	top bool
+	// guide is what the text after a Tab sets, nil for none.
+	guide *Guide
 }
+
+// SetGuide has the text after the first Tab of the left text set g, so the
+// titles of the panels following g line up with it.
+func (s *StatusBar) SetGuide(g *Guide) *StatusBar { s.guide = g; return s }
 
 // NewStatusBar returns a status bar. left and right make the text on either
 // side for every frame; either may be nil.
@@ -235,9 +243,31 @@ func (s *StatusBar) Draw(c Canvas) {
 	room := c.Width() - rw - 2
 	if left == nil && s.left != nil {
 		left = append(Line{{Text: " "}}, s.left()...)
+		left = c.tabs(left, s.guide)
 	}
 	c.Line(0, 0, TruncateLine(left, max(room, 0)))
 }
+
+// tabs is l with each span of a lone Tab made two blanks, the text after
+// the first one offered to guide.
+func (c Canvas) tabs(l Line, guide *Guide) Line {
+	out := make(Line, 0, len(l))
+	x := 0
+	for _, s := range l {
+		if s.Text == Tab {
+			guide.propose(c.f, c.x+x+2, rankBar)
+			s.Text = "  "
+		}
+		out = append(out, s)
+		x += textWidth(s.Text)
+	}
+	return out
+}
+
+// Tab is the text of a span in the line of a title bar after the name of
+// the tool: Line{{Text: "tool"}, {Text: tui.Tab}, {Text: "page"}}. It is
+// two blanks; with a Guide, the text after it sets the guide.
+const Tab = "\t"
 
 // Size is one line.
 func (*StatusBar) Size(width, _ int) (int, int) { return width, 1 }
@@ -264,7 +294,7 @@ func newHelp(a *App) *help {
 	keyWidth := 0
 	for _, bs := range groups {
 		for _, b := range bs {
-			keyWidth = max(keyWidth, textWidth(strings.Join(b.Keys, " ")))
+			keyWidth = max(keyWidth, a.KeySymbols().keysLine(b.Keys, -1, "", "", keySep).Width())
 		}
 	}
 	keyWidth = min(keyWidth, 24)
@@ -275,9 +305,10 @@ func newHelp(a *App) *help {
 		}
 		lines = append(lines, Text(g, th.Title))
 		for _, b := range groups[g] {
-			keys := truncate(strings.Join(b.Keys, " "), keyWidth)
-			pad := strings.Repeat(" ", keyWidth-textWidth(keys))
-			lines = append(lines, Line{{Text: "  " + keys + pad + "  ", Style: th.Key}, {Text: b.Help}})
+			keys := TruncateLine(a.KeySymbols().keysLine(b.Keys, -1, th.Key, th.KeySep, keySep), keyWidth)
+			pad := strings.Repeat(" ", keyWidth-keys.Width()+2)
+			line := append(Line{{Text: "  "}}, keys...)
+			lines = append(lines, append(line, Span{Text: pad}, Span{Text: b.Help, Style: th.KeyHelp}))
 		}
 	}
 	h := &help{view: NewViewport()}
@@ -290,7 +321,7 @@ func (h *help) Children() []Widget { return []Widget{h.view} }
 
 func (h *help) Draw(c Canvas) {
 	th := c.Theme()
-	inner := c.Card(Line{{Text: "Keys"}}, Text("esc close", th.Muted), true)
+	inner := c.Card(Line{{Text: "Keys", Style: th.DialogTitle}}, c.App().KeySymbols().Hints(th, Hint("close", "esc")), true)
 	inner.Sub(2, 1, inner.Width()-2, inner.Height()-1).Draw(h.view)
 }
 

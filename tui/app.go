@@ -3,12 +3,15 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/mittwald/cli-kit/theme"
 )
 
 // ErrNotATerminal is what [App.Run] returns when its input or output is not
@@ -92,6 +95,41 @@ type Option func(*App)
 // or PlainTheme where the terminal takes no colors.
 func WithTheme(t Theme) Option { return func(a *App) { a.theme, a.themed = t, true } }
 
+// WithScheme draws in the theme of scheme for the terminal's background,
+// as ThemeOf picks it, or in PlainTheme where the terminal takes no colors,
+// as without a theme.
+func WithScheme(s theme.Scheme) Option {
+	return func(a *App) { a.theme, a.themed = ThemeOf(s), false }
+}
+
+// WithIdlePause lets the application rest once no key, click or paste came
+// in for d, until the next one does: Animated widgets stand still and the
+// screen is not redrawn for them, so an application left alone costs
+// nothing. A spinner and a notice go on. 0, the default, never rests.
+func WithIdlePause(d time.Duration) Option { return func(a *App) { a.idlePause = d } }
+
+// WithKeySymbols shows keys with symbols, in the legend, the help and the
+// hints: those of DefaultKeySymbols, changed by symbols, such as
+// KeySymbols{"enter": "enter"} for a font without ⏎.
+func WithKeySymbols(symbols KeySymbols) Option {
+	return func(a *App) {
+		a.keySymbols = DefaultKeySymbols()
+		maps.Copy(a.keySymbols, symbols)
+	}
+}
+
+// KeySymbols returns the symbols the application shows keys with, its
+// own: a change to them shows in this application only.
+func (a *App) KeySymbols() KeySymbols {
+	if a == nil {
+		return DefaultKeySymbols()
+	}
+	if a.keySymbols == nil {
+		a.keySymbols = DefaultKeySymbols()
+	}
+	return a.keySymbols
+}
+
 // WithMouse turns the mouse on: clicks focus widgets and reach Clickers,
 // the wheel scrolls. Text can then be selected with Shift held, in most
 // terminals.
@@ -102,6 +140,17 @@ func WithMouse() Option { return func(a *App) { a.mouse = true } }
 func WithTerminal(in, out *os.File) Option {
 	return func(a *App) { a.in, a.out = in, out }
 }
+
+// WithAlternateScreen draws on the terminal's alternate screen, as a
+// full-screen editor does: the shell's screen comes back as it was once
+// the application ends, and nothing of it is left.
+//
+// Without it the application draws on the main screen: what the screen
+// showed before scrolls up into the scrollback, and the last frame stays
+// on the screen, above the shell's prompt, once the application ends or is
+// suspended. Text that scrolled away, such as the lines before a resize,
+// may be left in the scrollback.
+func WithAlternateScreen() Option { return func(a *App) { a.altScreen = true } }
 
 // WithoutHelp leaves out the "?" binding that shows the help.
 func WithoutHelp() Option { return func(a *App) { a.noHelp = true } }
@@ -120,9 +169,11 @@ type App struct {
 	theme  Theme
 	themed bool
 	mouse  bool
-	noHelp bool
-	in     *os.File
-	out    *os.File
+	// altScreen draws on the alternate screen rather than the main one.
+	altScreen bool
+	noHelp    bool
+	in        *os.File
+	out       *os.File
 
 	// queue holds what Post handed over, and wake says it holds something.
 	queueMu sync.Mutex
@@ -131,13 +182,26 @@ type App struct {
 	pending sync.WaitGroup
 	panics  chan any
 
-	quit    bool
-	err     error
-	width   int
-	height  int
-	prev    *buffer
-	regions []region
-	input   []byte
+	quit   bool
+	err    error
+	width  int
+	height int
+	prev   *buffer
+	// lastInput is when the last key, click or paste came in; idlePause
+	// how long after it the application rests, 0 for never.
+	lastInput time.Time
+	idlePause time.Duration
+	// keySymbols show the keys, nil for DefaultKeySymbols.
+	keySymbols KeySymbols
+	// watched are widgets shown through another's text, which animate
+	// with it.
+	watched []Widget
+	// spare is a buffer no longer shown, which the next frame draws into;
+	// readable caches what readable makes of a style across frames.
+	spare    *buffer
+	readable map[theme.Style]theme.Style
+	regions  []region
+	input    []byte
 	// skipPaste drops input up to the end of a paste that was too long.
 	skipPaste bool
 
@@ -164,6 +228,7 @@ func New(root Widget, opts ...Option) *App {
 	for _, o := range opts {
 		o(a)
 	}
+	attach(a, root)
 	a.keymap.Bind("quit", a.Quit, "ctrl+c").Hide().InGroup("General")
 	if !a.noHelp {
 		a.keymap.Bind("help", a.ShowHelp, "?", "f1").InGroup("General")
@@ -186,6 +251,7 @@ func (a *App) Root() Widget { return a.root.w }
 // focusable widget.
 func (a *App) SetRoot(w Widget) {
 	a.root.w = w
+	attach(a, w)
 	// The widget that had the focus learns it lost it, then the new tree
 	// gets its first focusable widget.
 	if a.top() == a.root {
@@ -308,6 +374,7 @@ func (a *App) top() *layer { return a.layers[len(a.layers)-1] }
 func (a *App) Push(w Widget, opts LayerOptions) {
 	notifyFocus(a.top().focus, false)
 	l := &layer{w: w, opts: opts}
+	attach(a, w)
 	a.layers = append(a.layers, l)
 	if opts.Focus != nil {
 		a.setFocus(l, opts.Focus)
@@ -504,6 +571,7 @@ func (a *App) ActiveBindings() []*Binding {
 // of the layer, and the application's bindings. It reports whether
 // anything took the key.
 func (a *App) HandleKey(k Key) bool {
+	a.lastInput = time.Now()
 	path := a.focusPath()
 	focused := path[len(path)-1]
 	name := k.String()
@@ -617,8 +685,10 @@ func (a *App) handle(ev any) {
 	case Key:
 		a.HandleKey(ev)
 	case Paste:
+		a.lastInput = time.Now()
 		a.handlePaste(ev.Text)
 	case Mouse:
+		a.lastInput = time.Now()
 		a.handleMouse(ev)
 	}
 }
@@ -693,14 +763,41 @@ func layerRect(l *layer, w, h int) (x, y, lw, lh int) {
 
 // render draws a frame of the whole application.
 func (a *App) render(w, h int) (*buffer, *frame) {
-	buf := newBuffer(w, h)
+	buf, f := a.renderOnce(w, h)
+	if f.settle() {
+		// A title was drawn before what sets its guide: once more, now
+		// that the guide is known.
+		a.spare = buf
+		buf, f = a.renderOnce(w, h)
+		f.settle()
+	}
+	return buf, f
+}
+
+// clearRegions is regions emptied for a new frame, its widgets let go of
+// so a widget no longer shown is not kept alive.
+func clearRegions(regions []region) []region {
+	clear(regions)
+	return regions[:0]
+}
+
+// renderOnce draws a frame, its titles aligned to the guides of the last.
+func (a *App) renderOnce(w, h int) (*buffer, *frame) {
+	buf := a.spare.reuse(w, h)
+	a.spare = nil
+	if a.readable == nil || len(a.readable) > 4096 {
+		a.readable = map[theme.Style]theme.Style{}
+	}
 	path := a.focusPath()
-	f := &frame{buf: buf, theme: a.theme, cursorX: -1, cursorY: -1}
+	f := &frame{buf: buf, theme: a.theme, cursorX: -1, cursorY: -1, readable: a.readable, regions: clearRegions(a.regions)}
 	f.focusPath = path
 	f.focus = path[len(path)-1]
 	f.app = a
 	app := Canvas{f: f, w: w, h: h}
 	for i, l := range a.layers {
+		// A widget shown now, such as on a page just switched to, has
+		// its application before it is sized.
+		attach(a, l.w)
 		if i == 0 {
 			app.Draw(l.w)
 			continue
@@ -724,16 +821,51 @@ func (a *App) render(w, h int) (*buffer, *frame) {
 
 // moving reports whether the screen changes without an event: a spinner
 // turns, a notice is to go or a widget is Animated.
-func (a *App) moving() bool {
+func (a *App) moving() bool { return a.pace() > 0 }
+
+// pace is how often the screen is redrawn without an event, 0 for never:
+// tickInterval for a spinner or a notice, the shortest Interval of the
+// widgets Animating otherwise.
+func (a *App) pace() time.Duration {
+	var d time.Duration
 	if len(a.busy) > 0 || a.notice != nil {
-		return true
+		d = tickInterval
 	}
+	if a.Resting() {
+		return d
+	}
+	roots := make([]Widget, 0, len(a.layers)+len(a.watched))
 	for _, l := range a.layers {
-		if animating(l.w) {
-			return true
+		roots = append(roots, l.w)
+	}
+	for _, w := range append(roots, a.watched...) {
+		if i := animationPace(w); i > 0 && (d == 0 || i < d) {
+			d = i
 		}
 	}
-	return false
+	return d
+}
+
+// Watch redraws the application while ws are Animating, widgets whose text
+// another one shows rather than drawing them itself, such as a Shimmer
+// whose Line the text of a title bar holds.
+func (a *App) Watch(ws ...Widget) {
+	for _, w := range ws {
+		attach(a, w)
+	}
+	a.watched = append(a.watched, ws...)
+}
+
+// Resting reports whether the application rests, as WithIdlePause has
+// it: an Animated widget that would flow stands still while it does.
+func (a *App) Resting() bool { return a.idlePause > 0 && a.Idle() >= a.idlePause }
+
+// Idle is how long ago the last key, click or paste came in.
+func (a *App) Idle() time.Duration {
+	if a.lastInput.IsZero() {
+		return time.Since(a.started)
+	}
+	return time.Since(a.lastInput)
 }
 
 // ShowHelp shows every binding that applies now, grouped, in a layer.
@@ -767,7 +899,7 @@ func (a *App) Run() error {
 	if out == nil {
 		out = os.Stdout
 	}
-	t, err := openTerminal(in, out, a.mouse)
+	t, err := openTerminal(in, out, a.mouse, !a.altScreen)
 	if err != nil {
 		return err
 	}
@@ -795,13 +927,18 @@ func (a *App) loop(t driver) error {
 	defer escape.Stop()
 	ticker := time.NewTicker(tickInterval)
 	defer ticker.Stop()
+	paced := tickInterval
 	for !a.quit {
 		a.drainPanics()
 		if err := a.draw(t); err != nil {
 			return err
 		}
 		var tick <-chan time.Time
-		if a.moving() {
+		if d := a.pace(); d > 0 {
+			if d != paced {
+				ticker.Reset(d)
+				paced = d
+			}
 			tick = ticker.C
 		}
 		select {
@@ -846,6 +983,6 @@ func (a *App) draw(t driver) error {
 	} else {
 		out += "\x1b[?25l"
 	}
-	a.prev = buf
+	a.prev, a.spare = buf, a.prev
 	return t.write(out)
 }

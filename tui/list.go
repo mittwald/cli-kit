@@ -22,6 +22,13 @@ type Column struct {
 	Min int
 	// Align aligns the cells.
 	Align Align
+	// Fill runs the background a cell starts with, such as of a badge, to
+	// the end of the column, so the cell reads as a bar across it.
+	Fill bool
+	// Style paints the cells of the column under their own styles, such as
+	// a color for a column whose cells have none, as the columns of a
+	// printed table take the colors of table.Palette in turn.
+	Style theme.Style
 }
 
 // List shows rows to choose from, as a list or as a table with a header,
@@ -38,9 +45,13 @@ type Column struct {
 //	/                     filter; enter keeps the filter, esc clears it
 //	esc                   clear the filter, else the marks
 type List[T any] struct {
-	items   []T
-	shown   []int
-	cells   func(T) []Span
+	items []T
+	shown []int
+	cells func(T) []Line
+	// guide is what the second column sets, nil for none.
+	guide *Guide
+	// gutterW is the width of the gutter SetGutter set, -1 for the default.
+	gutterW int
 	match   func(T) string
 	columns []Column
 	style   func(T) theme.Style
@@ -73,13 +84,22 @@ type List[T any] struct {
 	OnEnd func()
 }
 
-// NewList returns a list whose rows cells makes from its items.
+// NewList returns a list whose rows cells makes from its items, one Span
+// per column. For cells of several styles, pass nil and call SetCells.
 func NewList[T any](cells func(item T) []Span) *List[T] {
-	l := &List[T]{cells: cells, marks: map[int]bool{}, keymap: NewKeymap(), filter: newEditor(false), empty: "Nothing to show"}
+	l := &List[T]{marks: map[int]bool{}, keymap: NewKeymap(), filter: newEditor(false), empty: "Nothing to show", gutterW: -1}
+	l.SetCells(func(item T) []Line {
+		spans := cells(item)
+		out := make([]Line, len(spans))
+		for i, s := range spans {
+			out[i] = Line{s}
+		}
+		return out
+	})
 	l.match = func(item T) string {
 		var b strings.Builder
-		for _, s := range l.cells(item) {
-			b.WriteString(s.Text)
+		for _, cell := range l.cells(item) {
+			b.WriteString(cell.String())
 			b.WriteByte(' ')
 		}
 		return b.String()
@@ -103,6 +123,44 @@ func NewList[T any](cells func(item T) []Span) *List[T] {
 
 // Keymap returns the keys of the list.
 func (l *List[T]) Keymap() *Keymap { return l.keymap }
+
+// SetCells sets the cells of a row, one Line per column, for cells of
+// several styles, such as labels each in its own color. Lists made by NewList
+// have cells of one Span each.
+func (l *List[T]) SetCells(cells func(item T) []Line) *List[T] {
+	l.cells = cells
+	l.refilter()
+	return l
+}
+
+// SetGuide has the second column of the table set g, so the titles of the
+// panels following g line up with it.
+func (l *List[T]) SetGuide(g *Guide) *List[T] { l.guide = g; return l }
+
+// SetGutter sets how many cells are left of the rows, for the mark: 1 by
+// default, so the text lines up with the title of a panel around the list.
+func (l *List[T]) SetGutter(n int) *List[T] { l.gutterW = max(n, 0); return l }
+
+// header reports whether the list draws a header row: where it has columns
+// and one of them a title.
+func (l *List[T]) header() bool {
+	for _, c := range l.columns {
+		if c.Title != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// gutter is how many cells left of the rows hold the mark.
+func (l *List[T]) gutter() int {
+	if l.gutterW >= 0 {
+		return l.gutterW
+	}
+	// One cell for the mark, so the text lines up with the title of a
+	// panel around the list.
+	return 1
+}
 
 // SetColumns shows the list as a table with these columns, one per cell.
 func (l *List[T]) SetColumns(columns ...Column) *List[T] { l.columns = columns; return l }
@@ -382,7 +440,7 @@ func (l *List[T]) HandleMouse(m Mouse) bool {
 		l.Move(3)
 	case m.Button == MouseLeft && m.Action == MousePress:
 		y := m.Y
-		if l.columns != nil {
+		if l.header() {
 			y--
 		}
 		if y >= 0 && l.top+y < len(l.shown) {
@@ -408,11 +466,11 @@ func (l *List[T]) Position() string {
 }
 
 // widths works out the width of each column in width cells.
-func (l *List[T]) widths(width int, rows [][]Span) []int {
+func (l *List[T]) widths(width int, rows [][]Line) []int {
 	n := len(l.columns)
 	out := make([]int, n)
 	gaps := max(n-1, 0)
-	left := width - gaps - 2
+	left := width - gaps - l.gutter()
 	grow := 0
 	for i, c := range l.columns {
 		switch {
@@ -422,10 +480,15 @@ func (l *List[T]) widths(width int, rows [][]Span) []int {
 			grow += c.Grow
 			out[i] = c.Min
 		default:
+			// A title keeps a blank after it, so it never runs into the
+			// block of the next column.
 			w := textWidth(c.Title)
+			if w > 0 {
+				w++
+			}
 			for _, r := range rows {
 				if i < len(r) {
-					w = max(w, textWidth(r[i].Text))
+					w = max(w, oneLineOf(r[i]).Width())
 				}
 			}
 			out[i] = w
@@ -462,23 +525,100 @@ func (l *List[T]) widths(width int, rows [][]Span) []int {
 	return out
 }
 
+// drawHeader draws the titles of the columns, on HeaderFill across the
+// whole row where it sets a background.
+func (l *List[T]) drawHeader(c Canvas, th Theme, widths []int) {
+	style := th.Header
+	if fill := background(th.HeaderFill); fill != "" {
+		c.FillRow(0, 0, fill)
+		style = theme.Join(th.Header, fill)
+	}
+	x := l.gutter()
+	for i, col := range l.columns {
+		if i >= len(widths) {
+			break
+		}
+		w := widths[i]
+		drawCells(c, x, 0, []Line{{{Text: col.Title}}}, []int{w}, []Column{col}, style, false)
+		x += w + 1
+	}
+}
+
 // drawCells draws the cells of a row into the columns.
-func drawCells(c Canvas, x, y int, cells []Span, widths []int, columns []Column, base theme.Style) {
+// With styled, a column's Style lies between base and the cells' styles.
+func drawCells(c Canvas, x, y int, cells []Line, widths []int, columns []Column, base theme.Style, styled bool) {
 	for i, w := range widths {
 		if i >= len(cells) {
 			break
 		}
-		text := truncate(oneLine(cells[i].Text), w)
+		cell := TruncateLine(oneLineOf(cells[i]), w)
 		off := 0
 		switch columns[i].Align {
 		case AlignRight:
-			off = w - textWidth(text)
+			off = w - cell.Width()
 		case AlignCenter:
-			off = (w - textWidth(text)) / 2
+			off = (w - cell.Width()) / 2
 		}
-		c.Text(x+off, y, text, theme.Join(base, cells[i].Style))
+		under := base
+		if styled && columns[i].Style != "" {
+			under = theme.Join(base, columns[i].Style)
+		}
+		if columns[i].Fill {
+			// The background the cell is drawn on, its own or the
+			// column's or the row's, fills the column.
+			first := under
+			if len(cell) > 0 {
+				first = theme.Join(under, cell[0].Style)
+			}
+			if background(first) != "" {
+				c.Sub(x, 0, w, c.Height()).FillRow(0, y, first)
+			}
+		}
+		if len(cell) > 0 && background(cell[0].Style) != "" {
+			if columns[i].Fill || i == 0 && columns[0].Align == AlignLeft {
+				// The cell is one block on the background of its first
+				// span, as the list fills it: the spans after it stay on
+				// it, unless they set one of their own.
+				under = theme.Join(under, background(cell[0].Style))
+			}
+		}
+		c.Line(x+off, y, onBase(cell, under))
 		x += w + 1
 	}
+}
+
+// leadStyle is the style of the first span of a row where it sets a
+// background and starts the row, so the gutter takes it on: the first
+// column aligned left, or no columns.
+func leadStyle(cells []Line, columns []Column) theme.Style {
+	if len(cells) == 0 || len(cells[0]) == 0 || len(columns) > 0 && columns[0].Align != AlignLeft {
+		return ""
+	}
+	if s := cells[0][0].Style; background(s) != "" {
+		return s
+	}
+	return ""
+}
+
+// oneLineOf is l with the text of every span made safe for one line.
+func oneLineOf(l Line) Line {
+	out := make(Line, len(l))
+	for i, s := range l {
+		out[i] = Span{Text: oneLine(s.Text), Style: s.Style}
+	}
+	return out
+}
+
+// onBase is l with base under the style of every span.
+func onBase(l Line, base theme.Style) Line {
+	if base == "" {
+		return l
+	}
+	out := make(Line, len(l))
+	for i, s := range l {
+		out[i] = Span{Text: s.Text, Style: theme.Join(base, s.Style)}
+	}
+	return out
 }
 
 // Draw draws the header, the rows in view, the scroll bar and the filter
@@ -492,7 +632,7 @@ func (l *List[T]) Draw(c Canvas) {
 	if showFilter {
 		height--
 	}
-	if l.columns != nil {
+	if l.header() {
 		y0 = 1
 		height--
 	}
@@ -504,7 +644,7 @@ func (l *List[T]) Draw(c Canvas) {
 		l.top = l.cursor - l.height + 1
 	}
 	l.top = min(l.top, max(len(l.shown)-l.height, 0))
-	rows := make([][]Span, 0, l.height)
+	rows := make([][]Line, 0, l.height)
 	for i := l.top; i < len(l.shown) && i < l.top+l.height; i++ {
 		rows = append(rows, l.cells(l.items[l.shown[i]]))
 	}
@@ -512,18 +652,20 @@ func (l *List[T]) Draw(c Canvas) {
 	var widths []int
 	if l.columns != nil {
 		widths = l.widths(width, rows)
-		var header []Span
-		for _, col := range l.columns {
-			header = append(header, Span{Text: col.Title})
-		}
-		drawCells(c, 2, 0, header, widths, l.columns, th.Header)
+	}
+	if l.header() && len(widths) > 1 {
+		// The titles of the guide line up with the second column.
+		l.guide.propose(c.f, c.x+l.gutter()+widths[0]+1, rankTable)
+	}
+	if l.header() {
+		l.drawHeader(c, th, widths)
 	}
 	if len(l.shown) == 0 {
 		text := l.empty
 		if l.loading {
 			text = "Loading…"
 		}
-		c.Text(2, y0, text, th.Muted)
+		c.Text(l.gutter(), y0, text, th.Muted)
 	}
 	for r, cells := range rows {
 		i := l.top + r
@@ -533,29 +675,71 @@ func (l *List[T]) Draw(c Canvas) {
 		if l.style != nil {
 			base = l.style(item)
 		}
-		if l.marks[l.shown[i]] {
-			base = theme.Join(base, th.Marked)
-			c.Text(0, y, "▌", th.Marked)
+		marked := l.marks[l.shown[i]]
+		// A row under the cursor or marked runs on a background of its
+		// own across the whole width, the scroll bar included. Its cells
+		// keep the colors they have on any other row, and a cell with a
+		// background of its own, such as a badge, keeps that.
+		var under theme.Style
+		if marked {
+			under = th.Marked
 		}
 		if i == l.cursor {
 			cursor := th.CursorBlurred
 			if focused {
 				cursor = th.Cursor
 			}
-			// The row keeps its own color, on the cursor's background.
-			base = theme.Join(cursor, base, background(cursor))
-			c.Sub(0, 0, width, c.Height()).WithStyle(cursor).FillRow(1, y, "")
+			// Its colors and attributes lie under the cell's own, its
+			// background over every cell without one.
+			under = cursor
+			if marked && th.CursorMarked != "" {
+				// A marked row under the cursor is told from both.
+				under = theme.Join(cursor, th.CursorMarked)
+			}
+		}
+		rc := c.withUnder(under)
+		if under != "" {
+			rc.FillRow(0, y, "")
+			if background(base) != "" {
+				// The row's own background gives way to it.
+				base = theme.Join(base, "49")
+			}
+		}
+		// A first cell that starts on a background of its own, such as a
+		// badge, runs left across the gutter and right to the end of its
+		// column.
+		if lead := leadStyle(cells, l.columns); lead != "" {
+			// It fills its column, so cells of different widths make one
+			// block; the gap to the next column stays.
+			span := l.gutter() + cells[0].Width()
+			if len(widths) > 0 {
+				span = l.gutter() + widths[0]
+			}
+			c.Sub(0, 0, min(span, width), c.Height()).FillRow(0, y, theme.Join(base, lead))
+		}
+		if marked {
+			// The mark sits on what is under it, a badge included, in its
+			// own color as given, so it stands out the same on every row.
+			// A bar on what is under it, a badge included, in the
+			// color of the mark as given, so it shows the same on every row.
+			c.exact(0, y, "▌", theme.Join(c.bgAt(0, y), th.Mark))
 		}
 		if l.columns != nil {
-			drawCells(c.Sub(0, 0, width, c.Height()), 2, y, cells, widths, l.columns, base)
+			drawCells(rc.Sub(0, 0, width, c.Height()), l.gutter(), y, cells, widths, l.columns, base, true)
 			continue
 		}
-		x := 2
-		for _, s := range cells {
-			x += c.Sub(0, 0, width, c.Height()).Text(x, y, oneLine(s.Text), theme.Join(base, s.Style))
+		x := l.gutter()
+		for j, cell := range cells {
+			under := base
+			if j == 0 && len(cell) > 0 {
+				// The leading cell stays one block on the background of
+				// its first span, as the list fills it.
+				under = theme.Join(base, background(cell[0].Style))
+			}
+			x += rc.Sub(0, 0, width, c.Height()).Line(x, y, onBase(oneLineOf(cell), under))
 		}
 		if x > width {
-			c.Text(width-1, y, term.Ellipsis, base)
+			rc.Text(width-1, y, term.Ellipsis, base)
 		}
 	}
 	c.Sub(0, y0, c.Width(), l.height).VScrollbar(c.Width()-1, l.top, l.height, len(l.shown))
