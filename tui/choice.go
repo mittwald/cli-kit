@@ -455,6 +455,9 @@ type Button struct {
 	// app is the application the button was last drawn in, which moves
 	// the focus for the arrow keys.
 	app *App
+	// style is the solid color of the button, the theme's badges where
+	// empty.
+	style theme.Style
 
 	// OnPress is called when the button is pressed.
 	OnPress func()
@@ -480,6 +483,12 @@ func (b *Button) SetDisabled(disabled bool) *Button { b.disabled = disabled; ret
 
 // SetLabel sets the label.
 func (b *Button) SetLabel(label string) { b.label = term.PlainLine(label) }
+
+// SetStyle paints the button in a solid style of its own, such as
+// SolidWith(th.Success, white) for the button that sends, rather than in
+// the theme's badge while it has the focus; without it, the button is
+// blurred like any other. An empty style goes back to the badge.
+func (b *Button) SetStyle(style theme.Style) *Button { b.style = style; return b }
 
 // Press calls OnPress.
 func (b *Button) Press() {
@@ -514,6 +523,8 @@ func (b *Button) Draw(c Canvas) {
 	switch {
 	case b.disabled:
 		style = th.Muted
+	case c.Focused(b) && b.style != "":
+		style = theme.Join(b.style, theme.Bold)
 	case c.Focused(b):
 		style = th.Badge
 	}

@@ -151,7 +151,7 @@ func TestListTableAndMouse(t *testing.T) {
 	app := New(l, WithMouse())
 	h := NewHeadless(app, 30, 6)
 	lines := h.Lines()
-	if !strings.HasPrefix(lines[0], "  ID  NAME") || !strings.HasPrefix(lines[2], "  22  two") {
+	if !strings.HasPrefix(lines[0], " ID  NAME") || !strings.HasPrefix(lines[2], " 22  two") {
 		t.Errorf("table:\n%s", h.Screen())
 	}
 	h.Click(5, 3)

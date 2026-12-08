@@ -144,7 +144,7 @@ func (l *List[T]) SetCells(cells func(item T) []Line) *List[T] {
 func (l *List[T]) SetFlag(fn func(item T) Span) *List[T] { l.flag = fn; return l }
 
 // SetGutter sets how many cells are left of the rows, for the mark, the
-// flag and a blank before the first column: 2 by default, 3 with a flag. A
+// flag and a blank before the first column: 1 by default, 3 with a flag. A
 // list nothing is marked in, such as of the fields of a record, may take 1.
 func (l *List[T]) SetGutter(n int) *List[T] { l.gutterW = max(n, 0); return l }
 
@@ -168,7 +168,9 @@ func (l *List[T]) gutter() int {
 	if l.flag != nil {
 		return 3
 	}
-	return 2
+	// One cell for the mark, so the text lines up with the title of a
+	// panel around the list.
+	return 1
 }
 
 // flagX is the cell the flag sits in: after the mark.
@@ -492,7 +494,12 @@ func (l *List[T]) widths(width int, rows [][]Line) []int {
 			grow += c.Grow
 			out[i] = c.Min
 		default:
+			// A title keeps a blank after it, so it never runs into the
+			// block of the next column.
 			w := textWidth(c.Title)
+			if w > 0 {
+				w++
+			}
 			for _, r := range rows {
 				if i < len(r) {
 					w = max(w, oneLineOf(r[i]).Width())
@@ -530,6 +537,31 @@ func (l *List[T]) widths(width int, rows [][]Line) []int {
 		left++
 	}
 	return out
+}
+
+// drawHeader draws the titles of the columns, on HeaderFill across the
+// whole row where it sets a background.
+func (l *List[T]) drawHeader(c Canvas, th Theme, widths []int) {
+	style := th.Header
+	if fill := background(th.HeaderFill); fill != "" {
+		c.FillRow(0, 0, fill)
+		style = theme.Join(th.Header, fill)
+	}
+	x := l.gutter()
+	for i, col := range l.columns {
+		if i >= len(widths) {
+			break
+		}
+		w := widths[i]
+		tx, tw := x, w
+		if i == 0 && l.flag != nil {
+			// The flag belongs to the first column: its title starts
+			// above the flag.
+			tx, tw = flagX, w+x-flagX
+		}
+		drawCells(c, tx, 0, []Line{{{Text: col.Title}}}, []int{tw}, []Column{col}, style, false)
+		x += w + 1
+	}
 }
 
 // drawCells draws the cells of a row into the columns.
@@ -646,17 +678,7 @@ func (l *List[T]) Draw(c Canvas) {
 		c.f.column = c.x + l.gutter() + widths[0] + 1
 	}
 	if l.header() {
-		var header []Line
-		for _, col := range l.columns {
-			header = append(header, Line{{Text: col.Title}})
-		}
-		x, hw := l.gutter(), widths
-		if l.flag != nil && len(widths) > 0 {
-			// The flag belongs to the first column: its title starts
-			// above the flag.
-			x, hw = flagX, append([]int{widths[0] + l.gutter() - flagX}, widths[1:]...)
-		}
-		drawCells(c, x, 0, header, hw, l.columns, th.Header, false)
+		l.drawHeader(c, th, widths)
 	}
 	if len(l.shown) == 0 {
 		text := l.empty
@@ -720,9 +742,9 @@ func (l *List[T]) Draw(c Canvas) {
 		if marked {
 			// The mark sits on what is under it, a badge included, in its
 			// own color as given, so it stands out the same on every row.
-			// A check mark on what is under it, a badge included, in the
+			// A bar on what is under it, a badge included, in the
 			// color of the mark as given, so it shows the same on every row.
-			c.exact(0, y, "✓", theme.Join(c.bgAt(0, y), th.Mark))
+			c.exact(0, y, "▌", theme.Join(c.bgAt(0, y), th.Mark))
 		}
 		if l.flag != nil {
 			if f := l.flag(item); f.Text != "" {

@@ -22,6 +22,8 @@ import (
 type Viewport struct {
 	lines   []Line
 	wrapped []Line
+	// build lays the lines out for a width, where they depend on it.
+	build func(width int) []Line
 	// starts maps each line to the first wrapped row it starts.
 	starts   []int
 	width    int
@@ -71,9 +73,30 @@ func (v *Viewport) Keymap() *Keymap { return v.keymap }
 // SetLines replaces the lines. The view keeps its position, or stays at the
 // bottom with follow on.
 func (v *Viewport) SetLines(lines []Line) {
+	v.build = nil
 	v.lines = lines
 	v.wrapped = nil
 	v.search()
+}
+
+// SetLayout lays the lines out for the width of the viewport, again
+// whenever the width changes, for lines that depend on it, such as
+// bubbles at the right edge. Lines still wider than the viewport wrap. A
+// layout replaces the lines; SetLines, SetText or Append ends it again.
+func (v *Viewport) SetLayout(build func(width int) []Line) {
+	v.build = build
+	v.lines = nil
+	v.wrapped = nil
+	v.search()
+}
+
+// Relayout lays the lines of SetLayout out again at the next draw, for
+// lines that changed since, such as an age. The view keeps its position,
+// or stays at the bottom where it was there with follow on.
+func (v *Viewport) Relayout() {
+	if v.build != nil {
+		v.wrapped = nil
+	}
 }
 
 // SetText replaces the lines with text in one style.
@@ -85,8 +108,10 @@ func (v *Viewport) SetText(text string, style theme.Style) {
 	v.SetLines(lines)
 }
 
-// Append adds lines at the end.
+// Append adds lines at the end. After SetLayout, the lines it laid out
+// last stay as they are, at the width they were laid out for.
 func (v *Viewport) Append(lines ...Line) {
+	v.build = nil
 	v.lines = append(v.lines, lines...)
 	v.wrapped = nil
 	v.search()
@@ -119,6 +144,10 @@ func (v *Viewport) layout(width int) {
 		return
 	}
 	v.width = width
+	if v.build != nil {
+		v.lines = v.build(width)
+		v.search()
+	}
 	v.wrapped = v.wrapped[:0]
 	v.starts = v.starts[:0]
 	for _, l := range v.lines {

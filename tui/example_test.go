@@ -33,8 +33,8 @@ func Example() {
 	fmt.Println("opened", opened)
 	// Output:
 	//   ID  TITLE
-	//   m-1 Mail bounces
-	//   m-3 Mail quota
+	//  m-1 Mail bounces
+	//  m-3 Mail quota
 	//
 	// /mail
 	// ↑|k move · ⏎ open · ? more

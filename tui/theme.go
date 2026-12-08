@@ -35,8 +35,9 @@ type Theme struct {
 	Badge        theme.Style
 	BadgeBlurred theme.Style
 	DialogTitle  theme.Style
-	// Header is the header row of a table.
-	Header theme.Style
+	// Header is the header row of a table, HeaderFill its background.
+	Header     theme.Style
+	HeaderFill theme.Style
 	// Cursor is the row under the cursor of a focused list; Cursor
 	// without focus, CursorBlurred, a quieter background. Give them a
 	// background rather than reverse video or an underline: text drawn on
@@ -44,7 +45,7 @@ type Theme struct {
 	Cursor        theme.Style
 	CursorBlurred theme.Style
 	// Marked is the background of a row marked for a bulk action, under
-	// the colors of its cells; Mark the check mark in front of it, which
+	// the colors of its cells; Mark the bar in front of it, which
 	// stands out.
 	Marked theme.Style
 	Mark   theme.Style
@@ -85,6 +86,20 @@ type Theme struct {
 	StatusBar theme.Style
 	// Dialog is the background of a dialog or a menu.
 	Dialog theme.Style
+	// Ages paint how long something has waited, worse as it grows:
+	// fresh in a muted lime, then a muted yellow, a bright orange, and
+	// overdue in a bold bright red. Theme.AgeStyle picks one.
+	Ages [4]theme.Style
+	// BubbleIn, BubbleOut and BubbleNote fill the speech bubbles of a
+	// conversation, which Theme.Bubble lays out, in BubbleFilled: a
+	// message that came in, one that went out, and a note only the team
+	// sees; the Border ones color the border of the other shapes.
+	BubbleIn         theme.Style
+	BubbleOut        theme.Style
+	BubbleNote       theme.Style
+	BubbleInBorder   theme.Style
+	BubbleOutBorder  theme.Style
+	BubbleNoteBorder theme.Style
 }
 
 // Scheme is a theme for terminals with a dark background and one for a
@@ -101,15 +116,15 @@ var Schemes = map[theme.Scheme]Scheme{
 	theme.SchemeDefault: {
 		Dark: build(palette{
 			text: "#D0D0D8", muted: "#8C8AA0", border: "#4E4E62",
-			titleBar: "#16161E", bar: "#262633", dialog: "#1E1E28", status: "#1E1E28", cursor: "#444470", marked: "#5462C4",
-			badge: "#4B38E8", badgeText: "#FFFFFF", badgeBlurred: "#3A3A52",
+			titleBar: "#16161E", bar: "#3A3A52", dialog: "#1E1E28", status: "#1E1E28", cursor: "#444470", marked: "#5462C4",
+			badge: "#4B38E8", badgeText: "#FFFFFF", badgeBlurred: "#55557A",
 			accent: "#E7A086", key: "#9C94FF",
 			info: "#5FAFD7", success: "#5ECC96", warning: "#F0BE64", error: "#F06276",
 		}),
 		Light: build(palette{
 			text: "#22262E", muted: "#6A7080", border: "#C4C8D0",
-			titleBar: "#DCDFE6", bar: "#E6E8EE", dialog: "#F2F3F6", status: "#E6E8EE", cursor: "#C4BCF6", marked: "#B8CCFF",
-			badge: "#4B38E8", badgeText: "#FFFFFF", badgeBlurred: "#C4C8D0",
+			titleBar: "#DCDFE6", bar: "#D3D4E0", dialog: "#F2F3F6", status: "#E6E8EE", cursor: "#C4BCF6", marked: "#B8CCFF",
+			badge: "#4B38E8", badgeText: "#FFFFFF", badgeBlurred: "#B4B8C6",
 			accent: "#B0502E", key: "#4B38E8",
 			info: "#1F5F99", success: "#2E7D32", warning: "#A66B00", error: "#C0392B",
 		}),
@@ -162,6 +177,27 @@ var Schemes = map[theme.Scheme]Scheme{
 			info: "#1F6FA8", success: "#2E7D3E", warning: "#9A6A00", error: "#B03030",
 		}),
 	},
+	theme.SchemeNexus: nexus,
+}
+
+// nexus are the colors of the Nexus web interface: indigo #3128E7,
+// green #3C7E60, the salmon of internal notes and its grey surfaces; on a
+// dark terminal the same hues on dark surfaces.
+var nexus = Scheme{
+	Dark: build(palette{
+		text: "#E6E8EB", muted: "#8B93A1", border: "#3A3F47",
+		titleBar: "#15171C", bar: "#2A2E36", dialog: "#1E2127", status: "#1E2127", cursor: "#35317A", marked: "#4A42C8",
+		badge: "#3128E7", badgeText: "#FFFFFF", badgeBlurred: "#474D5A",
+		accent: "#FF9A76", key: "#8F88FF",
+		info: "#6CB4E4", success: "#5BB58A", warning: "#FF9A76", error: "#F06A6A",
+	}),
+	Light: build(palette{
+		text: "#303336", muted: "#6B7280", border: "#D0D7DE",
+		titleBar: "#EAEEF3", bar: "#E4E8EE", dialog: "#F6F8FA", status: "#EAEEF3", cursor: "#DCD9FB", marked: "#C3BFF8",
+		badge: "#3128E7", badgeText: "#FFFFFF", badgeBlurred: "#C9CED6",
+		accent: "#D9542C", key: "#3128E7",
+		info: "#1F6FA8", success: "#3C7E60", warning: "#D9542C", error: "#C0392B",
+	}),
 }
 
 // PlainTheme draws with attributes only, for a terminal that takes no
@@ -187,6 +223,7 @@ var PlainTheme = Theme{
 	Success:       theme.Bold,
 	Warning:       theme.Bold,
 	Error:         theme.Bold,
+	Ages:          [4]theme.Style{"", "", "", theme.Bold},
 }
 
 // ThemeOf returns the theme of scheme for the terminal's background, light
@@ -218,40 +255,48 @@ func build(p palette) Theme {
 	fg := func(hex string) theme.Style { return hexColor("38", hex) }
 	bg := func(hex string) theme.Style { return hexColor("48", hex) }
 	return Theme{
-		Text:          fg(p.text),
-		Muted:         fg(p.muted),
-		Title:         theme.Join(theme.Bold, fg(p.text)),
-		Border:        fg(p.border),
-		FocusBorder:   fg(p.accent),
-		TitleBar:      theme.Join(bg(p.titleBar), fg(p.text)),
-		Bar:           theme.Join(bg(p.bar), fg(p.text)),
-		Badge:         theme.Join(theme.Bold, bg(p.badge), fg(p.badgeText)),
-		BadgeBlurred:  theme.Join(theme.Bold, bg(p.badgeBlurred), fg(p.text)),
-		DialogTitle:   theme.Join(theme.Bold, bg(p.text), fg(p.titleBar)),
-		Header:        theme.Join(theme.Bold, fg(p.text)),
-		Cursor:        theme.Join(bg(p.cursor), fg(p.text)),
-		CursorBlurred: theme.Join(bg(p.bar), fg(p.text)),
-		Marked:        bg(p.marked),
-		Mark:          theme.Join(theme.Bold, fg(markColor(p))),
-		CursorMarked:  bg(mixHex(p.marked, p.cursor, 0.5)),
-		Key:           fg(p.muted),
-		KeyHelp:       fg(p.key),
-		KeySep:        fg(mixHex(p.border, p.muted, 0.25)),
-		Separator:     fg(mixHex(p.border, p.muted, 0.85)),
-		Accent:        fg(p.accent),
-		Match:         theme.Join(theme.Bold, fg(p.accent)),
-		Field:         theme.Join(bg(p.bar), fg(p.text)),
-		FieldFocused:  theme.Join(bg(p.cursor), fg(p.text)),
-		On:            theme.Join(theme.Bold, fg(p.success)),
-		Off:           fg(p.muted),
-		Info:          fg(p.info),
-		Success:       fg(p.success),
-		Warning:       fg(p.warning),
-		Error:         fg(p.error),
-		Scrollbar:     fg(p.border),
-		ScrollThumb:   fg(p.muted),
-		StatusBar:     theme.Join(bg(p.status), fg(p.text)),
-		Dialog:        theme.Join(bg(p.dialog), fg(p.text)),
+		Text:             fg(p.text),
+		Muted:            fg(p.muted),
+		Title:            theme.Join(theme.Bold, fg(p.text)),
+		Border:           fg(p.border),
+		FocusBorder:      fg(p.accent),
+		TitleBar:         theme.Join(bg(p.titleBar), fg(p.text)),
+		Bar:              theme.Join(bg(p.bar), fg(p.text)),
+		Badge:            theme.Join(theme.Bold, bg(p.badge), fg(p.badgeText)),
+		BadgeBlurred:     theme.Join(theme.Bold, bg(p.badgeBlurred), fg(p.text)),
+		DialogTitle:      theme.Join(theme.Bold, bg(p.badge), fg(p.badgeText)),
+		Header:           theme.Join(theme.Bold, fg(p.text)),
+		HeaderFill:       bg(headerStart(p)),
+		Cursor:           theme.Join(bg(p.cursor), fg(p.text)),
+		CursorBlurred:    theme.Join(bg(p.bar), fg(p.text)),
+		Marked:           bg(p.marked),
+		Mark:             theme.Join(theme.Bold, fg(markColor(p))),
+		CursorMarked:     bg(mixHex(p.marked, p.cursor, 0.5)),
+		Key:              fg(p.muted),
+		KeyHelp:          fg(p.key),
+		KeySep:           fg(mixHex(p.border, p.muted, 0.25)),
+		Separator:        fg(mixHex(p.border, p.muted, 0.85)),
+		Accent:           fg(p.accent),
+		Match:            theme.Join(theme.Bold, fg(p.accent)),
+		Field:            theme.Join(bg(p.bar), fg(p.text)),
+		FieldFocused:     theme.Join(bg(p.cursor), fg(p.text)),
+		On:               theme.Join(theme.Bold, fg(p.success)),
+		Off:              fg(p.muted),
+		Info:             fg(p.info),
+		Success:          fg(p.success),
+		Warning:          fg(p.warning),
+		Error:            fg(p.error),
+		Scrollbar:        fg(p.border),
+		ScrollThumb:      fg(p.muted),
+		StatusBar:        theme.Join(bg(p.status), fg(p.text)),
+		Dialog:           theme.Join(bg(p.dialog), fg(p.text)),
+		BubbleIn:         theme.Join(bg(bubble(p, p.info, 0.3)), fg(p.text)),
+		BubbleOut:        theme.Join(bg(bubble(p, p.badge, 0.28)), fg(p.text)),
+		BubbleNote:       theme.Join(bg(bubble(p, p.warning, 0.25)), fg(p.text)),
+		Ages:             ages(p),
+		BubbleInBorder:   fg(p.info),
+		BubbleOutBorder:  fg(p.key),
+		BubbleNoteBorder: fg(p.warning),
 	}
 }
 
@@ -261,13 +306,43 @@ func mixHex(a, b string, t float64) string {
 	return "#" + strconv.FormatUint(uint64(m.r)<<16|uint64(m.g)<<8|uint64(m.b)|1<<24, 16)[1:]
 }
 
-// markColor is the check mark in front of a marked row: white on a dark
+// bubble is the background of a speech bubble: the bar tinted the fraction
+// t toward color on a dark background, enough that its title row, a shade
+// darker, does not look like the bar itself; on a light one the dialog, tinted
+// less, so the bubble stays pale.
+func bubble(p palette, color string, t float64) string {
+	if light(p) {
+		return mixHex(p.dialog, color, t*0.6)
+	}
+	return mixHex(p.bar, color, t)
+}
+
+// ages are the four steps of Theme.Ages: muted lime, muted yellow, bright
+// orange, bold bright red; darker on a light background, so they read.
+func ages(p palette) [4]theme.Style {
+	fg := func(hex string) theme.Style { return hexColor("38", hex) }
+	if light(p) {
+		return [4]theme.Style{fg("#5E8A3A"), fg("#8F7A12"), fg("#E06A00"), theme.Join(theme.Bold, fg("#D01818"))}
+	}
+	return [4]theme.Style{fg("#9CC46E"), fg("#D6C36E"), fg("#FF8C1A"), theme.Join(theme.Bold, fg("#FF3B3B"))}
+}
+
+// markColor is the bar in front of a marked row: white on a dark
 // background, near black on a light one.
 func markColor(p palette) string {
 	if light(p) {
 		return "#1A1A24"
 	}
 	return "#FFFFFF"
+}
+
+// headerStart is the background of the header of a table, a shade darker
+// than the title bar of the panel above it.
+func headerStart(p palette) string {
+	if light(p) {
+		return mixHex(p.bar, "#000000", 0.12)
+	}
+	return mixHex(p.bar, "#000000", 0.35)
 }
 
 // light reports whether p is a theme for a light background.

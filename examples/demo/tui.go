@@ -17,27 +17,28 @@ import (
 
 func newTUICommand() *cobra.Command {
 	var mouse bool
-	var scheme, progress string
+	var scheme, progress, bubbles string
 	cmd := &cobra.Command{
 		Use:   "tui",
 		Short: "A ticket tool built from package tui, on made-up tickets (needs a terminal)",
 		Args:  cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			var opts []tui.Option
-			if scheme != "" {
-				s, ok := theme.ParseScheme(scheme)
-				if !ok {
-					return fmt.Errorf("--theme %q is not one of %v", scheme, theme.Schemes)
-				}
-				opts = append(opts, tui.WithTheme(tui.ThemeOf(s)))
+			s, ok := theme.ParseScheme(scheme)
+			if !ok {
+				return fmt.Errorf("--theme %q is not one of %v", scheme, theme.Schemes)
 			}
+			opts = append(opts, tui.WithScheme(s))
 			if mouse {
 				opts = append(opts, tui.WithMouse())
 			}
 			if progress != "top" && progress != "bottom" {
 				return fmt.Errorf("--progress %q is neither top nor bottom", progress)
 			}
-			app := newTicketApp(progress == "top", opts...)
+			if _, ok := tui.BubbleShapes[bubbles]; bubbles != "" && !ok {
+				return fmt.Errorf("--bubbles %q is not one of filled, ruled or above", bubbles)
+			}
+			app := newTicketApp(progress == "top", bubbles, opts...)
 			err := app.Run()
 			if errors.Is(err, tui.ErrNotATerminal) {
 				fmt.Fprintln(os.Stderr, "demo: tui needs a terminal")
@@ -47,7 +48,8 @@ func newTUICommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&mouse, "mouse", false, "take clicks and the wheel")
-	cmd.Flags().StringVar(&scheme, "theme", "", "the color scheme: default, muted, deep or pastel")
+	cmd.Flags().StringVar(&scheme, "theme", string(theme.SchemeNexus), "the color scheme: default, muted, deep, pastel or nexus")
+	cmd.Flags().StringVar(&bubbles, "bubbles", "", "the shape of the speech bubbles: filled, ruled or above (b cycles them)")
 	cmd.Flags().StringVar(&progress, "progress", "bottom", "where the progress bar covers the list while it loads: top or bottom")
 	return cmd
 }
@@ -132,14 +134,17 @@ type ticketApp struct {
 	tickets []*ticket
 	list    *tui.List[*ticket]
 	panel   *tui.Panel
-	// wordmark shimmers while tickets load, and progress fills meanwhile,
-	// over a row of the list, the first under the header with progressTop
-	// and else the last.
+	// wordmark shimmers all along, pausing while no key comes in; progress
+	// fills while tickets load, over a row of the list, the first under the
+	// header with progressTop and else the last.
 	wordmark    *tui.Shimmer
+	sendBtn     *tui.Button
 	progress    *tui.ProgressBar
 	progressTop bool
-	overlay     *tui.Overlay
-	filters     struct {
+	// bubbles is the shape of the speech bubbles, by --bubbles or b.
+	bubbles tui.BubbleShape
+	overlay *tui.Overlay
+	filters struct {
 		statuses   map[string]bool
 		department string
 		mine       bool
@@ -164,11 +169,14 @@ type detailRow struct {
 }
 
 // newTicketApp returns the application; with progressTop, the progress bar
-// covers the first row under the header of the list, else its last row.
-func newTicketApp(progressTop bool, opts ...tui.Option) *tui.App {
+// covers the first row under the header of the list, else its last row;
+// bubbles is the shape of the speech bubbles, one of tui.BubbleShapes, ""
+// for filled ones.
+func newTicketApp(progressTop bool, bubbles string, opts ...tui.Option) *tui.App {
 	t := &ticketApp{tickets: sampleTickets(), progressTop: progressTop}
+	t.bubbles = tui.BubbleShapes[bubbles]
 	t.filters.statuses = map[string]bool{"open": true, "inProgress": true, "waiting": true}
-	t.wordmark = tui.NewShimmer("nexus")
+	t.wordmark = tui.NewShimmer("nexus-cli").SetIdlePause(30 * time.Second)
 	t.pages = tui.NewPages()
 	t.pages.Add("list", t.listPage())
 	t.pages.Add("ticket", t.ticketPage())
@@ -194,12 +202,12 @@ func newTicketApp(progressTop bool, opts ...tui.Option) *tui.App {
 		})
 	top := tui.NewTitleBar(
 		func() tui.Line {
-			// The page name lines up with the second column of the list.
+			// The titles of the panels line up with the page name.
 			return append(t.wordmark.Line(), tui.Span{Text: tui.Tab}, tui.Span{Text: "conversations", Style: theme.Join(theme.Bold, t.app.Theme().Muted)})
 		},
 		func() tui.Line {
 			return tui.Line{{Text: "support@example.com", Style: t.app.Theme().Muted}}
-		})
+		}).Watch(t.wordmark)
 	root := tui.VBox(tui.Fit(top), tui.Grow(t.pages), tui.Fit(tui.NewLegend()), tui.Fit(status))
 	t.app = tui.New(root, opts...)
 	km := t.app.Keymap()
@@ -207,7 +215,35 @@ func newTicketApp(progressTop bool, opts ...tui.Option) *tui.App {
 	km.Bind("suspend", t.app.Suspend, "ctrl+z").Hide().InGroup("General")
 	t.refresh()
 	t.reload()
+	t.live()
 	return t.app
+}
+
+// cycleBubbles shows the bubbles in the next shape.
+func (t *ticketApp) cycleBubbles() {
+	t.bubbles = (t.bubbles + 1) % 3
+	t.thread.Relayout()
+	t.app.Notifyf(tui.LevelInfo, "bubbles: %s", t.bubbles)
+}
+
+// liveEvery is how often the ticket shown is brought up to date.
+const liveEvery = 30 * time.Second
+
+// live brings the ticket shown up to date every liveEvery, as new messages
+// or changes by others would come in: the ages in the thread and the
+// details. Where the thread is scrolled to, the focus and the reply being
+// written stay. The timer is armed again from the application's goroutine,
+// so it stops when the application does.
+func (t *ticketApp) live() {
+	time.AfterFunc(liveEvery, func() {
+		t.app.Post(func() {
+			if t.current != nil && t.pages.Current() == "ticket" {
+				t.thread.Relayout()
+				t.fillDetails()
+			}
+			t.live()
+		})
+	})
 }
 
 func (t *ticketApp) quit() {
@@ -271,14 +307,7 @@ func (t *ticketApp) statusBadgeStyle(status string) theme.Style {
 // ageStyle colors the age of a ticket by how long it waits: green for
 // less than an hour, yellow for less than a day, red after that.
 func (t *ticketApp) ageStyle(updated time.Time) theme.Style {
-	th := t.th()
-	switch waited := time.Since(updated); {
-	case waited < time.Hour:
-		return th.Success
-	case waited < 24*time.Hour:
-		return th.Warning
-	}
-	return th.Error
+	return t.th().AgeStyle(time.Since(updated))
 }
 
 // departmentColor and labelColor give each department and each label a
@@ -298,36 +327,48 @@ func age(t time.Time) string {
 	return fmt.Sprintf("%dd", int(d.Hours()/24))
 }
 
+// ago says how long ago t was: "Just now", "5m ago", "3h ago", "2d ago".
+func ago(t time.Time) string {
+	if time.Since(t) < time.Minute {
+		return "Just now"
+	}
+	return age(t) + " ago"
+}
+
+// highStyle is the red "!" in front of the title of a ticket of high
+// priority.
+var highStyle = theme.Join(theme.Bold, theme.RGB(255, 40, 40))
+
+// titleCell is the title of k, behind a red "!" where its priority is
+// high.
+func (t *ticketApp) titleCell(k *ticket) tui.Line {
+	if k.high {
+		return tui.Line{{Text: "! ", Style: highStyle}, {Text: k.title}}
+	}
+	return tui.Text(k.title, "")
+}
+
 func (t *ticketApp) listPage() tui.Widget {
 	// The columns without colors of their own take the colors of a printed
 	// table in turn, so the list looks like the listings of the tool.
 	columns := table.NewPalette(os.Getenv, "DEMO").Columns
 	t.list = tui.NewList[*ticket](nil).SetCells(func(k *ticket) []tui.Line {
 		return []tui.Line{
-			// The list runs the color of the cell over the gutter and to
-			// the end of the column, so the statuses make one block, with
-			// a blank after the widest.
-			tui.Text(statusLabel(k.status)+" ", t.statusBadgeStyle(k.status)),
+			tui.Text(statusLabel(k.status), t.statusStyle(k.status)),
 			tui.Text(k.id, ""),
 			tui.Text(k.department, departmentColor(k.department)),
-			tui.Text(k.title, ""),
+			t.titleCell(k),
 			tui.Tags(k.labels, labelColor, t.th().Muted),
 			tui.Text(k.customer, ""),
 			tui.Text(age(k.updated), t.ageStyle(k.updated)),
 		}
-	}).SetFlag(func(k *ticket) tui.Span {
-		if k.high {
-			// A strong red, which the list shades to read on the status.
-			return tui.Span{Text: "‼", Style: theme.Join(theme.Bold, theme.RGB(255, 40, 40))}
-		}
-		return tui.Span{}
 	}).SetColumns(
 		tui.Column{Title: "STATUS"},
 		tui.Column{Title: "ID", Style: columns[0]},
 		tui.Column{Title: "DEPT"},
 		tui.Column{Title: "TITLE", Grow: 1, Min: 12, Style: columns[1]},
 		tui.Column{Title: "LABELS", Min: 6},
-		tui.Column{Title: "CUSTOMER", Min: 6, Style: columns[2]},
+		tui.Column{Title: "CUSTOMER", Min: 6, Style: columns[3]},
 		tui.Column{Title: "AGE", Align: tui.AlignRight},
 	).SetEmpty("No tickets match the filters").
 		SetRowStyle(func(k *ticket) theme.Style {
@@ -398,12 +439,11 @@ func (t *ticketApp) refresh() {
 	t.panel.SetTitleLine(title)
 }
 
-// reload pretends to fetch the tickets again, page by page: the wordmark
-// shimmers and a bar fills over the list meanwhile.
+// reload pretends to fetch the tickets again, page by page, a bar filling
+// over the list meanwhile.
 func (t *ticketApp) reload() {
 	done := t.app.Busy("loading tickets…")
 	t.list.SetLoading(true)
-	t.wordmark.SetActive(true)
 	t.progress.SetValue(0)
 	t.overlay.SetHidden(false)
 	const pages = 8
@@ -418,7 +458,6 @@ func (t *ticketApp) reload() {
 		return func() {
 			done()
 			t.list.SetLoading(false)
-			t.wordmark.SetActive(false)
 			t.overlay.SetHidden(true)
 			t.refresh()
 			t.app.Notifyf(tui.LevelSuccess, "%d tickets loaded", len(t.tickets))
@@ -625,13 +664,18 @@ func (t *ticketApp) ticketPage() tui.Widget {
 	// The scroll bar of the thread and a rule beside the reply make one
 	// line down the whole page, between the messages and the details.
 	t.thread = tui.NewViewport().SetTrack(true)
-	t.threadP = tui.NewPanel("Conversation", tui.Pad(t.thread, 0, 0, 0, 1))
+	t.threadP = tui.NewPanel("Conversation", t.thread)
 	t.threadP.SetPadding(0)
 	t.reply = tui.NewTextArea().SetLimit(8000).SetPlaceholder("Write a reply… (Markdown)")
 	t.internal = tui.NewSwitch("internal", true)
-	// The switch sits at the left edge, its label in line with the text.
+	// The button sends the reply, or takes the ticket while nobody has: it
+	// says which, as the web interface does.
+	t.sendBtn = tui.NewButton("", t.sendOrTake)
+	// The switch sits at the left edge, its label in line with the text,
+	// the button at the right one.
+	bottom := tui.HBox(tui.Fit(t.internal), tui.Grow(tui.Spacer{}), tui.Fit(t.sendBtn), tui.Fixed(1, tui.Spacer{}))
 	t.replyP = tui.NewPanel("Reply", tui.HBox(
-		tui.Grow(tui.VBox(tui.Grow(tui.Pad(t.reply, 0, 1, 0, 1)), tui.Fit(t.internal))),
+		tui.Grow(tui.VBox(tui.Grow(tui.Pad(t.reply, 0, 1, 0, 1)), tui.Fit(bottom))),
 		tui.Fixed(1, tui.VRule{}),
 	))
 	t.replyP.SetPadding(0)
@@ -660,6 +704,7 @@ func (t *ticketApp) ticketPage() tui.Widget {
 	km.Bind("reply", func() { t.app.Focus(t.reply) }, "r").InGroup("Ticket")
 	km.Bind("assign", func() { t.assign(t.current); t.fillDetails() }, "a").InGroup("Ticket")
 	km.Bind("labels", func() { t.labelDialog(t.current) }, "l").InGroup("Ticket")
+	km.Bind("bubbles", t.cycleBubbles, "b").Hide().InGroup("Ticket")
 	km.Bind("priority", func() { t.togglePrio(t.current); t.fillDetails() }, "p").InGroup("Ticket")
 	km.Bind("edit reply", func() {
 		t.app.EditText("Reply to "+t.current.id, t.reply.Value(), func(s string) { t.reply.SetValue(s); t.replyFooter() })
@@ -684,23 +729,38 @@ func (t *ticketApp) open(k *ticket) {
 }
 
 func (t *ticketApp) fillThread() {
-	var lines []tui.Line
-	for _, m := range t.current.messages {
-		head := tui.Line{{Text: m.author, Style: theme.Bold}, {Text: " · " + m.at.Format("02.01. 15:04"), Style: t.th().Muted}}
-		if m.internal {
-			head = append(head, tui.Span{Text: " "}, tui.Badge("internal", tui.SolidWith(t.th().Warning, white)))
-		}
-		lines = append(lines, head)
-		for l := range strings.SplitSeq(m.text, "\n") {
-			style := theme.Style("")
-			if m.internal {
-				style = t.th().Warning
+	k := t.current
+	// The messages are speech bubbles in the shape chosen: those of the
+	// customer at the left, the answers at the right, notes only the team
+	// sees in a color of their own.
+	t.thread.SetLayout(func(width int) []tui.Line {
+		th := t.th()
+		var lines []tui.Line
+		for _, m := range k.messages {
+			// The name in bold, the department of an answer in its
+			// color, then how long ago.
+			head := tui.Line{{Text: m.author, Style: theme.Bold}}
+			if m.author != k.customer {
+				head = append(head, tui.Span{Text: " · ", Style: th.Separator}, tui.Span{Text: k.department, Style: departmentColor(k.department)})
 			}
-			lines = append(lines, tui.Line{{Text: "  " + l, Style: style}})
+			head = append(head, tui.Span{Text: " · ", Style: th.Separator}, tui.Span{Text: ago(m.at), Style: th.Muted})
+			kind := tui.MessageIn
+			switch {
+			case m.internal:
+				kind = tui.MessageNote
+				head = append(head, tui.Span{Text: " · ", Style: th.Separator}, tui.Span{Text: "internal", Style: theme.Join(theme.Bold, th.Warning)})
+			case m.author != k.customer:
+				kind = tui.MessageOut
+			}
+			var body []tui.Line
+			for l := range strings.SplitSeq(m.text, "\n") {
+				body = append(body, tui.Text(l, ""))
+			}
+			lines = append(lines, th.Bubble(t.bubbles, kind, head, body, width*3/4, width)...)
+			lines = append(lines, nil)
 		}
-		lines = append(lines, nil)
-	}
-	t.thread.SetLines(lines)
+		return lines
+	})
 	t.thread.ScrollBottom()
 }
 
@@ -714,7 +774,7 @@ func (t *ticketApp) fillDetails() {
 				return tui.Text("— (a to take)", t.th().Muted)
 			}
 			return val(k.assignee)
-		}, edit: func() { t.assign(k) }},
+		}, edit: func() { t.assign(k); t.fillDetails() }},
 		{label: "Priority", value: func() tui.Line {
 			if k.high {
 				return tui.Line{tui.Badge("high", tui.SolidWith(t.th().Error, white))}
@@ -753,12 +813,38 @@ func (t *ticketApp) fillDetails() {
 		{label: "Messages", value: func() tui.Line { return val(fmt.Sprint(len(k.messages))) }},
 	}...)
 	t.details.SetItems(rows)
+	// The button says whether it sends or takes the ticket.
+	t.replyFooter()
+}
+
+// sendOrTake sends the reply, or takes the ticket while nobody has.
+func (t *ticketApp) sendOrTake() {
+	if t.current == nil {
+		return
+	}
+	if t.current.assignee == "" {
+		t.assign(t.current)
+		t.fillDetails()
+		return
+	}
+	t.send()
 }
 
 func (t *ticketApp) replyFooter() {
 	style, what := t.th().Warning, "internal note"
 	if !t.internal.Value() {
 		style, what = t.th().Error, "visible to the customer"
+	}
+	switch {
+	case t.current != nil && t.current.assignee == "":
+		t.sendBtn.SetLabel("take ticket")
+		t.sendBtn.SetStyle(t.th().Badge)
+	case t.internal.Value():
+		t.sendBtn.SetLabel("internal →")
+		t.sendBtn.SetStyle(tui.SolidWith(t.th().Success, white))
+	default:
+		t.sendBtn.SetLabel("external →")
+		t.sendBtn.SetStyle(tui.SolidWith(t.th().Success, white))
 	}
 	t.replyP.SetTitleLine(tui.Line{{Text: "Reply"}, {Text: what, Style: style}})
 	t.replyP.SetFooter(tui.Text(fmt.Sprintf("%d/%d", t.reply.Len(), t.reply.Limit()), t.th().Muted))

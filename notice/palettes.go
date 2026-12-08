@@ -92,6 +92,27 @@ var Pastel = Colors{
 	),
 }
 
+// Nexus are the colors of the Nexus web interface: its indigo for info,
+// its green for success, the salmon of internal notes for warnings.
+var Nexus = Colors{
+	Dark: palette(
+		[5]string{"#6CB4E4", "#FF9A76", "256:252", "#E7A3CB", "#8F88FF"}, "256:244",
+		levelSpec{LevelError, "#F06A6A", "#C0392B", "97", "#4A1A1A", "97", [5]string{"#FFE28C", "#FFE28C", "#FFE28C", "#FFD6EC", "#D9D2FF"}},
+		levelSpec{LevelWarn, "#FF9A76", "#D9542C", "97", "#4A2418", "97", [5]string{"#FFE28C", "#FFE28C", "#FFFFFF", "#FFD6EC", "#D9D2FF"}},
+		levelSpec{LevelInfo, "#8F88FF", "#3128E7", "97", "#221E5C", "97", [5]string{"#FFE28C", "#FFC37A", "#FFFFFF", "#FFD6EC", "#E2DAFF"}},
+		levelSpec{LevelOK, "#5BB58A", "#3C7E60", "97", "#173A2A", "97", [5]string{"#FFE28C", "#FFC37A", "#FFFFFF", "#FFD6EC", "#E2DAFF"}},
+		levelSpec{LevelDebug, "256:242", "#474D5A", "97", "#2A2E36", "97", [5]string{"#FFE28C", "#FFE28C", "#FFE28C", "#FFD6EC", "#D9D2FF"}},
+	),
+	Light: lightPalette(
+		[5]string{"#3128E7", "#B5541E", "#303336", "#A0306E", "#5B3FB5"}, "#6B7280",
+		lightSpec{LevelError, "#C0392B", "#FBE0E0", "#5A1010"},
+		lightSpec{LevelWarn, "#B5541E", "#FFE1D7", "#4A1E0A"},
+		lightSpec{LevelInfo, "#3128E7", "#E4E2FC", "#1A1480"},
+		lightSpec{LevelOK, "#3C7E60", "#DDEFE5", "#173A2A"},
+		lightSpec{LevelDebug, "#6B7280", "#EAEEF3", "#303336"},
+	),
+}
+
 // Schemes are the built-in colors by the scheme they belong to, so one
 // theme.Scheme picks these and the colors of the other packages alike.
 var Schemes = map[theme.Scheme]Colors{
@@ -99,6 +120,7 @@ var Schemes = map[theme.Scheme]Colors{
 	theme.SchemeMuted:   Muted,
 	theme.SchemeDeep:    Deep,
 	theme.SchemePastel:  Pastel,
+	theme.SchemeNexus:   Nexus,
 }
 
 // levelSpec is one level of a dark palette, in the color notation of

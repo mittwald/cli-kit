@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"iter"
 	"strings"
 
 	"github.com/rivo/uniseg"
@@ -89,25 +90,47 @@ type grapheme struct {
 	width int
 }
 
-// graphemes splits s into its grapheme clusters, leaving out the clusters
+// graphemes yields the grapheme clusters of s, leaving out the clusters
 // that would not draw what they are: control characters and the characters
-// that reorder text. A tab becomes a space.
-func graphemes(s string) []grapheme {
-	var out []grapheme
-	state := -1
-	for s != "" {
-		var cluster string
-		cluster, s, _, state = uniseg.FirstGraphemeClusterInString(s, state)
-		if cluster == "\t" {
-			out = append(out, grapheme{text: " ", width: 1})
-			continue
+// that reorder text. A tab becomes a space. It allocates nothing: a frame
+// splits every string it draws.
+func graphemes(s string) iter.Seq[grapheme] {
+	return func(yield func(grapheme) bool) {
+		if printableASCII(s) {
+			for i := range len(s) {
+				if !yield(grapheme{text: s[i : i+1], width: 1}) {
+					return
+				}
+			}
+			return
 		}
-		if !drawable(cluster) {
-			continue
+		state := -1
+		for s != "" {
+			var cluster string
+			cluster, s, _, state = uniseg.FirstGraphemeClusterInString(s, state)
+			g := grapheme{text: " ", width: 1}
+			if cluster != "\t" {
+				if !drawable(cluster) {
+					continue
+				}
+				g = grapheme{text: cluster, width: term.VisibleWidth(cluster)}
+			}
+			if !yield(g) {
+				return
+			}
 		}
-		out = append(out, grapheme{text: cluster, width: term.VisibleWidth(cluster)})
 	}
-	return out
+}
+
+// printableASCII reports whether s holds only printable ASCII, each byte a
+// cluster one cell wide.
+func printableASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 // drawable reports whether cluster draws itself rather than moving the
@@ -123,8 +146,11 @@ func drawable(cluster string) bool {
 
 // textWidth is how many cells s takes up as a canvas draws it.
 func textWidth(s string) int {
+	if printableASCII(s) {
+		return len(s)
+	}
 	n := 0
-	for _, g := range graphemes(s) {
+	for g := range graphemes(s) {
 		n += g.width
 	}
 	return n
@@ -140,7 +166,7 @@ func truncate(s string, width int) string {
 	}
 	var b strings.Builder
 	used := 0
-	for _, g := range graphemes(s) {
+	for g := range graphemes(s) {
 		if used+g.width > width-1 {
 			break
 		}
@@ -168,7 +194,7 @@ func TruncateLine(l Line, width int) Line {
 	for _, s := range l {
 		var b strings.Builder
 		cut := false
-		for _, g := range graphemes(s.Text) {
+		for g := range graphemes(s.Text) {
 			if used+g.width > room {
 				cut = true
 				break
@@ -196,7 +222,7 @@ func WrapLine(l Line, width int) []Line {
 	}
 	var cells []cell
 	for _, s := range l {
-		for _, g := range graphemes(s.Text) {
+		for g := range graphemes(s.Text) {
 			cells = append(cells, cell{g, s.Style})
 		}
 	}

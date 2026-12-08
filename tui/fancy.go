@@ -2,6 +2,7 @@ package tui
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,13 @@ import (
 type Animated interface {
 	Widget
 	Animating() bool
+}
+
+// Paced is an Animated widget that is redrawn at its own Interval rather
+// than ten times a second, such as a slow flow of colors.
+type Paced interface {
+	Animated
+	Interval() time.Duration
 }
 
 // MittwaldGradient runs from mittwald blue through purple and salmon to
@@ -75,7 +83,7 @@ func sample(stops []rgb, t float64) rgb {
 // style.
 func GradientText(text string, stops []theme.Style, phase float64, style theme.Style) Line {
 	cs := stopColors(stops)
-	gs := graphemes(oneLine(text))
+	gs := slices.Collect(graphemes(oneLine(text)))
 	if len(cs) == 0 || len(gs) == 0 {
 		return Text(text, style)
 	}
@@ -98,11 +106,19 @@ type Shimmer struct {
 	started time.Time
 	// speed is how many times a second the colors pass through the text.
 	speed float64
+	// interval is how often it is redrawn while it flows; pause how long
+	// after the last key it stops, 0 for never; app is where it was drawn.
+	interval, pause time.Duration
+	app             *App
+	// phase is where the colors were last drawn, where a paused shimmer
+	// stands still.
+	phase float64
 }
 
-// NewShimmer returns an active shimmer of text in MittwaldGradient, bold.
+// NewShimmer returns an active shimmer of text in MittwaldGradient, bold,
+// redrawn four times a second.
 func NewShimmer(text string) *Shimmer {
-	return &Shimmer{text: text, stops: MittwaldGradient, style: theme.Bold, active: true, started: time.Now(), speed: 0.4}
+	return &Shimmer{text: text, stops: MittwaldGradient, style: theme.Bold, active: true, started: time.Now(), speed: 0.4, interval: 250 * time.Millisecond}
 }
 
 // SetText sets the text.
@@ -117,20 +133,44 @@ func (s *Shimmer) SetStyle(style theme.Style) *Shimmer { s.style = style; return
 // SetActive starts or stops the flow.
 func (s *Shimmer) SetActive(on bool) *Shimmer { s.active = on; return s }
 
-// Animating reports whether the colors flow.
-func (s *Shimmer) Animating() bool { return s.active }
+// SetInterval sets how often the shimmer is redrawn while it flows.
+func (s *Shimmer) SetInterval(d time.Duration) *Shimmer { s.interval = d; return s }
+
+// SetIdlePause stops the flow once no key, click or paste came in for d,
+// until the next one does, so an application left alone stops redrawing; 0
+// never stops it.
+func (s *Shimmer) SetIdlePause(d time.Duration) *Shimmer { s.pause = d; return s }
+
+// Animating reports whether the colors flow: while active, and not paused
+// for a while without input.
+func (s *Shimmer) Animating() bool {
+	if !s.active {
+		return false
+	}
+	return s.pause <= 0 || s.app == nil || s.app.Idle() < s.pause
+}
+
+// Interval is how often the shimmer is redrawn while it flows.
+func (s *Shimmer) Interval() time.Duration { return s.interval }
 
 // Line is the text as drawn now.
 func (s *Shimmer) Line() Line {
-	phase := 0.0
-	if s.active {
-		phase = time.Since(s.started).Seconds() * s.speed
+	switch {
+	case !s.active:
+		s.phase = 0
+	case s.Animating():
+		s.phase = time.Since(s.started).Seconds() * s.speed
 	}
-	return GradientText(s.text, s.stops, phase, s.style)
+	return GradientText(s.text, s.stops, s.phase, s.style)
 }
 
 // Draw draws the text.
-func (s *Shimmer) Draw(c Canvas) { c.Line(0, 0, s.Line()) }
+func (s *Shimmer) Draw(c Canvas) {
+	s.attach(c.App())
+	c.Line(0, 0, s.Line())
+}
+
+func (s *Shimmer) attach(a *App) { s.app = a }
 
 // Size is the text on one line.
 func (s *Shimmer) Size(width, _ int) (int, int) { return min(textWidth(s.text), width), 1 }
@@ -212,7 +252,7 @@ func (p *ProgressBar) Draw(c Canvas) {
 		track = theme.Join(paint(scale(fg.c, 0.42), true), paint(fg.c, false))
 	}
 	x := 0
-	for _, g := range graphemes(text) {
+	for g := range graphemes(text) {
 		style := track
 		if x < filled {
 			style = fill
@@ -248,19 +288,36 @@ var PastelColors = []theme.Style{
 	theme.RGB(100, 208, 250), // sky
 }
 
-// animating reports whether a widget in the tree of root is Animating.
-func animating(root Widget) bool {
+// attacher is a widget that wants the application it runs in before it
+// is asked whether it is Animating, such as a shimmer that pauses while
+// no key comes in.
+type attacher interface{ attach(a *App) }
+
+// animationPace is how often the widgets in the tree of root that are
+// Animating are to be redrawn, the shortest of their Intervals, 0 where none
+// is. Each widget that wants it is given app first.
+func animationPace(app *App, root Widget) time.Duration {
+	if at, ok := root.(attacher); ok && app != nil {
+		at.attach(app)
+	}
+	var d time.Duration
 	if a, ok := root.(Animated); ok && a.Animating() {
-		return true
+		d = tickInterval
+		if p, ok := a.(Paced); ok && p.Interval() > 0 {
+			d = p.Interval()
+		}
 	}
 	if c, ok := root.(Container); ok {
 		for _, child := range c.Children() {
-			if child != nil && animating(child) {
-				return true
+			if child == nil {
+				continue
+			}
+			if i := animationPace(app, child); i > 0 && (d == 0 || i < d) {
+				d = i
 			}
 		}
 	}
-	return false
+	return d
 }
 
 // Scale is the color at t, from 0 to 1, of a scale that runs evenly

@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mittwald/cli-kit/theme"
 )
@@ -145,13 +147,13 @@ func TestColumnStyle(t *testing.T) {
 	h.Press("down")
 	// Row x, without the cursor: the column paints the plain cell, the
 	// cell's own color wins over it.
-	if got := h.buf.at(2, 1).style; !strings.HasSuffix(string(got), "38;5;42") {
+	if got := h.buf.at(1, 1).style; !strings.HasSuffix(string(got), "38;5;42") {
 		t.Errorf("plain cell = %q, want the column's color", got)
 	}
 	if got := h.buf.at(4, 1).style; !strings.HasSuffix(string(got), "38;5;196") {
 		t.Errorf("colored cell = %q, want its own color", got)
 	}
-	if got := h.buf.at(2, 0).style; strings.Contains(string(got), "38;5;42") {
+	if got := h.buf.at(1, 0).style; strings.Contains(string(got), "38;5;42") {
 		t.Errorf("header = %q, want no column color", got)
 	}
 }
@@ -223,8 +225,8 @@ func TestMarkSitsOnALeadingBadge(t *testing.T) {
 	flag := h.buf.at(flagX, 3).style
 	h.Press("space", "space") // marks a and b, moves to c
 	for _, y := range []int{1, 2} {
-		if got := h.buf.at(0, y); got.text != "✓" || background(got.style) != background(badge) {
-			t.Errorf("mark of row %d = %q in %q, want ✓ on the badge", y, got.text, got.style)
+		if got := h.buf.at(0, y); got.text != "▌" || background(got.style) != background(badge) {
+			t.Errorf("mark of row %d = %q in %q, want ▌ on the badge", y, got.text, got.style)
 		}
 		if got := h.buf.at(1, y); background(got.style) != background(badge) {
 			t.Errorf("cell after the mark of row %d = %q, want the badge", y, got.style)
@@ -431,7 +433,7 @@ func TestOverlayTakesClicksOnItsRow(t *testing.T) {
 	}
 }
 
-func TestTitlesAlignWithTheSecondColumn(t *testing.T) {
+func TestTitlesAlignWithTheTitleBar(t *testing.T) {
 	l := NewList[string](nil).SetCells(func(s string) []Line { return []Line{Text(s, ""), Text("x", "")} })
 	l.SetColumns(Column{Title: "STATUS"}, Column{Title: "ID"})
 	l.SetItems([]string{"waiting"})
@@ -441,19 +443,21 @@ func TestTitlesAlignWithTheSecondColumn(t *testing.T) {
 	top := NewTitleBar(func() Line { return Line{{Text: "APP"}, {Text: Tab}, {Text: "page"}} }, nil)
 	h := NewHeadless(New(VBox(Fit(top), Grow(p))), 40, 5)
 	lines := h.Lines()
-	id := strings.Index(lines[2], "ID")
-	if got := strings.Index(lines[0], "page"); got != id {
-		t.Errorf("title bar text at %d, want %d:\n%s", got, id, h.Screen())
+	// The badge is as wide as the name of the tool and a blank on either
+	// side, the text after it starts where the page does.
+	page := strings.Index(lines[0], "page")
+	if page != 6 {
+		t.Errorf("title bar text at %d, want 6:\n%s", page, h.Screen())
 	}
-	if got := strings.Index(lines[1], "rest"); got != id {
-		t.Errorf("panel title text at %d, want %d:\n%s", got, id, h.Screen())
+	if got := strings.Index(lines[1], "rest"); got != page {
+		t.Errorf("panel title text at %d, want %d:\n%s", got, page, h.Screen())
 	}
 	badge := background(h.buf.at(0, 1).style)
-	if got := background(h.buf.at(id-2, 1).style); got != badge {
-		t.Errorf("title badge ends before %d, want it to run to the gap", id-2)
+	if got := background(h.buf.at(4, 1).style); got != badge {
+		t.Error("title badge narrower than the name of the tool and two blanks")
 	}
-	if got := background(h.buf.at(id-1, 1).style); got == badge {
-		t.Error("title badge covers the gap before the second column")
+	if got := background(h.buf.at(5, 1).style); got == badge {
+		t.Error("title badge covers the gap before its text")
 	}
 }
 
@@ -501,8 +505,8 @@ func TestCursorOnAMarkedRow(t *testing.T) {
 		}
 	}
 
-	if got := h.buf.at(0, 0); got.text != "✓" {
-		t.Errorf("mark = %q, want ✓", got.text)
+	if got := h.buf.at(0, 0); got.text != "▌" {
+		t.Errorf("mark = %q, want ▌", got.text)
 	} else if fg, _, _ := colors(got.style); fg.c != (rgb{255, 255, 255}) {
 		t.Errorf("mark = %q, want white", got.style)
 	}
@@ -521,17 +525,6 @@ func TestLeadingCellCoversEverySpanWithoutColumns(t *testing.T) {
 		if got := background(h.buf.at(x, y).style); got != fill {
 			t.Errorf("row %d: second span on %q, want %q", y, got, fill)
 		}
-	}
-}
-
-func TestTitleBarAlignsWithAPanelTitle(t *testing.T) {
-	p := NewPanel("", NewLabel("x", ""))
-	p.SetTitleLine(Line{{Text: "m-123"}, {Text: "rest"}})
-	top := NewTitleBar(func() Line { return Line{{Text: "APP"}, {Text: Tab}, {Text: "page"}} }, nil)
-	h := NewHeadless(New(VBox(Fit(top), Grow(p))), 40, 4)
-	lines := h.Lines()
-	if a, b := strings.Index(lines[0], "page"), strings.Index(lines[1], "rest"); a != b {
-		t.Errorf("title bar text at %d, panel title text at %d:\n%s", a, b, h.Screen())
 	}
 }
 
@@ -561,5 +554,193 @@ func TestColumnFillTakesTheColumnBackground(t *testing.T) {
 	h := NewHeadless(New(l), 10, 2)
 	if got := background(h.buf.at(6, 1).style); got != fill {
 		t.Errorf("column end on %q, want %q", got, fill)
+	}
+}
+
+func TestHeaderFill(t *testing.T) {
+	th := Schemes[theme.SchemeDefault].Dark
+	l := NewList[string](nil).SetCells(func(s string) []Line { return []Line{Text(s, ""), Text(s, "")} })
+	l.SetColumns(Column{Title: "A"}, Column{Title: "B"})
+	l.SetItems([]string{"xxx"})
+	h := NewHeadless(New(l, WithTheme(th)), 20, 2)
+	for x := range 20 {
+		if got := background(h.buf.at(x, 0).style); got != background(th.HeaderFill) {
+			t.Errorf("header at %d on %q, want %q", x, got, background(th.HeaderFill))
+		}
+	}
+}
+
+func TestShimmerPacesAndPauses(t *testing.T) {
+	s := NewShimmer("tool").SetIdlePause(time.Minute)
+	bar := NewTitleBar(func() Line { return s.Line() }, nil).Watch(s)
+	a := New(bar)
+	h := NewHeadless(a, 20, 1)
+	if got := a.pace(); got != 250*time.Millisecond {
+		t.Errorf("pace = %v, want 250ms", got)
+	}
+	a.lastInput = time.Now().Add(-2 * time.Minute)
+	if got := a.pace(); got != 0 {
+		t.Errorf("pace after two idle minutes = %v, want none", got)
+	}
+	h.Press("x")
+	if got := a.pace(); got != 250*time.Millisecond {
+		t.Errorf("pace after a key = %v, want 250ms", got)
+	}
+}
+
+func TestFramesReuseTheBuffer(t *testing.T) {
+	h := NewHeadless(New(NewLabel("x", "")), 10, 2)
+	first := h.buf
+	h.Draw()
+	h.Draw()
+	if h.buf != first && h.app.spare != first {
+		t.Error("frames allocate new buffers")
+	}
+	if got := testing.AllocsPerRun(20, h.Draw); got > 40 {
+		t.Errorf("a frame of a label allocates %v times", got)
+	}
+}
+
+func TestBubbleFillsItsRowsAndSitsRight(t *testing.T) {
+	fill := theme.BgRGB(1, 2, 3)
+	th := Theme{BubbleOut: fill}
+	rows := th.Bubble(BubbleFilled, MessageOut, Text("Ann", theme.Bold), []Line{Text("one two three", "")}, 8, 20)
+	if len(rows) != 4 {
+		t.Fatalf("rows = %d, want 4: %q", len(rows), rows)
+	}
+	for _, r := range rows {
+		if r.Width() != 20 {
+			t.Errorf("row %q is %d wide, want 20", r.String(), r.Width())
+		}
+		for _, s := range r[1:] {
+			if !strings.Contains(string(s.Style), string(fill)) {
+				t.Errorf("span %q of %q lacks the fill", s.Text, r.String())
+			}
+		}
+	}
+	if rows[0][1].Style == rows[1][1].Style {
+		t.Errorf("head row has the fill of the body: %q", rows[0][1].Style)
+	}
+	if got := rows[1].String(); got != "              one   " {
+		t.Errorf("row = %q", got)
+	}
+}
+
+func TestBubbleShapes(t *testing.T) {
+	head := []Line{Text("Ann · 1m ago", "")}
+	body := []Line{Text("hi there", "")}
+	for _, c := range []struct {
+		shape BubbleShape
+		kind  MessageKind
+		want  []string
+	}{
+		{BubbleRuled, MessageIn, []string{
+			"╭──────────────╮",
+			"│ Ann · 1m ago │",
+			"├──────────────┤",
+			"│ hi there     │",
+			"╰──────────────╯",
+		}},
+		{BubbleAbove, MessageIn, []string{
+			" Ann · 1m ago",
+			"╭──────────╮",
+			"│ hi there │",
+			"╰──────────╯",
+		}},
+		{BubbleAbove, MessageOut, []string{
+			"       Ann · 1m ago",
+			"        ╭──────────╮",
+			"        │ hi there │",
+			"        ╰──────────╯",
+		}},
+	} {
+		rows := Theme{}.Bubble(c.shape, c.kind, head[0], body, 20, 20)
+		var got []string
+		for _, r := range rows {
+			got = append(got, r.String())
+		}
+		if strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+			t.Errorf("%s %d:\n%s\nwant\n%s", c.shape, c.kind, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+		}
+	}
+}
+
+func TestFilledBubbleWithoutFillIsRuled(t *testing.T) {
+	rows := PlainTheme.Bubble(BubbleFilled, MessageIn, Text("Ann", ""), []Line{Text("hi", "")}, 20, 20)
+	if got := rows[0].String(); !strings.HasPrefix(got, "╭") {
+		t.Errorf("first row = %q, want a border", got)
+	}
+}
+
+func TestNarrowAnswerStaysRight(t *testing.T) {
+	rows := Theme{}.Bubble(BubbleRuled, MessageOut, Text("Ann", ""), []Line{Text("hi", "")}, 4, 20)
+	for _, r := range rows {
+		if r.Width() != 20 {
+			t.Errorf("row %q ends at %d, want at the right edge, 20", r.String(), r.Width())
+		}
+	}
+}
+
+func TestBubbleTooNarrowStaysInside(t *testing.T) {
+	for shape := range 3 {
+		th := Theme{BubbleIn: theme.BgRGB(1, 2, 3)}
+		for _, w := range []int{4, 5} {
+			for _, r := range th.Bubble(BubbleShape(shape), MessageIn, Text("Ann", ""), []Line{Text("hi 界", "")}, w, w) {
+				if r.Width() > w {
+					t.Errorf("shape %d: row %q is %d wide, want at most %d", shape, r.String(), r.Width(), w)
+				}
+			}
+		}
+	}
+}
+
+func TestViewportLayoutFollowsTheWidth(t *testing.T) {
+	v := NewViewport()
+	var widths []int
+	v.SetLayout(func(w int) []Line { widths = append(widths, w); return []Line{Text("x", "")} })
+	h := NewHeadless(New(v), 10, 3)
+	h.Resize(20, 3)
+	h.Draw()
+	if len(widths) != 2 || widths[0] != 9 || widths[1] != 19 {
+		t.Errorf("widths = %v, want [9 19]", widths)
+	}
+}
+
+func TestRelayoutKeepsThePosition(t *testing.T) {
+	v := NewViewport()
+	n := 0
+	v.SetLayout(func(int) []Line {
+		n++
+		lines := make([]Line, 20)
+		for i := range lines {
+			lines[i] = Text(fmt.Sprintf("%d/%d", n, i), "")
+		}
+		return lines
+	})
+	h := NewHeadless(New(v), 10, 3)
+	h.Draw()
+	v.ScrollBy(5)
+	h.Draw()
+	v.Relayout()
+	h.Draw()
+	if got := strings.Fields(h.Screen())[0]; got != "2/5" {
+		t.Errorf("top row = %q, want 2/5", got)
+	}
+}
+
+func TestAgeStyleGrowsWorse(t *testing.T) {
+	th := Theme{Ages: [4]theme.Style{"a", "b", "c", "d"}}
+	for _, c := range []struct {
+		waited time.Duration
+		want   theme.Style
+	}{
+		{0, "a"}, {59 * time.Minute, "a"}, {time.Hour, "b"}, {8 * time.Hour, "c"}, {30 * time.Hour, "d"},
+	} {
+		if got := th.AgeStyle(c.waited); got != c.want {
+			t.Errorf("AgeStyle(%v) = %q, want %q", c.waited, got, c.want)
+		}
+	}
+	if got := th.AgeStyle(10*time.Minute, 5*time.Minute); got != "b" {
+		t.Errorf("with one step = %q, want b", got)
 	}
 }

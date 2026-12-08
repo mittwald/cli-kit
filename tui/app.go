@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/mittwald/cli-kit/theme"
 )
 
 // ErrNotATerminal is what [App.Run] returns when its input or output is not
@@ -92,6 +94,11 @@ type Option func(*App)
 // or PlainTheme where the terminal takes no colors.
 func WithTheme(t Theme) Option { return func(a *App) { a.theme, a.themed = t, true } }
 
+// WithScheme draws in the theme of scheme for the terminal's background,
+// as ThemeOf picks it, or in PlainTheme where the terminal takes no colors,
+// as without a theme.
+func WithScheme(s theme.Scheme) Option { return func(a *App) { a.theme = ThemeOf(s) } }
+
 // WithMouse turns the mouse on: clicks focus widgets and reach Clickers,
 // the wheel scrolls. Text can then be selected with Shift held, in most
 // terminals.
@@ -134,13 +141,19 @@ type App struct {
 	pending sync.WaitGroup
 	panics  chan any
 
-	quit    bool
-	err     error
-	width   int
-	height  int
-	prev    *buffer
-	regions []region
-	input   []byte
+	quit   bool
+	err    error
+	width  int
+	height int
+	prev   *buffer
+	// lastInput is when the last key, click or paste came in.
+	lastInput time.Time
+	// spare is a buffer no longer shown, which the next frame draws into;
+	// readable caches what readable makes of a style across frames.
+	spare    *buffer
+	readable map[theme.Style]theme.Style
+	regions  []region
+	input    []byte
 	// skipPaste drops input up to the end of a paste that was too long.
 	skipPaste bool
 
@@ -617,6 +630,7 @@ func (a *App) handleMouse(m Mouse) {
 
 // handle hands one decoded event to the application.
 func (a *App) handle(ev any) {
+	a.lastInput = time.Now()
 	switch ev := ev.(type) {
 	case Key:
 		a.HandleKey(ev)
@@ -698,6 +712,10 @@ func layerRect(l *layer, w, h int) (x, y, lw, lh int) {
 // render draws a frame of the whole application.
 func (a *App) render(w, h int) (*buffer, *frame) {
 	buf, f := a.renderOnce(w, h)
+	if f.barColumn >= 0 {
+		// The title bar sets the column for every title.
+		f.column = f.barColumn
+	}
 	if f.column < 0 {
 		// Without a table, the titles line up with the first panel's.
 		f.column = f.titleColumn
@@ -706,16 +724,28 @@ func (a *App) render(w, h int) (*buffer, *frame) {
 		// The titles are drawn before the table that says where its
 		// second column starts: once more, now that it is known.
 		a.column = f.column
+		a.spare = buf
 		buf, f = a.renderOnce(w, h)
 	}
 	return buf, f
 }
 
+// clearRegions is regions emptied for a new frame, its widgets let go of
+// so a widget no longer shown is not kept alive.
+func clearRegions(regions []region) []region {
+	clear(regions)
+	return regions[:0]
+}
+
 // renderOnce draws a frame, its titles aligned to the column of the last.
 func (a *App) renderOnce(w, h int) (*buffer, *frame) {
-	buf := newBuffer(w, h)
+	buf := a.spare.reuse(w, h)
+	a.spare = nil
+	if a.readable == nil || len(a.readable) > 4096 {
+		a.readable = map[theme.Style]theme.Style{}
+	}
 	path := a.focusPath()
-	f := &frame{buf: buf, theme: a.theme, cursorX: -1, cursorY: -1, align: a.column, column: -1, titleColumn: -1, base: true}
+	f := &frame{buf: buf, theme: a.theme, cursorX: -1, cursorY: -1, align: a.column, column: -1, titleColumn: -1, barColumn: -1, base: true, readable: a.readable, regions: clearRegions(a.regions)}
 	f.focusPath = path
 	f.focus = path[len(path)-1]
 	f.app = a
@@ -745,16 +775,30 @@ func (a *App) renderOnce(w, h int) (*buffer, *frame) {
 
 // moving reports whether the screen changes without an event: a spinner
 // turns, a notice is to go or a widget is Animated.
-func (a *App) moving() bool {
+func (a *App) moving() bool { return a.pace() > 0 }
+
+// pace is how often the screen is redrawn without an event, 0 for never:
+// tickInterval for a spinner or a notice, the shortest Interval of the
+// widgets Animating otherwise.
+func (a *App) pace() time.Duration {
+	var d time.Duration
 	if len(a.busy) > 0 || a.notice != nil {
-		return true
+		d = tickInterval
 	}
 	for _, l := range a.layers {
-		if animating(l.w) {
-			return true
+		if i := animationPace(a, l.w); i > 0 && (d == 0 || i < d) {
+			d = i
 		}
 	}
-	return false
+	return d
+}
+
+// Idle is how long ago the last key, click or paste came in.
+func (a *App) Idle() time.Duration {
+	if a.lastInput.IsZero() {
+		return time.Since(a.started)
+	}
+	return time.Since(a.lastInput)
 }
 
 // ShowHelp shows every binding that applies now, grouped, in a layer.
@@ -816,13 +860,18 @@ func (a *App) loop(t driver) error {
 	defer escape.Stop()
 	ticker := time.NewTicker(tickInterval)
 	defer ticker.Stop()
+	paced := tickInterval
 	for !a.quit {
 		a.drainPanics()
 		if err := a.draw(t); err != nil {
 			return err
 		}
 		var tick <-chan time.Time
-		if a.moving() {
+		if d := a.pace(); d > 0 {
+			if d != paced {
+				ticker.Reset(d)
+				paced = d
+			}
 			tick = ticker.C
 		}
 		select {
@@ -867,6 +916,6 @@ func (a *App) draw(t driver) error {
 	} else {
 		out += "\x1b[?25l"
 	}
-	a.prev = buf
+	a.prev, a.spare = buf, a.prev
 	return t.write(out)
 }

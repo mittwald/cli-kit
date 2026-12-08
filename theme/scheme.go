@@ -17,10 +17,14 @@ const (
 	SchemeDeep Scheme = "deep"
 	// SchemePastel is light backgrounds with dark ink.
 	SchemePastel Scheme = "pastel"
+	// SchemeNexus is the look of mittwald's Nexus support web interface:
+	// indigo for what you act on, green for sending, salmon for what only
+	// the team sees, on light grey surfaces.
+	SchemeNexus Scheme = "nexus"
 )
 
 // Schemes lists every scheme, SchemeDefault first.
-var Schemes = []Scheme{SchemeDefault, SchemeMuted, SchemeDeep, SchemePastel}
+var Schemes = []Scheme{SchemeDefault, SchemeMuted, SchemeDeep, SchemePastel, SchemeNexus}
 
 // ParseScheme returns the scheme of name, and false where no scheme has
 // that name.

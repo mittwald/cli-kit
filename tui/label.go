@@ -182,7 +182,17 @@ type StatusBar struct {
 	left, right func() Line
 	// top makes it a title bar: no notices, in the theme's TitleBar style.
 	top bool
+	// watched are widgets its text shows, such as a shimmer, that animate.
+	watched []Widget
 }
+
+// Watch makes the bar animate with ws, widgets whose lines its text
+// shows, such as a Shimmer the left text holds: the application redraws
+// while they are Animating.
+func (s *StatusBar) Watch(ws ...Widget) *StatusBar { s.watched = append(s.watched, ws...); return s }
+
+// Children returns the widgets it watches.
+func (s *StatusBar) Children() []Widget { return s.watched }
 
 // NewStatusBar returns a status bar. left and right make the text on either
 // side for every frame; either may be nil.
@@ -242,19 +252,18 @@ func (s *StatusBar) Draw(c Canvas) {
 	c.Line(0, 0, TruncateLine(left, max(room, 0)))
 }
 
-// tabs is l with each span of a lone Tab widened to the start of the
-// second column of the table on the screen, or two blanks where there is
-// none: the text after it lines up with the table.
+// tabs is l with each span of a lone Tab made two blanks. The first one
+// on the bottom layer sets where the titles on the screen align: the text
+// after the badge of a panel's title lines up with the text after it.
 func (c Canvas) tabs(l Line) Line {
 	out := make(Line, 0, len(l))
 	x := 0
 	for _, s := range l {
 		if s.Text == Tab {
-			gap := 2
-			if at := c.alignAt(x + 1); at > 0 {
-				gap = at - x
+			if c.f != nil && c.f.base && c.f.barColumn < 0 {
+				c.f.barColumn = c.x + x + 2
 			}
-			s.Text = strings.Repeat(" ", gap)
+			s.Text = "  "
 		}
 		out = append(out, s)
 		x += textWidth(s.Text)
@@ -262,9 +271,10 @@ func (c Canvas) tabs(l Line) Line {
 	return out
 }
 
-// Tab is the text of a span in the line of a title bar that widens so the
-// text after it lines up with the second column of the table on the
-// screen: Line{{Text: "tool"}, {Text: tui.Tab}, {Text: "page"}}.
+// Tab is the text of a span in the line of a title bar after the name of
+// the tool: Line{{Text: "tool"}, {Text: tui.Tab}, {Text: "page"}}. The
+// badges of the panels' titles take the width of what is before it, so
+// the text after them lines up with the text after it.
 const Tab = "\t"
 
 // Size is one line.

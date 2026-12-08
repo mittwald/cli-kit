@@ -27,10 +27,25 @@ type buffer struct {
 func newBuffer(w, h int) *buffer {
 	w, h = max(w, 0), max(h, 0)
 	b := &buffer{w: w, h: h, cells: make([]cell, w*h)}
+	b.clear()
+	return b
+}
+
+// reuse returns b blank at w by h, or a new buffer where b is nil or of
+// another size, so a frame draws without allocating one.
+func (b *buffer) reuse(w, h int) *buffer {
+	if b == nil || b.w != max(w, 0) || b.h != max(h, 0) {
+		return newBuffer(w, h)
+	}
+	b.clear()
+	return b
+}
+
+// clear makes every cell blank.
+func (b *buffer) clear() {
 	for i := range b.cells {
 		b.cells[i] = blank
 	}
-	return b
 }
 
 func (b *buffer) at(x, y int) *cell { return &b.cells[y*b.w+x] }
@@ -194,6 +209,9 @@ type frame struct {
 	// drawn on the bottom layer starts, -1 for none: what the titles align
 	// to where there is no table.
 	titleColumn int
+	// barColumn is where the text after the Tab in the title bar starts,
+	// -1 for none: what the titles align to first.
+	barColumn int
 	// base is set while the bottom layer draws.
 	base bool
 }
@@ -307,7 +325,7 @@ func (c Canvas) put(x, y int, s string, st theme.Style) int {
 		return 0
 	}
 	used := 0
-	for _, g := range graphemes(s) {
+	for g := range graphemes(s) {
 		if g.width == 0 {
 			// A character of no width, such as a zero-width space, takes
 			// no cell: the terminal would not move past one.
