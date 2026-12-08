@@ -16,7 +16,7 @@ import (
 )
 
 func newTUICommand() *cobra.Command {
-	var mouse, mainScreen bool
+	var mouse, altScreen bool
 	var scheme, progress, bubbles string
 	cmd := &cobra.Command{
 		Use:   "tui",
@@ -32,8 +32,8 @@ func newTUICommand() *cobra.Command {
 			if mouse {
 				opts = append(opts, tui.WithMouse())
 			}
-			if mainScreen {
-				opts = append(opts, tui.WithoutAlternateScreen())
+			if altScreen {
+				opts = append(opts, tui.WithAlternateScreen())
 			}
 			if progress != "top" && progress != "bottom" {
 				return fmt.Errorf("--progress %q is neither top nor bottom", progress)
@@ -52,7 +52,7 @@ func newTUICommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&mouse, "mouse", false, "take clicks and the wheel")
-	cmd.Flags().BoolVar(&mainScreen, "main-screen", false, "draw on the main screen and leave the last frame there, not on the alternate screen")
+	cmd.Flags().BoolVar(&altScreen, "alt-screen", false, "draw on the alternate screen and leave nothing behind, not on the main screen")
 	cmd.Flags().StringVar(&scheme, "theme", string(theme.SchemeNexus), "the color scheme: default, muted, deep, pastel or nexus")
 	cmd.Flags().StringVar(&bubbles, "bubbles", "filled", "the shape of the speech bubbles: filled, ruled or above (b cycles them)")
 	cmd.Flags().StringVar(&progress, "progress", "bottom", "where the progress bar covers the list while it loads: top or bottom")

@@ -141,12 +141,16 @@ func WithTerminal(in, out *os.File) Option {
 	return func(a *App) { a.in, a.out = in, out }
 }
 
-// WithoutAlternateScreen draws on the terminal's main screen rather than
-// on the alternate one. What the screen showed before scrolls up into the
-// scrollback, and the last frame stays on the screen, above the shell's
-// prompt, once the application ends or is suspended. Text that scrolled
-// away, such as the lines before a resize, may be left in the scrollback.
-func WithoutAlternateScreen() Option { return func(a *App) { a.mainScreen = true } }
+// WithAlternateScreen draws on the terminal's alternate screen, as a
+// full-screen editor does: the shell's screen comes back as it was once
+// the application ends, and nothing of it is left.
+//
+// Without it the application draws on the main screen: what the screen
+// showed before scrolls up into the scrollback, and the last frame stays
+// on the screen, above the shell's prompt, once the application ends or is
+// suspended. Text that scrolled away, such as the lines before a resize,
+// may be left in the scrollback.
+func WithAlternateScreen() Option { return func(a *App) { a.altScreen = true } }
 
 // WithoutHelp leaves out the "?" binding that shows the help.
 func WithoutHelp() Option { return func(a *App) { a.noHelp = true } }
@@ -165,11 +169,11 @@ type App struct {
 	theme  Theme
 	themed bool
 	mouse  bool
-	// mainScreen draws on the main screen rather than the alternate one.
-	mainScreen bool
-	noHelp     bool
-	in         *os.File
-	out        *os.File
+	// altScreen draws on the alternate screen rather than the main one.
+	altScreen bool
+	noHelp    bool
+	in        *os.File
+	out       *os.File
 
 	// queue holds what Post handed over, and wake says it holds something.
 	queueMu sync.Mutex
@@ -895,7 +899,7 @@ func (a *App) Run() error {
 	if out == nil {
 		out = os.Stdout
 	}
-	t, err := openTerminal(in, out, a.mouse, a.mainScreen)
+	t, err := openTerminal(in, out, a.mouse, !a.altScreen)
 	if err != nil {
 		return err
 	}
