@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -46,7 +47,7 @@ func ParseBubbleShape(name string) (BubbleShape, bool) {
 }
 
 // BubbleShapeNames lists the names of the shapes, for the help of a flag.
-func BubbleShapeNames() []string { return bubbleShapeNames[:] }
+func BubbleShapeNames() []string { return slices.Clone(bubbleShapeNames[:]) }
 
 // MessageKind is who a message of a conversation is from, which sets the
 // color of its bubble.

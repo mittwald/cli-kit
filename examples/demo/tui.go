@@ -568,13 +568,27 @@ func (t *ticketApp) labelDialog(ks ...*ticket) {
 	}
 	cl := tui.NewCheckList(allLabels)
 	// A label is checked where every ticket has it.
+	before := make([]bool, len(allLabels))
 	for i, l := range allLabels {
-		cl.SetChecked(i, !slices.ContainsFunc(ks, func(k *ticket) bool { return !slices.Contains(k.labels, l) }))
+		before[i] = !slices.ContainsFunc(ks, func(k *ticket) bool { return !slices.Contains(k.labels, l) })
+		cl.SetChecked(i, before[i])
 	}
 	var d *tui.Dialog
 	save := func() {
+		// Only the labels toggled change: a label some of the tickets
+		// have, left unchecked, stays where it is.
+		after := cl.Checked()
 		for _, k := range ks {
-			k.labels = cl.Values()
+			for i, l := range allLabels {
+				switch {
+				case after[i] && !before[i] && !slices.Contains(k.labels, l):
+					k.labels = append(k.labels, l)
+				case !after[i] && before[i]:
+					k.labels = slices.DeleteFunc(k.labels, func(x string) bool { return x == l })
+				}
+			}
+			// The labels keep the order of allLabels.
+			slices.SortFunc(k.labels, func(a, b string) int { return slices.Index(allLabels, a) - slices.Index(allLabels, b) })
 		}
 		t.app.Close(d)
 		t.list.ClearMarks()
@@ -787,7 +801,13 @@ func (t *ticketApp) fillDetails() {
 			return val("normal")
 		}, edit: func() { t.togglePrio(k) }},
 		{label: "Department", value: func() tui.Line { return tui.Text(k.department, departmentColor(k.department)) }, edit: func() {
-			t.app.Choose("Department", departments, slices.Index(departments, k.department), func(i int) { k.department = departments[i] })
+			t.app.Choose("Department", departments, slices.Index(departments, k.department), func(i int) {
+				k.department = departments[i]
+				// The answers in the conversation name the department.
+				if k == t.current {
+					t.thread.Relayout()
+				}
+			})
 		}},
 	}
 	// A label a row, so all show however narrow the pane.

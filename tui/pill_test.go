@@ -335,7 +335,7 @@ func TestViewportTrackAndRule(t *testing.T) {
 
 func TestCursorAndMarkKeepColors(t *testing.T) {
 	badge := SolidWith(theme.RGB(240, 98, 118), theme.RGB(255, 255, 255))
-	muted := theme.RGB(110, 110, 120)
+	muted := theme.RGB(150, 150, 160)
 	l := NewList[string](nil).SetCells(func(s string) []Line { return []Line{Text(s+" ", badge), Text("x", muted)} })
 	l.SetColumns(Column{Title: "S"}, Column{Title: "T"})
 	l.SetItems([]string{"a", "b", "c"})
@@ -354,6 +354,24 @@ func TestCursorAndMarkKeepColors(t *testing.T) {
 				t.Errorf("cell %d of row %d on %v, want its own %v", at[0], y, bg, wantBg)
 			}
 		}
+	}
+}
+
+func TestSelectionRescuesAVanishingColor(t *testing.T) {
+	th := Schemes[theme.SchemeDefault].Dark
+	_, marked, _ := colors(th.Marked)
+	// A foreground in the color of the marked row's background.
+	same := theme.RGB(marked.c.r, marked.c.g, marked.c.b)
+	l := NewList[string](nil).SetCells(func(s string) []Line { return []Line{Text(s, ""), Text("x", same)} })
+	l.SetColumns(Column{Title: "S"}, Column{Title: "T"})
+	l.SetItems([]string{"a", "b"})
+	h := NewHeadless(New(l, WithTheme(th)), 12, 3)
+	h.Press("space") // marks a
+	line := h.Lines()[1]
+	x := textWidth(line[:strings.Index(line, "x")])
+	fg, bg, _ := colors(h.buf.at(x, 1).style)
+	if contrast(fg.c, bg.c) < underContrast {
+		t.Errorf("cell on a marked row = %v on %v, want it shaded to show", fg, bg)
 	}
 }
 
@@ -779,5 +797,32 @@ func TestDialogOnAPageGetsTheApplication(t *testing.T) {
 	h.Draw()
 	if !strings.Contains(h.Screen(), "THE ENTER KEY") {
 		t.Errorf("the dialog on a page shown later lacks the symbols:\n%s", h.Screen())
+	}
+}
+
+func TestWithSchemeKeepsThePlainFallback(t *testing.T) {
+	a := New(NewLabel("x", ""), WithTheme(PlainTheme), WithScheme(theme.SchemeNexus))
+	if a.themed {
+		t.Error("a scheme after a theme kept the theme's place: NO_COLOR would not draw PlainTheme")
+	}
+}
+
+func TestHandleKeyEndsTheRest(t *testing.T) {
+	a := New(NewLabel("x", ""), WithIdlePause(time.Millisecond))
+	a.lastInput = time.Now().Add(-time.Hour)
+	if !a.Resting() {
+		t.Fatal("not resting after an hour")
+	}
+	a.HandleKey(Key{Code: KeyRune, Rune: 'z'})
+	if a.Resting() {
+		t.Error("still resting after a key handed over with HandleKey")
+	}
+}
+
+func TestBubbleShapeNamesIsACopy(t *testing.T) {
+	names := BubbleShapeNames()
+	names[0] = "x"
+	if s, ok := ParseBubbleShape("filled"); !ok || s != BubbleFilled || BubbleFilled.String() != "filled" {
+		t.Error("changing the names returned changed the parser")
 	}
 }

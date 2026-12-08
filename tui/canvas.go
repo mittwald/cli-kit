@@ -253,7 +253,7 @@ func (c Canvas) WithStyle(base theme.Style) Canvas {
 }
 
 // withUnder returns c with under as what spans without a background of
-// their own are drawn on, after their colors were made readable without
+// their own are drawn on, their colors kept unless they would vanish on
 // it.
 func (c Canvas) withUnder(under theme.Style) Canvas {
 	c.under = under
@@ -275,7 +275,12 @@ func (c Canvas) style(s theme.Style) theme.Style {
 		}
 		c.f.readable[s] = r
 	}
-	return c.onUnder(own, r)
+	if c.under == "" || background(own) != "" {
+		return r
+	}
+	// On the under, such as a cursor row, the span keeps its color; only
+	// a color that would vanish on it is shaded.
+	return readableAt(c.onUnder(own, r), underContrast)
 }
 
 // onUnder is r, the style of a span drawn as own, on the under of c where

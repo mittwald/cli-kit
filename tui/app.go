@@ -98,7 +98,9 @@ func WithTheme(t Theme) Option { return func(a *App) { a.theme, a.themed = t, tr
 // WithScheme draws in the theme of scheme for the terminal's background,
 // as ThemeOf picks it, or in PlainTheme where the terminal takes no colors,
 // as without a theme.
-func WithScheme(s theme.Scheme) Option { return func(a *App) { a.theme = ThemeOf(s) } }
+func WithScheme(s theme.Scheme) Option {
+	return func(a *App) { a.theme, a.themed = ThemeOf(s), false }
+}
 
 // WithIdlePause lets the application rest once no key, click or paste came
 // in for d, until the next one does: Animated widgets stand still and the
@@ -556,6 +558,7 @@ func (a *App) ActiveBindings() []*Binding {
 // of the layer, and the application's bindings. It reports whether
 // anything took the key.
 func (a *App) HandleKey(k Key) bool {
+	a.lastInput = time.Now()
 	path := a.focusPath()
 	focused := path[len(path)-1]
 	name := k.String()
@@ -665,13 +668,14 @@ func (a *App) handleMouse(m Mouse) {
 
 // handle hands one decoded event to the application.
 func (a *App) handle(ev any) {
-	a.lastInput = time.Now()
 	switch ev := ev.(type) {
 	case Key:
 		a.HandleKey(ev)
 	case Paste:
+		a.lastInput = time.Now()
 		a.handlePaste(ev.Text)
 	case Mouse:
+		a.lastInput = time.Now()
 		a.handleMouse(ev)
 	}
 }

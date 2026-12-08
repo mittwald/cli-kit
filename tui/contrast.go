@@ -14,6 +14,11 @@ import (
 // lighter or darker shade of its own color instead.
 const minContrast = 3.0
 
+// underContrast is the contrast a foreground needs on the background of a
+// cursor or marked row: lower than minContrast, so a cell keeps the color
+// it has on a plain row unless it would all but vanish.
+const underContrast = 1.5
+
 // rgb is a color in 8-bit sRGB.
 type rgb struct{ r, g, b uint8 }
 
@@ -30,12 +35,15 @@ type color struct {
 // white on a dark background and toward black on a light one, as the
 // nearest color of the 256-color palette. A style with reverse video, or
 // with a color the palette of the terminal decides, is left alone.
-func readable(style theme.Style) theme.Style {
+func readable(style theme.Style) theme.Style { return readableAt(style, minContrast) }
+
+// readableAt is readable with need as the contrast needed.
+func readableAt(style theme.Style, need float64) theme.Style {
 	if !strings.Contains(string(style), "48;") {
 		return style
 	}
 	fg, bg, reverse := colors(style)
-	if reverse || !fg.known || !bg.known || contrast(fg.c, bg.c) >= minContrast {
+	if reverse || !fg.known || !bg.known || contrast(fg.c, bg.c) >= need {
 		return style
 	}
 	toward := rgb{255, 255, 255}
@@ -44,7 +52,7 @@ func readable(style theme.Style) theme.Style {
 	}
 	for step := 1; step <= 10; step++ {
 		n := nearest256(mix(fg.c, toward, float64(step)/10))
-		if contrast(palette256(n), bg.c) >= minContrast {
+		if contrast(palette256(n), bg.c) >= need {
 			return theme.Join(style, theme.Fg256(n))
 		}
 	}
