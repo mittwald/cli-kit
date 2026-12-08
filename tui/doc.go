@@ -40,17 +40,22 @@
 //     (a bar over a row, such as a progress bar while a list loads)
 //   - Text: [Label], [Viewport] (a scrolling, searchable pager), [Badge] and
 //     [BadgeWidth] (on a [Solid] or [SolidWith] color), [Tags], [GradientText],
-//     [Scale] (a color by value, such as by age)
+//     [Theme.UrgencyStyle] (a color by how long something waited),
+//     [Theme.Bubble] (a message of a conversation as a speech bubble)
 //   - Motion: [Shimmer] (text whose colors flow while work runs),
 //     [ProgressBar] (a bar with its label inside that glides to its
-//     value); any widget that is [Animated] keeps the screen redrawing
+//     value); any widget that is [Animated] keeps the screen redrawing,
+//     until [WithIdlePause] lets the application rest
 //   - Input: [Input], [TextArea], [Toggle] (checkbox or switch),
 //     [RadioGroup], [CheckList], [Select], [Button], [Form]
-//   - Choosing: [List] (a list or a table, with a filter, marks, flags in
-//     the gutter, cells of several styles and pages loaded on demand)
+//   - Choosing: [List] (a list or a table, with a filter, marks, cells of
+//     several styles and pages loaded on demand)
 //   - Layers: [Dialog], [App.Push], [App.Confirm], [App.Prompt],
 //     [App.Choose], [App.Menu], [App.EditText]
-//   - Chrome: [NewTitleBar], [Legend], [StatusBar], the help on "?"
+//   - Chrome: [NewTitleBar], [Legend], [StatusBar], the help on "?", a
+//     [Guide] the titles of panels line up on
+//   - Colors: a [Theme], built-in by [Schemes] or made from a [Palette]
+//     with [NewTheme]; keys shown in [KeySymbols]
 //
 // # Keys
 //

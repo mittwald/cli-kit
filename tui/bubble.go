@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/mittwald/cli-kit/theme"
@@ -22,18 +23,30 @@ const (
 	BubbleAbove
 )
 
-// BubbleShapes are the shapes by name, for a flag or a setting.
-var BubbleShapes = map[string]BubbleShape{"filled": BubbleFilled, "ruled": BubbleRuled, "above": BubbleAbove}
+// bubbleShapeNames are the names of the shapes, in their order.
+var bubbleShapeNames = [...]string{"filled", "ruled", "above"}
 
-// String is the name of the shape.
+// String is the name of the shape: filled, ruled or above.
 func (s BubbleShape) String() string {
-	for name, shape := range BubbleShapes {
-		if shape == s {
-			return name
+	if s < 0 || int(s) >= len(bubbleShapeNames) {
+		return "BubbleShape(" + strconv.Itoa(int(s)) + ")"
+	}
+	return bubbleShapeNames[s]
+}
+
+// ParseBubbleShape returns the shape of name, as String gives it, for a
+// flag or a setting, and false where no shape has that name.
+func ParseBubbleShape(name string) (BubbleShape, bool) {
+	for i, n := range bubbleShapeNames {
+		if n == name {
+			return BubbleShape(i), true
 		}
 	}
-	return "filled"
+	return BubbleFilled, false
 }
+
+// BubbleShapeNames lists the names of the shapes, for the help of a flag.
+func BubbleShapeNames() []string { return bubbleShapeNames[:] }
 
 // MessageKind is who a message of a conversation is from, which sets the
 // color of its bubble.
@@ -48,15 +61,33 @@ const (
 	MessageNote
 )
 
-// Bubble lays out a message as a speech bubble of shape in the colors of
-// the theme: head, such as the author and the time, and body, the
-// text, wrapped. The bubble is as wide as its widest row, at most maxWidth
-// cells, at the left edge of a line width cells wide for a message that
-// came in, at the right edge for one that went out or a note. Spans keep
-// their own colors; a badge keeps its background. A filled bubble where
-// the theme fills it with no background, as PlainTheme does, is ruled
-// instead, so it still shows.
-func (th Theme) Bubble(shape BubbleShape, kind MessageKind, head Line, body []Line, maxWidth, width int) []Line {
+// Bubble is a message of a conversation, as Theme.Bubble lays it out.
+type Bubble struct {
+	// Shape is how the bubble is drawn.
+	Shape BubbleShape
+	// Kind is who the message is from: it sets the color and the side.
+	Kind MessageKind
+	// Head is the line above the text, such as the author and the time.
+	Head Line
+	// Body is the text, wrapped to the bubble.
+	Body []Line
+	// MaxWidth is how wide the bubble grows at most, in cells; 0 for three
+	// quarters of the line.
+	MaxWidth int
+}
+
+// Bubble lays b out as a speech bubble in the colors of the theme, on a
+// line width cells wide: as wide as its widest row, at most b.MaxWidth, at
+// the left edge for a message that came in, at the right edge for one that
+// went out or a note. Spans keep their own colors; a badge keeps its
+// background. A filled bubble where the theme fills it with no background,
+// as PlainTheme does, is ruled instead, so it still shows.
+func (th Theme) Bubble(b Bubble, width int) []Line {
+	shape, kind, head, body := b.Shape, b.Kind, b.Head, b.Body
+	maxWidth := b.MaxWidth
+	if maxWidth <= 0 {
+		maxWidth = width * 3 / 4
+	}
 	fill, border := th.BubbleIn, th.BubbleInBorder
 	switch kind {
 	case MessageOut:

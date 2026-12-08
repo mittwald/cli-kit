@@ -209,6 +209,8 @@ type Panel struct {
 	pad    int
 	// layer draws the title as the title of a dialog.
 	layer bool
+	// guide is what the text after the title lines up with, nil for none.
+	guide *Guide
 }
 
 // NewPanel returns a panel around child with a title.
@@ -217,6 +219,10 @@ func NewPanel(title string, child Widget) *Panel {
 	p.SetTitle(title)
 	return p
 }
+
+// SetGuide lines the text after the title up with g, and offers g the end
+// of the title for a page where nothing else sets it.
+func (p *Panel) SetGuide(g *Guide) *Panel { p.guide = g; return p }
 
 // SetTitle sets the title, drawn in the theme's Title style.
 func (p *Panel) SetTitle(title string) { p.title = Line{{Text: title}} }
@@ -250,9 +256,7 @@ func (p *Panel) Draw(c Canvas) {
 		if p.layer && len(title) > 0 && title[0].Style == "" {
 			title = append(Line{{Text: title[0].Text, Style: th.DialogTitle}}, title[1:]...)
 		}
-		// The text after the title lines up with the second column of
-		// the table on the screen.
-		inner := c.card(title, p.footer, c.HasFocus(p), !p.layer)
+		inner := c.card(title, p.footer, c.HasFocus(p), p.guide)
 		inner.Sub(p.pad, 0, inner.Width()-2*p.pad, inner.Height()).Draw(p.child)
 		return
 	}

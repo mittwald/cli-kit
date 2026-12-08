@@ -35,10 +35,11 @@ func newTUICommand() *cobra.Command {
 			if progress != "top" && progress != "bottom" {
 				return fmt.Errorf("--progress %q is neither top nor bottom", progress)
 			}
-			if _, ok := tui.BubbleShapes[bubbles]; bubbles != "" && !ok {
-				return fmt.Errorf("--bubbles %q is not one of filled, ruled or above", bubbles)
+			shape, ok := tui.ParseBubbleShape(bubbles)
+			if !ok {
+				return fmt.Errorf("--bubbles %q is not one of %v", bubbles, tui.BubbleShapeNames())
 			}
-			app := newTicketApp(progress == "top", bubbles, opts...)
+			app := newTicketApp(progress == "top", shape, opts...)
 			err := app.Run()
 			if errors.Is(err, tui.ErrNotATerminal) {
 				fmt.Fprintln(os.Stderr, "demo: tui needs a terminal")
@@ -49,7 +50,7 @@ func newTUICommand() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&mouse, "mouse", false, "take clicks and the wheel")
 	cmd.Flags().StringVar(&scheme, "theme", string(theme.SchemeNexus), "the color scheme: default, muted, deep, pastel or nexus")
-	cmd.Flags().StringVar(&bubbles, "bubbles", "", "the shape of the speech bubbles: filled, ruled or above (b cycles them)")
+	cmd.Flags().StringVar(&bubbles, "bubbles", "filled", "the shape of the speech bubbles: filled, ruled or above (b cycles them)")
 	cmd.Flags().StringVar(&progress, "progress", "bottom", "where the progress bar covers the list while it loads: top or bottom")
 	return cmd
 }
@@ -129,7 +130,10 @@ func sampleTickets() []*ticket {
 
 // ticketApp is the state of the demo.
 type ticketApp struct {
-	app     *tui.App
+	app *tui.App
+	// guide lines the titles of the panels up with the page name in the
+	// title bar.
+	guide   *tui.Guide
 	pages   *tui.Pages
 	tickets []*ticket
 	list    *tui.List[*ticket]
@@ -170,13 +174,12 @@ type detailRow struct {
 
 // newTicketApp returns the application; with progressTop, the progress bar
 // covers the first row under the header of the list, else its last row;
-// bubbles is the shape of the speech bubbles, one of tui.BubbleShapes, ""
-// for filled ones.
-func newTicketApp(progressTop bool, bubbles string, opts ...tui.Option) *tui.App {
-	t := &ticketApp{tickets: sampleTickets(), progressTop: progressTop}
-	t.bubbles = tui.BubbleShapes[bubbles]
+// bubbles is the shape of the speech bubbles.
+func newTicketApp(progressTop bool, bubbles tui.BubbleShape, opts ...tui.Option) *tui.App {
+	t := &ticketApp{tickets: sampleTickets(), progressTop: progressTop, bubbles: bubbles}
 	t.filters.statuses = map[string]bool{"open": true, "inProgress": true, "waiting": true}
-	t.wordmark = tui.NewShimmer("nexus-cli").SetIdlePause(30 * time.Second)
+	t.wordmark = tui.NewShimmer("nexus-cli")
+	t.guide = tui.NewGuide()
 	t.pages = tui.NewPages()
 	t.pages.Add("list", t.listPage())
 	t.pages.Add("ticket", t.ticketPage())
@@ -207,9 +210,11 @@ func newTicketApp(progressTop bool, bubbles string, opts ...tui.Option) *tui.App
 		},
 		func() tui.Line {
 			return tui.Line{{Text: "support@example.com", Style: t.app.Theme().Muted}}
-		}).Watch(t.wordmark)
+		}).SetGuide(t.guide)
 	root := tui.VBox(tui.Fit(top), tui.Grow(t.pages), tui.Fit(tui.NewLegend()), tui.Fit(status))
-	t.app = tui.New(root, opts...)
+	// The wordmark flows until nobody touched a key for half a minute.
+	t.app = tui.New(root, append([]tui.Option{tui.WithIdlePause(30 * time.Second)}, opts...)...)
+	t.app.Watch(t.wordmark)
 	km := t.app.Keymap()
 	km.Bind("quit", t.quit, "q").InGroup("General")
 	km.Bind("suspend", t.app.Suspend, "ctrl+z").Hide().InGroup("General")
@@ -221,7 +226,7 @@ func newTicketApp(progressTop bool, bubbles string, opts ...tui.Option) *tui.App
 
 // cycleBubbles shows the bubbles in the next shape.
 func (t *ticketApp) cycleBubbles() {
-	t.bubbles = (t.bubbles + 1) % 3
+	t.bubbles = (t.bubbles + 1) % tui.BubbleShape(len(tui.BubbleShapeNames()))
 	t.thread.Relayout()
 	t.app.Notifyf(tui.LevelInfo, "bubbles: %s", t.bubbles)
 }
@@ -307,7 +312,7 @@ func (t *ticketApp) statusBadgeStyle(status string) theme.Style {
 // ageStyle colors the age of a ticket by how long it waits: green for
 // less than an hour, yellow for less than a day, red after that.
 func (t *ticketApp) ageStyle(updated time.Time) theme.Style {
-	return t.th().AgeStyle(time.Since(updated))
+	return t.th().UrgencyStyle(time.Since(updated))
 }
 
 // departmentColor and labelColor give each department and each label a
@@ -390,7 +395,7 @@ func (t *ticketApp) listPage() tui.Widget {
 	if t.progressTop {
 		t.overlay.SetRow(1)
 	}
-	t.panel = tui.NewPanel("Tickets", t.overlay)
+	t.panel = tui.NewPanel("Tickets", t.overlay).SetGuide(t.guide)
 	// The list has a gutter of its own, and the row under the cursor runs
 	// from edge to edge.
 	t.panel.SetPadding(0)
@@ -664,7 +669,7 @@ func (t *ticketApp) ticketPage() tui.Widget {
 	// The scroll bar of the thread and a rule beside the reply make one
 	// line down the whole page, between the messages and the details.
 	t.thread = tui.NewViewport().SetTrack(true)
-	t.threadP = tui.NewPanel("Conversation", t.thread)
+	t.threadP = tui.NewPanel("Conversation", t.thread).SetGuide(t.guide)
 	t.threadP.SetPadding(0)
 	t.reply = tui.NewTextArea().SetLimit(8000).SetPlaceholder("Write a reply… (Markdown)")
 	t.internal = tui.NewSwitch("internal", true)
@@ -677,7 +682,7 @@ func (t *ticketApp) ticketPage() tui.Widget {
 	t.replyP = tui.NewPanel("Reply", tui.HBox(
 		tui.Grow(tui.VBox(tui.Grow(tui.Pad(t.reply, 0, 1, 0, 1)), tui.Fit(bottom))),
 		tui.Fixed(1, tui.VRule{}),
-	))
+	)).SetGuide(t.guide)
 	t.replyP.SetPadding(0)
 	t.reply.OnChange = func(string) { t.replyFooter() }
 	t.internal.OnChange = func(bool) { t.replyFooter() }
@@ -694,7 +699,7 @@ func (t *ticketApp) ticketPage() tui.Widget {
 	t.details.Keymap().Unbind("/")
 	t.details.Keymap().Unbind("space")
 	left := tui.VBox(tui.GrowBy(3, t.threadP), tui.GrowBy(2, t.replyP))
-	right := tui.NewPanel("Details", t.details)
+	right := tui.NewPanel("Details", t.details).SetGuide(t.guide)
 	right.SetPadding(0)
 	page := tui.NewKeyed(tui.HBox(tui.GrowBy(3, left), tui.GrowBy(1, right)))
 	km := page.Keymap()
@@ -756,7 +761,7 @@ func (t *ticketApp) fillThread() {
 			for l := range strings.SplitSeq(m.text, "\n") {
 				body = append(body, tui.Text(l, ""))
 			}
-			lines = append(lines, th.Bubble(t.bubbles, kind, head, body, width*3/4, width)...)
+			lines = append(lines, th.Bubble(tui.Bubble{Shape: t.bubbles, Kind: kind, Head: head, Body: body}, width)...)
 			lines = append(lines, nil)
 		}
 		return lines

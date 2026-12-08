@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -99,6 +100,34 @@ func WithTheme(t Theme) Option { return func(a *App) { a.theme, a.themed = t, tr
 // as without a theme.
 func WithScheme(s theme.Scheme) Option { return func(a *App) { a.theme = ThemeOf(s) } }
 
+// WithIdlePause lets the application rest once no key, click or paste came
+// in for d, until the next one does: Animated widgets stand still and the
+// screen is not redrawn for them, so an application left alone costs
+// nothing. A spinner and a notice go on. 0, the default, never rests.
+func WithIdlePause(d time.Duration) Option { return func(a *App) { a.idlePause = d } }
+
+// WithKeySymbols shows keys with symbols, in the legend, the help and the
+// hints: those of DefaultKeySymbols, changed by symbols, such as
+// KeySymbols{"enter": "enter"} for a font without ⏎.
+func WithKeySymbols(symbols KeySymbols) Option {
+	return func(a *App) {
+		a.keySymbols = DefaultKeySymbols()
+		maps.Copy(a.keySymbols, symbols)
+	}
+}
+
+// KeySymbols returns the symbols the application shows keys with, its
+// own: a change to them shows in this application only.
+func (a *App) KeySymbols() KeySymbols {
+	if a == nil {
+		return DefaultKeySymbols()
+	}
+	if a.keySymbols == nil {
+		a.keySymbols = DefaultKeySymbols()
+	}
+	return a.keySymbols
+}
+
 // WithMouse turns the mouse on: clicks focus widgets and reach Clickers,
 // the wheel scrolls. Text can then be selected with Shift held, in most
 // terminals.
@@ -121,9 +150,6 @@ func WithoutHelp() Option { return func(a *App) { a.noHelp = true } }
 // goroutine that runs it. Work that blocks, such as a request, goes through
 // [App.Go]; other goroutines reach the application through [App.Post].
 type App struct {
-	// column is where the text after a title starts, the second column of
-	// the table on the screen, as the last frame found it; -1 for none.
-	column int
 	root   *layer
 	layers []*layer
 	keymap *Keymap
@@ -146,8 +172,15 @@ type App struct {
 	width  int
 	height int
 	prev   *buffer
-	// lastInput is when the last key, click or paste came in.
+	// lastInput is when the last key, click or paste came in; idlePause
+	// how long after it the application rests, 0 for never.
 	lastInput time.Time
+	idlePause time.Duration
+	// keySymbols show the keys, nil for DefaultKeySymbols.
+	keySymbols KeySymbols
+	// watched are widgets shown through another's text, which animate
+	// with it.
+	watched []Widget
 	// spare is a buffer no longer shown, which the next frame draws into;
 	// readable caches what readable makes of a style across frames.
 	spare    *buffer
@@ -169,7 +202,6 @@ type App struct {
 // New returns an application that shows root.
 func New(root Widget, opts ...Option) *App {
 	a := &App{
-		column:  -1,
 		root:    &layer{w: root},
 		keymap:  NewKeymap(),
 		theme:   DefaultTheme(),
@@ -181,6 +213,7 @@ func New(root Widget, opts ...Option) *App {
 	for _, o := range opts {
 		o(a)
 	}
+	attach(a, root)
 	a.keymap.Bind("quit", a.Quit, "ctrl+c").Hide().InGroup("General")
 	if !a.noHelp {
 		a.keymap.Bind("help", a.ShowHelp, "?", "f1").InGroup("General")
@@ -203,6 +236,7 @@ func (a *App) Root() Widget { return a.root.w }
 // focusable widget.
 func (a *App) SetRoot(w Widget) {
 	a.root.w = w
+	attach(a, w)
 	// The widget that had the focus learns it lost it, then the new tree
 	// gets its first focusable widget.
 	if a.top() == a.root {
@@ -325,6 +359,7 @@ func (a *App) top() *layer { return a.layers[len(a.layers)-1] }
 func (a *App) Push(w Widget, opts LayerOptions) {
 	notifyFocus(a.top().focus, false)
 	l := &layer{w: w, opts: opts}
+	attach(a, w)
 	a.layers = append(a.layers, l)
 	if opts.Focus != nil {
 		a.setFocus(l, opts.Focus)
@@ -712,20 +747,12 @@ func layerRect(l *layer, w, h int) (x, y, lw, lh int) {
 // render draws a frame of the whole application.
 func (a *App) render(w, h int) (*buffer, *frame) {
 	buf, f := a.renderOnce(w, h)
-	if f.barColumn >= 0 {
-		// The title bar sets the column for every title.
-		f.column = f.barColumn
-	}
-	if f.column < 0 {
-		// Without a table, the titles line up with the first panel's.
-		f.column = f.titleColumn
-	}
-	if f.column != a.column {
-		// The titles are drawn before the table that says where its
-		// second column starts: once more, now that it is known.
-		a.column = f.column
+	if f.settle() {
+		// A title was drawn before what sets its guide: once more, now
+		// that the guide is known.
 		a.spare = buf
 		buf, f = a.renderOnce(w, h)
+		f.settle()
 	}
 	return buf, f
 }
@@ -737,7 +764,7 @@ func clearRegions(regions []region) []region {
 	return regions[:0]
 }
 
-// renderOnce draws a frame, its titles aligned to the column of the last.
+// renderOnce draws a frame, its titles aligned to the guides of the last.
 func (a *App) renderOnce(w, h int) (*buffer, *frame) {
 	buf := a.spare.reuse(w, h)
 	a.spare = nil
@@ -745,17 +772,19 @@ func (a *App) renderOnce(w, h int) (*buffer, *frame) {
 		a.readable = map[theme.Style]theme.Style{}
 	}
 	path := a.focusPath()
-	f := &frame{buf: buf, theme: a.theme, cursorX: -1, cursorY: -1, align: a.column, column: -1, titleColumn: -1, barColumn: -1, base: true, readable: a.readable, regions: clearRegions(a.regions)}
+	f := &frame{buf: buf, theme: a.theme, cursorX: -1, cursorY: -1, readable: a.readable, regions: clearRegions(a.regions)}
 	f.focusPath = path
 	f.focus = path[len(path)-1]
 	f.app = a
 	app := Canvas{f: f, w: w, h: h}
 	for i, l := range a.layers {
+		// A widget shown now, such as on a page just switched to, has
+		// its application before it is sized.
+		attach(a, l.w)
 		if i == 0 {
 			app.Draw(l.w)
 			continue
 		}
-		f.base = false
 		x, y, lw, lh := layerRect(l, w, h)
 		c := app.Sub(x, y, lw, lh).WithStyle(a.theme.Dialog)
 		c.Fill("")
@@ -785,13 +814,34 @@ func (a *App) pace() time.Duration {
 	if len(a.busy) > 0 || a.notice != nil {
 		d = tickInterval
 	}
+	if a.Resting() {
+		return d
+	}
+	roots := make([]Widget, 0, len(a.layers)+len(a.watched))
 	for _, l := range a.layers {
-		if i := animationPace(a, l.w); i > 0 && (d == 0 || i < d) {
+		roots = append(roots, l.w)
+	}
+	for _, w := range append(roots, a.watched...) {
+		if i := animationPace(w); i > 0 && (d == 0 || i < d) {
 			d = i
 		}
 	}
 	return d
 }
+
+// Watch redraws the application while ws are Animating, widgets whose text
+// another one shows rather than drawing them itself, such as a Shimmer
+// whose Line the text of a title bar holds.
+func (a *App) Watch(ws ...Widget) {
+	for _, w := range ws {
+		attach(a, w)
+	}
+	a.watched = append(a.watched, ws...)
+}
+
+// Resting reports whether the application rests, as WithIdlePause has
+// it: an Animated widget that would flow stands still while it does.
+func (a *App) Resting() bool { return a.idlePause > 0 && a.Idle() >= a.idlePause }
 
 // Idle is how long ago the last key, click or paste came in.
 func (a *App) Idle() time.Duration {

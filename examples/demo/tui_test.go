@@ -10,7 +10,7 @@ import (
 
 // TestTicketDemo walks through the screens of the tui demo.
 func TestTicketDemo(t *testing.T) {
-	h := tui.NewHeadless(newTicketApp(false, ""), 110, 26)
+	h := tui.NewHeadless(newTicketApp(false, tui.BubbleFilled), 110, 26)
 	want := func(what string, parts ...string) {
 		t.Helper()
 		s := h.Screen()
@@ -50,7 +50,7 @@ func TestTicketDemo(t *testing.T) {
 }
 
 func TestClosingATicketTakesItOffTheOpenList(t *testing.T) {
-	app := newTicketApp(false, "")
+	app := newTicketApp(false, tui.BubbleFilled)
 	h := tui.NewHeadless(app, 110, 26)
 	h.Press("m", "c", "enter")
 	lines := h.Lines()

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"maps"
 	"strconv"
 	"strings"
 )
@@ -110,11 +111,15 @@ func (k Key) Printable() bool {
 	return k.Code == KeyRune && k.Mod&(ModCtrl|ModAlt) == 0 && textRune(k.Rune)
 }
 
-// KeySymbols are what KeyLabel shows for named keys and for the modifiers
-// ctrl, alt and shift: a symbol where one reads at a glance, such as ⏎ for
-// enter, and the short name everyone knows otherwise, such as esc. A tool
-// may change them, before the application draws, to suit its users' fonts.
-var KeySymbols = map[string]string{
+// KeySymbols are how keys are shown in the legend, the help and the
+// hints, by key name and for the modifiers ctrl, alt and shift: a symbol
+// where one reads at a glance, such as ⏎ for enter, and the short name
+// everyone knows otherwise, such as esc. WithKeySymbols changes them for an
+// application, to suit its users' fonts.
+type KeySymbols map[string]string
+
+// defaultKeySymbols are what DefaultKeySymbols returns copies of.
+var defaultKeySymbols = KeySymbols{
 	"up":        "↑",
 	"down":      "↓",
 	"left":      "←",
@@ -134,17 +139,25 @@ var KeySymbols = map[string]string{
 	"shift":     "⇧",
 }
 
-// modifierOrder is the modifiers in the order KeyLabel shows them, as macOS
+// DefaultKeySymbols returns a copy of the symbols an application shows
+// keys with unless WithKeySymbols changes them.
+func DefaultKeySymbols() KeySymbols { return maps.Clone(defaultKeySymbols) }
+
+// modifierOrder is the modifiers in the order Label shows them, as macOS
 // menus do.
 var modifierOrder = []string{"ctrl", "alt", "shift"}
 
-// KeyLabel is the short form of a key name for the legend, in KeySymbols:
-// "↑" for "up", "⏎" for "enter", "ctrl-s" for "ctrl+s", "⇧-tab" for
-// "shift+tab". Modifiers and the key are joined by "-"; a key without a
-// symbol, such as "f1", comes back as it is.
-func KeyLabel(name string) string {
+// KeyLabel is the short form of a key name in DefaultKeySymbols, as
+// KeySymbols.Label gives it.
+func KeyLabel(name string) string { return defaultKeySymbols.Label(name) }
+
+// Label is the short form of a key name for the legend: "↑" for "up", "⏎"
+// for "enter", "ctrl-s" for "ctrl+s", "⇧-tab" for "shift+tab". Modifiers
+// and the key are joined by "-"; a key without a symbol, such as "f1",
+// comes back as it is.
+func (s KeySymbols) Label(name string) string {
 	if name == "+" || !strings.Contains(name, "+") {
-		if label, ok := KeySymbols[name]; ok {
+		if label, ok := s[name]; ok {
 			return label
 		}
 		return name
@@ -162,7 +175,7 @@ func KeyLabel(name string) string {
 	var b strings.Builder
 	for _, m := range modifierOrder {
 		if held[m] {
-			if sym, ok := KeySymbols[m]; ok {
+			if sym, ok := s[m]; ok {
 				b.WriteString(sym)
 			} else {
 				b.WriteString(m)
@@ -170,7 +183,7 @@ func KeyLabel(name string) string {
 			b.WriteByte('-')
 		}
 	}
-	if label, ok := KeySymbols[key]; ok {
+	if label, ok := s[key]; ok {
 		key = label
 	}
 	b.WriteString(key)

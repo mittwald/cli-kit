@@ -55,34 +55,6 @@ func TestTags(t *testing.T) {
 	}
 }
 
-func TestScale(t *testing.T) {
-	green, red := theme.RGB(0, 200, 0), theme.RGB(200, 0, 0)
-	if Scale(0, green, red) != green || Scale(1, green, red) != red || Scale(7, green, red) != red {
-		t.Error("the ends of the scale are not its stops")
-	}
-	if fg, _, _ := colors(Scale(0.5, green, red)); fg.c != (rgb{100, 100, 0}) {
-		t.Errorf("middle = %v", fg.c)
-	}
-	if Scale(0.5, "31") != "31" || Scale(0.5) != "" {
-		t.Error("a scale without colors")
-	}
-}
-
-func TestListFlag(t *testing.T) {
-	l := NewList(func(s string) []Span { return []Span{{Text: s}} })
-	l.SetItems([]string{"a", "b"})
-	l.SetFlag(func(s string) Span {
-		if s == "b" {
-			return Span{Text: "!"}
-		}
-		return Span{}
-	})
-	h := NewHeadless(New(l), 10, 2)
-	if got := h.Lines(); got[0] != "   a" || got[1] != " ! b" {
-		t.Errorf("rows = %q", got)
-	}
-}
-
 func TestSwitchLabelIsABadge(t *testing.T) {
 	sw := NewSwitch("internal", true)
 	other := NewButton("x", nil)
@@ -185,24 +157,6 @@ func TestCursorRunsEdgeToEdge(t *testing.T) {
 	}
 }
 
-func TestFlagSitsOnALeadingBadge(t *testing.T) {
-	badge := theme.Join(theme.BgRGB(200, 0, 0), theme.RGB(255, 255, 255))
-	l := NewList[string](nil).SetCells(func(s string) []Line { return []Line{{Badge(s, badge)}} })
-	l.SetColumns(Column{Title: "S"})
-	l.SetFlag(func(string) Span { return Span{Text: "!", Style: theme.RGB(255, 0, 0)} })
-	l.SetItems([]string{"a", "b"})
-	h := NewHeadless(New(l), 10, 3)
-	for x := range 3 {
-		if got := background(h.buf.at(x, 2).style); got != background(badge) {
-			t.Errorf("gutter cell %d = %q, want the badge's background", x, h.buf.at(x, 2).style)
-		}
-	}
-	fg, bg, _ := colors(h.buf.at(flagX, 2).style)
-	if fg.c.r < 2*max(fg.c.g, fg.c.b) || contrast(fg.c, bg.c) < hueContrast {
-		t.Errorf("flag = %q, want it red, in a shade that reads on the badge", h.buf.at(flagX, 2).style)
-	}
-}
-
 func TestHorizontalRadioClick(t *testing.T) {
 	r := NewRadioGroup([]string{"a", "b", "c"}, 0).SetHorizontal(true)
 	h := NewHeadless(New(r), 30, 1)
@@ -218,11 +172,9 @@ func TestMarkSitsOnALeadingBadge(t *testing.T) {
 	badge := theme.Join(theme.BgRGB(200, 0, 0), theme.RGB(255, 255, 255))
 	l := NewList[string](nil).SetCells(func(s string) []Line { return []Line{{Badge(s, badge)}} })
 	l.SetColumns(Column{Title: "S"})
-	l.SetFlag(func(string) Span { return Span{Text: "!", Style: theme.RGB(255, 40, 40)} })
 	l.SetItems([]string{"a", "b", "c"})
 	a := New(l)
 	h := NewHeadless(a, 10, 4)
-	flag := h.buf.at(flagX, 3).style
 	h.Press("space", "space") // marks a and b, moves to c
 	for _, y := range []int{1, 2} {
 		if got := h.buf.at(0, y); got.text != "▌" || background(got.style) != background(badge) {
@@ -230,13 +182,6 @@ func TestMarkSitsOnALeadingBadge(t *testing.T) {
 		}
 		if got := h.buf.at(1, y); background(got.style) != background(badge) {
 			t.Errorf("cell after the mark of row %d = %q, want the badge", y, got.style)
-		}
-	}
-	// The flag looks the same marked, under the cursor and neither.
-	want, _, _ := colors(flag)
-	for _, y := range []int{1, 2, 3} {
-		if fg, _, _ := colors(h.buf.at(flagX, y).style); fg != want {
-			t.Errorf("flag of row %d = %v, want %v", y, fg, want)
 		}
 	}
 }
@@ -374,15 +319,6 @@ func TestMarkedRowKeepsItsColors(t *testing.T) {
 	}
 }
 
-func TestKeepHueStaysRed(t *testing.T) {
-	for _, bg := range []theme.Style{theme.BgRGB(240, 98, 118), theme.BgRGB(168, 133, 70), theme.BgRGB(30, 30, 40)} {
-		fg, b, _ := colors(keepHue(theme.Join(bg, theme.RGB(255, 40, 40))))
-		if fg.c.r < 2*max(fg.c.g, fg.c.b) || contrast(fg.c, b.c) < hueContrast {
-			t.Errorf("on %q: flag %v, want a red that reads", bg, fg.c)
-		}
-	}
-}
-
 func TestViewportTrackAndRule(t *testing.T) {
 	v := NewViewport().SetTrack(true)
 	v.SetLines([]Line{Text("a", "")})
@@ -402,13 +338,12 @@ func TestCursorAndMarkKeepColors(t *testing.T) {
 	muted := theme.RGB(110, 110, 120)
 	l := NewList[string](nil).SetCells(func(s string) []Line { return []Line{Text(s+" ", badge), Text("x", muted)} })
 	l.SetColumns(Column{Title: "S"}, Column{Title: "T"})
-	l.SetFlag(func(string) Span { return Span{Text: "!", Style: theme.Join(theme.Bold, theme.RGB(255, 40, 40))} })
 	l.SetItems([]string{"a", "b", "c"})
 	h := NewHeadless(New(l, WithTheme(Schemes[theme.SchemeDefault].Dark)), 20, 4)
 	h.Press("space") // marks a; the cursor on b, c plain
 	line := h.Lines()[3]
 	x := textWidth(line[:strings.Index(line, "x")])
-	for _, at := range [][2]int{{1, 0}, {3, 0}, {x, 0}} {
+	for _, at := range [][2]int{{1, 0}, {x, 0}} {
 		want, wantBg, _ := colors(h.buf.at(at[0], 3).style)
 		for _, y := range []int{1, 2} {
 			fg, bg, _ := colors(h.buf.at(at[0], y).style)
@@ -437,10 +372,12 @@ func TestTitlesAlignWithTheTitleBar(t *testing.T) {
 	l := NewList[string](nil).SetCells(func(s string) []Line { return []Line{Text(s, ""), Text("x", "")} })
 	l.SetColumns(Column{Title: "STATUS"}, Column{Title: "ID"})
 	l.SetItems([]string{"waiting"})
-	p := NewPanel("T", l)
+	g := NewGuide()
+	l.SetGuide(g)
+	p := NewPanel("T", l).SetGuide(g)
 	p.SetPadding(0)
 	p.SetTitleLine(Line{{Text: "T"}, {Text: "rest"}})
-	top := NewTitleBar(func() Line { return Line{{Text: "APP"}, {Text: Tab}, {Text: "page"}} }, nil)
+	top := NewTitleBar(func() Line { return Line{{Text: "APP"}, {Text: Tab}, {Text: "page"}} }, nil).SetGuide(g)
 	h := NewHeadless(New(VBox(Fit(top), Grow(p))), 40, 5)
 	lines := h.Lines()
 	// The badge is as wide as the name of the tool and a blank on either
@@ -532,8 +469,10 @@ func TestTitlesRealignAfterATable(t *testing.T) {
 	l := NewList[string](nil).SetCells(func(s string) []Line { return []Line{Text(s, ""), Text("x", "")} })
 	l.SetColumns(Column{Title: "A LONG FIRST COLUMN"}, Column{Title: "B"})
 	l.SetItems([]string{"a"})
-	table := NewPanel("T", l)
-	plain := NewPanel("", NewLabel("x", ""))
+	g := NewGuide()
+	l.SetGuide(g)
+	table := NewPanel("T", l).SetGuide(g)
+	plain := NewPanel("", NewLabel("x", "")).SetGuide(g)
 	plain.SetTitleLine(Line{{Text: "T"}, {Text: "rest"}})
 	pages := NewPages()
 	pages.Add("table", table)
@@ -571,9 +510,10 @@ func TestHeaderFill(t *testing.T) {
 }
 
 func TestShimmerPacesAndPauses(t *testing.T) {
-	s := NewShimmer("tool").SetIdlePause(time.Minute)
-	bar := NewTitleBar(func() Line { return s.Line() }, nil).Watch(s)
-	a := New(bar)
+	s := NewShimmer("tool")
+	bar := NewTitleBar(func() Line { return s.Line() }, nil)
+	a := New(bar, WithIdlePause(time.Minute))
+	a.Watch(s)
 	h := NewHeadless(a, 20, 1)
 	if got := a.pace(); got != 250*time.Millisecond {
 		t.Errorf("pace = %v, want 250ms", got)
@@ -604,7 +544,7 @@ func TestFramesReuseTheBuffer(t *testing.T) {
 func TestBubbleFillsItsRowsAndSitsRight(t *testing.T) {
 	fill := theme.BgRGB(1, 2, 3)
 	th := Theme{BubbleOut: fill}
-	rows := th.Bubble(BubbleFilled, MessageOut, Text("Ann", theme.Bold), []Line{Text("one two three", "")}, 8, 20)
+	rows := th.Bubble(Bubble{Shape: BubbleFilled, Kind: MessageOut, Head: Text("Ann", theme.Bold), Body: []Line{Text("one two three", "")}, MaxWidth: 8}, 20)
 	if len(rows) != 4 {
 		t.Fatalf("rows = %d, want 4: %q", len(rows), rows)
 	}
@@ -654,7 +594,7 @@ func TestBubbleShapes(t *testing.T) {
 			"        ╰──────────╯",
 		}},
 	} {
-		rows := Theme{}.Bubble(c.shape, c.kind, head[0], body, 20, 20)
+		rows := Theme{}.Bubble(Bubble{Shape: c.shape, Kind: c.kind, Head: head[0], Body: body, MaxWidth: 20}, 20)
 		var got []string
 		for _, r := range rows {
 			got = append(got, r.String())
@@ -666,14 +606,14 @@ func TestBubbleShapes(t *testing.T) {
 }
 
 func TestFilledBubbleWithoutFillIsRuled(t *testing.T) {
-	rows := PlainTheme.Bubble(BubbleFilled, MessageIn, Text("Ann", ""), []Line{Text("hi", "")}, 20, 20)
+	rows := PlainTheme.Bubble(Bubble{Kind: MessageIn, Head: Text("Ann", ""), Body: []Line{Text("hi", "")}}, 20)
 	if got := rows[0].String(); !strings.HasPrefix(got, "╭") {
 		t.Errorf("first row = %q, want a border", got)
 	}
 }
 
 func TestNarrowAnswerStaysRight(t *testing.T) {
-	rows := Theme{}.Bubble(BubbleRuled, MessageOut, Text("Ann", ""), []Line{Text("hi", "")}, 4, 20)
+	rows := Theme{}.Bubble(Bubble{Shape: BubbleRuled, Kind: MessageOut, Head: Text("Ann", ""), Body: []Line{Text("hi", "")}, MaxWidth: 4}, 20)
 	for _, r := range rows {
 		if r.Width() != 20 {
 			t.Errorf("row %q ends at %d, want at the right edge, 20", r.String(), r.Width())
@@ -685,7 +625,7 @@ func TestBubbleTooNarrowStaysInside(t *testing.T) {
 	for shape := range 3 {
 		th := Theme{BubbleIn: theme.BgRGB(1, 2, 3)}
 		for _, w := range []int{4, 5} {
-			for _, r := range th.Bubble(BubbleShape(shape), MessageIn, Text("Ann", ""), []Line{Text("hi 界", "")}, w, w) {
+			for _, r := range th.Bubble(Bubble{Shape: BubbleShape(shape), Head: Text("Ann", ""), Body: []Line{Text("hi 界", "")}, MaxWidth: w}, w) {
 				if r.Width() > w {
 					t.Errorf("shape %d: row %q is %d wide, want at most %d", shape, r.String(), r.Width(), w)
 				}
@@ -728,19 +668,116 @@ func TestRelayoutKeepsThePosition(t *testing.T) {
 	}
 }
 
-func TestAgeStyleGrowsWorse(t *testing.T) {
-	th := Theme{Ages: [4]theme.Style{"a", "b", "c", "d"}}
+func TestUrgencyGrowsWithAge(t *testing.T) {
+	th := Theme{Urgency: [4]theme.Style{"a", "b", "c", "d"}}
 	for _, c := range []struct {
 		waited time.Duration
 		want   theme.Style
 	}{
 		{0, "a"}, {59 * time.Minute, "a"}, {time.Hour, "b"}, {8 * time.Hour, "c"}, {30 * time.Hour, "d"},
 	} {
-		if got := th.AgeStyle(c.waited); got != c.want {
-			t.Errorf("AgeStyle(%v) = %q, want %q", c.waited, got, c.want)
+		if got := th.UrgencyStyle(c.waited); got != c.want {
+			t.Errorf("UrgencyStyle(%v) = %q, want %q", c.waited, got, c.want)
 		}
 	}
-	if got := th.AgeStyle(10*time.Minute, 5*time.Minute); got != "b" {
+	if got := th.UrgencyStyle(10*time.Minute, 5*time.Minute); got != "b" {
 		t.Errorf("with one step = %q, want b", got)
+	}
+}
+
+func TestUrgencyFallsBack(t *testing.T) {
+	th := Theme{Success: "s", Warning: "w", Error: "e"}
+	if got := th.UrgencyStyle(48 * time.Hour); got != theme.Join(theme.Bold, "e") {
+		t.Errorf("overdue without Urgency = %q", got)
+	}
+}
+
+func TestNewThemeFillsEmptyColors(t *testing.T) {
+	th := NewTheme(Palette{Badge: "#112233"})
+	if th.Text != Schemes[theme.SchemeDefault].Dark.Text {
+		t.Errorf("Text = %q, want the default's", th.Text)
+	}
+	if !strings.Contains(string(th.Badge), "48;2;17;34;51") {
+		t.Errorf("Badge = %q, want its own color", th.Badge)
+	}
+	if got := th.Urgency[0]; got != Schemes[theme.SchemeDefault].Dark.Urgency[0] {
+		t.Errorf("Urgency[0] = %q, want the default step", got)
+	}
+}
+
+func TestBubbleShapeNames(t *testing.T) {
+	for _, name := range BubbleShapeNames() {
+		if s, ok := ParseBubbleShape(name); !ok || s.String() != name {
+			t.Errorf("%q parses to %v, %v", name, s, ok)
+		}
+	}
+	if _, ok := ParseBubbleShape("round"); ok {
+		t.Error("round parsed")
+	}
+}
+
+func TestWithKeySymbols(t *testing.T) {
+	a := New(VBox(), WithKeySymbols(KeySymbols{"enter": "enter"}))
+	if got := a.KeySymbols().Label("ctrl+enter"); got != "ctrl-enter" {
+		t.Errorf("label = %q", got)
+	}
+	if got := a.KeySymbols().Label("up"); got != "↑" {
+		t.Errorf("a symbol left as it was = %q", got)
+	}
+	if KeyLabel("enter") != "⏎" {
+		t.Error("the defaults changed")
+	}
+}
+
+func TestTitlesWithoutAGuideStayPut(t *testing.T) {
+	l := NewList[string](nil).SetCells(func(s string) []Line { return []Line{Text(s, ""), Text("x", "")} })
+	l.SetColumns(Column{Title: "A LONG FIRST COLUMN"}, Column{Title: "B"})
+	l.SetItems([]string{"a"})
+	p := NewPanel("", l)
+	p.SetTitleLine(Line{{Text: "T"}, {Text: "rest"}})
+	h := NewHeadless(New(p), 40, 4)
+	if got := strings.Index(h.Lines()[0], "rest"); got != 4 {
+		t.Errorf("title text at %d without a guide, want 4:\n%s", got, h.Screen())
+	}
+}
+
+func TestWatchedShimmerRests(t *testing.T) {
+	s := NewShimmer("tool")
+	a := New(NewTitleBar(func() Line { return s.Line() }, nil), WithIdlePause(time.Minute))
+	a.Watch(s)
+	a.lastInput = time.Now().Add(-2 * time.Minute)
+	if s.Animating() {
+		t.Error("a watched shimmer flows while the application rests")
+	}
+}
+
+func TestDialogSizesWithTheKeySymbols(t *testing.T) {
+	d := NewDialog("T", NewLabel("x", ""), NewButton("ok", nil)).SetKeys(Hint("ok", "enter"))
+	a := New(VBox(), WithKeySymbols(KeySymbols{"enter": "THE ENTER KEY"}))
+	a.Push(d, LayerOptions{})
+	if w, _ := d.Size(200, 50); w < textWidth("THE ENTER KEY ok")+4 {
+		t.Errorf("dialog %d wide, too narrow for its keys", w)
+	}
+}
+
+func TestKeySymbolsStayWithTheApplication(t *testing.T) {
+	a := New(VBox())
+	a.KeySymbols()["enter"] = "enter"
+	if New(VBox()).KeySymbols().Label("enter") != "⏎" || KeyLabel("enter") != "⏎" {
+		t.Error("a change to one application's symbols shows in another")
+	}
+}
+
+func TestDialogOnAPageGetsTheApplication(t *testing.T) {
+	d := NewDialog("T", NewLabel("x", ""), NewButton("ok", nil)).SetKeys(Hint("ok", "enter"))
+	pages := NewPages()
+	pages.Add("a", NewLabel("a", ""))
+	pages.Add("b", d)
+	a := New(pages, WithKeySymbols(KeySymbols{"enter": "THE ENTER KEY"}))
+	h := NewHeadless(a, 80, 10)
+	pages.Show("b")
+	h.Draw()
+	if !strings.Contains(h.Screen(), "THE ENTER KEY") {
+		t.Errorf("the dialog on a page shown later lacks the symbols:\n%s", h.Screen())
 	}
 }

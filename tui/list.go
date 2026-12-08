@@ -48,7 +48,8 @@ type List[T any] struct {
 	items []T
 	shown []int
 	cells func(T) []Line
-	flag  func(T) Span
+	// guide is what the second column sets, nil for none.
+	guide *Guide
 	// gutterW is the width of the gutter SetGutter set, -1 for the default.
 	gutterW int
 	match   func(T) string
@@ -132,20 +133,12 @@ func (l *List[T]) SetCells(cells func(item T) []Line) *List[T] {
 	return l
 }
 
-// SetFlag sets a mark drawn in the gutter left of a row, one cell wide,
-// such as a red "!" for a ticket of high priority, without a column of
-// its own. An empty Span draws nothing. Where the first cell of a row sets
-// a background, such as Text("open", Solid(red)), that background runs left
-// across the gutter and right to the end of its column, so cells of
-// different widths make blocks of one width; end the cell with a space for
-// a blank at the end of the block. The flag sits on that background in its
-// own color, shaded to read on it. The flag is part of the first column:
-// its title starts above the flag.
-func (l *List[T]) SetFlag(fn func(item T) Span) *List[T] { l.flag = fn; return l }
+// SetGuide has the second column of the table set g, so the titles of the
+// panels following g line up with it.
+func (l *List[T]) SetGuide(g *Guide) *List[T] { l.guide = g; return l }
 
-// SetGutter sets how many cells are left of the rows, for the mark, the
-// flag and a blank before the first column: 1 by default, 3 with a flag. A
-// list nothing is marked in, such as of the fields of a record, may take 1.
+// SetGutter sets how many cells are left of the rows, for the mark: 1 by
+// default, so the text lines up with the title of a panel around the list.
 func (l *List[T]) SetGutter(n int) *List[T] { l.gutterW = max(n, 0); return l }
 
 // header reports whether the list draws a header row: where it has columns
@@ -159,22 +152,15 @@ func (l *List[T]) header() bool {
 	return false
 }
 
-// gutter is how many cells left of the rows hold the mark and the flag,
-// with a blank before the first column.
+// gutter is how many cells left of the rows hold the mark.
 func (l *List[T]) gutter() int {
 	if l.gutterW >= 0 {
 		return l.gutterW
-	}
-	if l.flag != nil {
-		return 3
 	}
 	// One cell for the mark, so the text lines up with the title of a
 	// panel around the list.
 	return 1
 }
-
-// flagX is the cell the flag sits in: after the mark.
-const flagX = 1
 
 // SetColumns shows the list as a table with these columns, one per cell.
 func (l *List[T]) SetColumns(columns ...Column) *List[T] { l.columns = columns; return l }
@@ -553,13 +539,7 @@ func (l *List[T]) drawHeader(c Canvas, th Theme, widths []int) {
 			break
 		}
 		w := widths[i]
-		tx, tw := x, w
-		if i == 0 && l.flag != nil {
-			// The flag belongs to the first column: its title starts
-			// above the flag.
-			tx, tw = flagX, w+x-flagX
-		}
-		drawCells(c, tx, 0, []Line{{{Text: col.Title}}}, []int{tw}, []Column{col}, style, false)
+		drawCells(c, x, 0, []Line{{{Text: col.Title}}}, []int{w}, []Column{col}, style, false)
 		x += w + 1
 	}
 }
@@ -673,9 +653,9 @@ func (l *List[T]) Draw(c Canvas) {
 	if l.columns != nil {
 		widths = l.widths(width, rows)
 	}
-	if l.header() && len(widths) > 1 && c.f.base && c.f.column < 0 {
-		// The titles on the screen line up with the second column.
-		c.f.column = c.x + l.gutter() + widths[0] + 1
+	if l.header() && len(widths) > 1 {
+		// The titles of the guide line up with the second column.
+		l.guide.propose(c.f, c.x+l.gutter()+widths[0]+1, rankTable)
 	}
 	if l.header() {
 		l.drawHeader(c, th, widths)
@@ -727,8 +707,7 @@ func (l *List[T]) Draw(c Canvas) {
 		}
 		// A first cell that starts on a background of its own, such as a
 		// badge, runs left across the gutter and right to the end of its
-		// column, and the flag sits on it.
-		flagUnder := base
+		// column.
 		if lead := leadStyle(cells, l.columns); lead != "" {
 			// It fills its column, so cells of different widths make one
 			// block; the gap to the next column stays.
@@ -737,7 +716,6 @@ func (l *List[T]) Draw(c Canvas) {
 				span = l.gutter() + widths[0]
 			}
 			c.Sub(0, 0, min(span, width), c.Height()).FillRow(0, y, theme.Join(base, lead))
-			flagUnder = theme.Join(base, lead)
 		}
 		if marked {
 			// The mark sits on what is under it, a badge included, in its
@@ -745,18 +723,6 @@ func (l *List[T]) Draw(c Canvas) {
 			// A bar on what is under it, a badge included, in the
 			// color of the mark as given, so it shows the same on every row.
 			c.exact(0, y, "▌", theme.Join(c.bgAt(0, y), th.Mark))
-		}
-		if l.flag != nil {
-			if f := l.flag(item); f.Text != "" {
-				// The flag keeps its own hue on whatever it sits on, only
-				// a little darker or lighter, so a red flag stays red.
-				// Off a badge, it sits on the row's background, which it
-				// is shaded against only where it would not show.
-				if background(flagUnder) == "" {
-					flagUnder = theme.Join(flagUnder, background(under))
-				}
-				rc.exact(flagX, y, truncate(oneLine(f.Text), 1), keepHue(theme.Join(flagUnder, f.Style)))
-			}
 		}
 		if l.columns != nil {
 			drawCells(rc.Sub(0, 0, width, c.Height()), l.gutter(), y, cells, widths, l.columns, base, true)

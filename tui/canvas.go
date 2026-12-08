@@ -201,29 +201,8 @@ type frame struct {
 	regions []region
 	// readable caches what readable makes of a style.
 	readable map[theme.Style]theme.Style
-	// column is where the second column of the first table with a header
-	// drawn on the bottom layer starts, -1 for none; align is the column
-	// of the last frame, which titles drawn before the table align to.
-	column, align int
-	// titleColumn is where the text after the title of the first panel
-	// drawn on the bottom layer starts, -1 for none: what the titles align
-	// to where there is no table.
-	titleColumn int
-	// barColumn is where the text after the Tab in the title bar starts,
-	// -1 for none: what the titles align to first.
-	barColumn int
-	// base is set while the bottom layer draws.
-	base bool
-}
-
-// alignAt is how far right of x the text after a title starts, the start
-// of the second column of the table on the screen, or 0 where there is
-// none right of x.
-func (c Canvas) alignAt(x int) int {
-	if c.f == nil || !c.f.base || c.f.align <= c.x+x {
-		return 0
-	}
-	return c.f.align - c.x
+	// guides are the guides the frame drew with, which it settles.
+	guides []*Guide
 }
 
 // region is the rectangle a widget was drawn into.
@@ -351,8 +330,7 @@ func (c Canvas) bgAt(x, y int) theme.Style {
 }
 
 // exact draws s as Text does, in style as given: its foreground is not
-// shaded to read on its background, as a style from keepHue is shaded
-// already.
+// shaded to read on its background, as the mark keeps its own color.
 func (c Canvas) exact(x, y int, s string, style theme.Style) {
 	st := style
 	if c.base != "" {
@@ -417,12 +395,12 @@ var (
 // not, unless it has a style of its own; the rest of title follows it, and
 // footer sits on the right of the bar.
 func (c Canvas) Card(title, footer Line, focused bool) Canvas {
-	return c.card(title, footer, focused, false)
+	return c.card(title, footer, focused, nil)
 }
 
-// card is Card; with align, the text after the badge starts where the
-// second column of the table on the screen does.
-func (c Canvas) card(title, footer Line, focused, align bool) Canvas {
+// card is Card; with a guide, the text after the badge starts at it, and
+// the end of the badge is offered to it.
+func (c Canvas) card(title, footer Line, focused bool, guide *Guide) Canvas {
 	if c.w < 1 || c.h < 1 {
 		return c.Sub(0, 0, 0, 0)
 	}
@@ -439,14 +417,12 @@ func (c Canvas) card(title, footer Line, focused, align bool) Canvas {
 			}
 		}
 		head.Text = " " + head.Text + " "
-		if align && c.f.base && c.f.titleColumn < 0 {
-			// Recorded before the padding below, so a page without a
-			// table aligns to its own title, not to an earlier table.
-			c.f.titleColumn = c.x + textWidth(head.Text) + 1
-		}
-		if at := c.alignAt(textWidth(head.Text) + 1); align && at > 0 {
-			// The badge runs to the gap before the second column of the
-			// table, so the text after it starts with that column.
+		// Offered before the padding below, so a page without a table
+		// aligns to its own title, not to an earlier table.
+		guide.propose(c.f, c.x+textWidth(head.Text)+1, rankTitle)
+		if at := guide.column(c, textWidth(head.Text)+1); at > 0 {
+			// The badge runs to the gap before the guide, so the text
+			// after it starts at the guide.
 			head.Text += strings.Repeat(" ", at-1-textWidth(head.Text))
 		}
 		line = Line{head}

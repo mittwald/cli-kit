@@ -247,34 +247,3 @@ func SolidWith(style, text theme.Style) theme.Style {
 	}
 	return theme.Join(theme.Bold, paint(bg, true), paint(tc.c, false))
 }
-
-// hueContrast is the contrast a flag keeps against what it sits on. It is
-// less than minContrast: a flag is a mark of its own color, which it keeps
-// rather than turning pale.
-const hueContrast = 2.0
-
-// keepHue returns style with its foreground a little darker or lighter,
-// the least that keeps hueContrast against its background and at most
-// 60 percent of the way to black or white, as the exact 24-bit color: a
-// red flag stays red on a red badge. A style with reverse video, or with a
-// color the palette of the terminal decides, is left alone.
-func keepHue(style theme.Style) theme.Style {
-	fg, bg, reverse := colors(style)
-	if reverse || !fg.known || !bg.known || contrast(fg.c, bg.c) >= hueContrast {
-		return style
-	}
-	best, bestC := fg.c, contrast(fg.c, bg.c)
-	for step := 1; step <= 12; step++ {
-		for _, toward := range []rgb{{}, {255, 255, 255}} {
-			c := mix(fg.c, toward, float64(step)/20)
-			k := contrast(c, bg.c)
-			if k >= hueContrast {
-				return theme.Join(style, paint(c, false))
-			}
-			if k > bestC {
-				best, bestC = c, k
-			}
-		}
-	}
-	return theme.Join(style, paint(best, false))
-}

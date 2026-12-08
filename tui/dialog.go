@@ -217,6 +217,9 @@ type Dialog struct {
 	buttons []*Button
 	keys    []KeyHint
 	width   int
+	// app is the application the dialog was last drawn in, whose key
+	// symbols its keys are shown with.
+	app *App
 }
 
 // NewDialog returns a dialog.
@@ -241,10 +244,15 @@ func (d *Dialog) Children() []Widget {
 	return out
 }
 
+// Attach shows the keys of the dialog in the KeySymbols of a, from its
+// first size on.
+func (d *Dialog) Attach(a *App) { d.app = a }
+
 // Draw draws the title bar, the body and the buttons, right-aligned.
 func (d *Dialog) Draw(c Canvas) {
 	th := c.Theme()
-	footer := Hints(th, d.keys...)
+	d.app = c.App()
+	footer := d.app.KeySymbols().Hints(th, d.keys...)
 	// The row under the bar and the one at the bottom stay blank, as the
 	// columns on either side do.
 	inner := c.Card(Line{{Text: d.title, Style: th.DialogTitle}}, footer, true)
@@ -286,7 +294,7 @@ func (d *Dialog) Size(width, height int) (int, int) {
 	// the title is never cut.
 	bar := textWidth(d.title) + 2
 	if len(d.keys) > 0 {
-		bar += 3 + Hints(Theme{}, d.keys...).Width()
+		bar += 3 + d.app.KeySymbols().Hints(Theme{}, d.keys...).Width()
 	}
 	w = max(w, bw, bar-4)
 	if d.width > 0 {
@@ -433,7 +441,7 @@ func (a *App) Menu(title string, items []MenuItem) {
 	}
 	w := textWidth(title) + 4
 	for _, it := range items {
-		w = max(w, textWidth(it.Label)+textWidth(it.Key)+6)
+		w = max(w, textWidth(it.Label)+textWidth(a.KeySymbols().Label(it.Key))+6)
 	}
 	// A blank row under the title bar, as a dialog has.
 	panel := NewPanel(title, Pad(m, 1, 0, 0, 0))
@@ -501,7 +509,7 @@ func (m *menu) Draw(c Canvas) {
 		}
 		c.Text(1, y, it.Label, style)
 		if it.Key != "" {
-			k := KeyLabel(it.Key)
+			k := c.App().KeySymbols().Label(it.Key)
 			c.Text(c.Width()-1-textWidth(k), y, k, theme.Join(style, th.Key))
 		}
 	}

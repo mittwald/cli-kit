@@ -106,10 +106,10 @@ type Shimmer struct {
 	started time.Time
 	// speed is how many times a second the colors pass through the text.
 	speed float64
-	// interval is how often it is redrawn while it flows; pause how long
-	// after the last key it stops, 0 for never; app is where it was drawn.
-	interval, pause time.Duration
-	app             *App
+	// interval is how often it is redrawn while it flows; app is where it
+	// was drawn, which may rest.
+	interval time.Duration
+	app      *App
 	// phase is where the colors were last drawn, where a paused shimmer
 	// stands still.
 	phase float64
@@ -136,18 +136,10 @@ func (s *Shimmer) SetActive(on bool) *Shimmer { s.active = on; return s }
 // SetInterval sets how often the shimmer is redrawn while it flows.
 func (s *Shimmer) SetInterval(d time.Duration) *Shimmer { s.interval = d; return s }
 
-// SetIdlePause stops the flow once no key, click or paste came in for d,
-// until the next one does, so an application left alone stops redrawing; 0
-// never stops it.
-func (s *Shimmer) SetIdlePause(d time.Duration) *Shimmer { s.pause = d; return s }
-
-// Animating reports whether the colors flow: while active, and not paused
-// for a while without input.
+// Animating reports whether the colors flow: while active, and not while
+// the application rests, as WithIdlePause has it, where they stand still.
 func (s *Shimmer) Animating() bool {
-	if !s.active {
-		return false
-	}
-	return s.pause <= 0 || s.app == nil || s.app.Idle() < s.pause
+	return s.active && (s.app == nil || !s.app.Resting())
 }
 
 // Interval is how often the shimmer is redrawn while it flows.
@@ -166,11 +158,13 @@ func (s *Shimmer) Line() Line {
 
 // Draw draws the text.
 func (s *Shimmer) Draw(c Canvas) {
-	s.attach(c.App())
+	s.app = c.App()
 	c.Line(0, 0, s.Line())
 }
 
-func (s *Shimmer) attach(a *App) { s.app = a }
+// Attach makes the shimmer stand still while a rests, also where it is
+// not drawn itself but shown through another's text, as App.Watch has it.
+func (s *Shimmer) Attach(a *App) { s.app = a }
 
 // Size is the text on one line.
 func (s *Shimmer) Size(width, _ int) (int, int) { return min(textWidth(s.text), width), 1 }
@@ -288,18 +282,10 @@ var PastelColors = []theme.Style{
 	theme.RGB(100, 208, 250), // sky
 }
 
-// attacher is a widget that wants the application it runs in before it
-// is asked whether it is Animating, such as a shimmer that pauses while
-// no key comes in.
-type attacher interface{ attach(a *App) }
-
 // animationPace is how often the widgets in the tree of root that are
 // Animating are to be redrawn, the shortest of their Intervals, 0 where none
-// is. Each widget that wants it is given app first.
-func animationPace(app *App, root Widget) time.Duration {
-	if at, ok := root.(attacher); ok && app != nil {
-		at.attach(app)
-	}
+// is.
+func animationPace(root Widget) time.Duration {
 	var d time.Duration
 	if a, ok := root.(Animated); ok && a.Animating() {
 		d = tickInterval
@@ -312,30 +298,10 @@ func animationPace(app *App, root Widget) time.Duration {
 			if child == nil {
 				continue
 			}
-			if i := animationPace(app, child); i > 0 && (d == 0 || i < d) {
+			if i := animationPace(child); i > 0 && (d == 0 || i < d) {
 				d = i
 			}
 		}
 	}
 	return d
-}
-
-// Scale is the color at t, from 0 to 1, of a scale that runs evenly
-// through the foreground colors of stops, such as from Success through
-// Warning to Error for the age of a ticket. Stops that set no color of the
-// 256-color palette or a true color are left out; with none left, Scale
-// is the first stop, or nothing.
-func Scale(t float64, stops ...theme.Style) theme.Style {
-	cs := stopColors(stops)
-	switch {
-	case len(cs) == 0 && len(stops) > 0:
-		return stops[0]
-	case len(cs) == 0:
-		return ""
-	case len(cs) == 1:
-		return paint(cs[0], false)
-	}
-	t = min(max(t, 0), 1) * float64(len(cs)-1)
-	i := min(int(t), len(cs)-2)
-	return paint(mix(cs[i], cs[i+1], t-float64(i)), false)
 }
