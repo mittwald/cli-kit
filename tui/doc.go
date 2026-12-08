@@ -10,7 +10,7 @@
 // # Applications
 //
 // An [App] shows a tree of widgets: [New] takes its root, [App.Run] takes
-// the terminal over (raw mode, the alternate screen, bracketed paste, the
+// the terminal over (raw mode, the alternate screen unless [WithoutAlternateScreen], bracketed paste, the
 // mouse with [WithMouse]) and puts it back however the run ends, also on a
 // panic or a signal. Every change is drawn into a grid of cells and only the
 // cells that changed are written.

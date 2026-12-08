@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -824,5 +826,32 @@ func TestBubbleShapeNamesIsACopy(t *testing.T) {
 	names[0] = "x"
 	if s, ok := ParseBubbleShape("filled"); !ok || s != BubbleFilled || BubbleFilled.String() != "filled" {
 		t.Error("changing the names returned changed the parser")
+	}
+}
+
+func TestMainScreenLeavesTheFrame(t *testing.T) {
+	alt := (&terminal{}).leave()
+	if !strings.Contains(alt, "\x1b[?1049l") {
+		t.Errorf("leaving the alternate screen = %q, want it left", alt)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	tm := &terminal{out: w, main: true}
+	h := tm.rows()
+	bottom := fmt.Sprintf("\x1b[%d;1H", h)
+	main := (&terminal{out: w, main: true, mouse: true}).leave()
+	if strings.Contains(main, "1049") || !strings.HasSuffix(main, bottom+"\r\n") || !strings.HasPrefix(main, mouseOff) {
+		t.Errorf("leaving the main screen = %q, want the mouse off and the cursor below the frame", main)
+	}
+	if err := tm.enter(); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	got, _ := io.ReadAll(r)
+	if string(got) != bottom+strings.Repeat("\r\n", h)+enterMain {
+		t.Errorf("entering the main screen = %q, want the screen scrolled away", got)
 	}
 }

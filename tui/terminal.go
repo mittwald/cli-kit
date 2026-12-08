@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,20 +17,27 @@ import (
 	"github.com/mittwald/cli-kit/term"
 )
 
-// The sequences that take the terminal over and give it back.
+// The sequences that take the terminal over and give it back: the
+// alternate screen, the cursor hidden and bracketed paste. On the main
+// screen the cursor goes below the last frame when the terminal is given
+// back, so the frame stays above the shell's prompt.
 const (
-	enterScreen = "\x1b[?1049h\x1b[?25l\x1b[?2004h"
-	leaveScreen = "\x1b[?2004l\x1b[0m\x1b[?25h\x1b[?1049l"
+	enterScreen = "\x1b[?1049h" + enterMain
+	leaveScreen = leaveMain + "\x1b[?1049l"
+	enterMain   = "\x1b[?25l\x1b[?2004h"
+	leaveMain   = "\x1b[?2004l\x1b[0m\x1b[?25h"
 	mouseOn     = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
 	mouseOff    = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
 )
 
-// terminal is a real terminal in raw mode on the alternate screen.
+// terminal is a real terminal in raw mode, on the alternate screen unless
+// main is set.
 type terminal struct {
 	in, out *os.File
 	reader  *ttyin.Reader
 	state   *xterm.State
 	mouse   bool
+	main    bool
 	color   bool
 
 	keys   chan []byte
@@ -43,8 +52,8 @@ type terminal struct {
 }
 
 // openTerminal switches the terminal to raw mode and to the alternate
-// screen.
-func openTerminal(in, out *os.File, mouse bool) (*terminal, error) {
+// screen, or with main set clears the main screen for the frames.
+func openTerminal(in, out *os.File, mouse, main bool) (*terminal, error) {
 	if !term.Interactive(in, out) || !term.Controls(out) {
 		return nil, ErrNotATerminal
 	}
@@ -53,7 +62,7 @@ func openTerminal(in, out *os.File, mouse bool) (*terminal, error) {
 		return nil, fmt.Errorf("tui: switching the terminal to raw mode: %w", err)
 	}
 	t := &terminal{
-		in: in, out: out, state: state, mouse: mouse,
+		in: in, out: out, state: state, mouse: mouse, main: main,
 		color:  term.Colored(out),
 		reader: ttyin.NewReader(in),
 		keys:   make(chan []byte),
@@ -74,6 +83,12 @@ func openTerminal(in, out *os.File, mouse bool) (*terminal, error) {
 
 func (t *terminal) enter() error {
 	seq := enterScreen
+	if t.main {
+		// What the screen shows scrolls up into the scrollback, so the
+		// first frame, which clears the screen, takes nothing from it:
+		// from the bottom row, every line break scrolls.
+		seq = t.bottom() + strings.Repeat("\r\n", t.rows()) + enterMain
+	}
 	if t.mouse {
 		seq += mouseOn
 	}
@@ -82,11 +97,24 @@ func (t *terminal) enter() error {
 
 func (t *terminal) leave() string {
 	seq := leaveScreen
+	if t.main {
+		// The prompt goes below the last frame, which scrolls up a row.
+		seq = leaveMain + t.bottom() + "\r\n"
+	}
 	if t.mouse {
 		seq = mouseOff + seq
 	}
 	return seq
 }
+
+// rows is the height of the terminal.
+func (t *terminal) rows() int {
+	_, h := t.size()
+	return h
+}
+
+// bottom moves the cursor to the start of the bottom row.
+func (t *terminal) bottom() string { return "\x1b[" + strconv.Itoa(t.rows()) + ";1H" }
 
 // read hands what the terminal sends to the loop until stop.
 func (t *terminal) read() {
