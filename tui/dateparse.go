@@ -68,12 +68,12 @@ func ParseDateTime(text string, mode DateTimeMode, ref time.Time) (time.Time, er
 // ParseDateTime reads the same inputs as [ParseDateTime], using month-first
 // slash dates for DateMDY. Dotted dates are always day-first.
 func (f DateFormat) ParseDateTime(text string, mode DateTimeMode, ref time.Time) (time.Time, error) {
-	return f.parseDateTime(text, mode, ref, ref)
+	return f.parseDateTime(text, mode, ref, ref, false)
 }
 
 // base supplies the untouched part when replacing only the date or time
 // of an existing value. Relative expressions always count from ref.
-func (f DateFormat) parseDateTime(text string, mode DateTimeMode, ref, base time.Time) (time.Time, error) {
+func (f DateFormat) parseDateTime(text string, mode DateTimeMode, ref, base time.Time, rangeEnd bool) (time.Time, error) {
 	s := strings.ToLower(strings.Join(strings.Fields(text), " "))
 	if s == "" {
 		return time.Time{}, errors.New("enter a value")
@@ -100,7 +100,11 @@ func (f DateFormat) parseDateTime(text string, mode DateTimeMode, ref, base time
 			if m[2][0] != 'm' {
 				unit = time.Hour
 			}
-			t := normalizeTime(ref, mode).Add(time.Duration(n) * unit)
+			start := normalizeTime(ref, mode)
+			t := start.Add(time.Duration(n) * unit)
+			if mode == TimeOnly && rangeEnd && !civilDay(t).Equal(civilDay(start)) {
+				return time.Time{}, errors.New("time range crosses midnight, use a date and time range")
+			}
 			if mode == TimeOnly || validYear(t) {
 				return normalizeTime(t, mode), nil
 			}
@@ -109,7 +113,10 @@ func (f DateFormat) parseDateTime(text string, mode DateTimeMode, ref, base time
 	}
 	if mode != TimeOnly {
 		if d, ok := f.parseDay(s, ref); ok {
-			return combineDay(d, normalizeTime(base, mode), ref.Location())
+			if mode == DateOnly {
+				base = time.Time{}
+			}
+			return combineDay(d, base, ref.Location())
 		}
 	}
 	if mode == DateOnly {
@@ -143,10 +150,7 @@ func (f DateFormat) example() string {
 }
 
 func normalizeTime(t time.Time, mode DateTimeMode) time.Time {
-	switch mode {
-	case DateOnly:
-		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
-	case TimeOnly:
+	if mode == TimeOnly {
 		return time.Date(0, 1, 1, t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
 	}
 	return t.Truncate(time.Second)

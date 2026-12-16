@@ -153,12 +153,17 @@ func (cal *Calendar) CycleView() {
 }
 
 // Value returns the selected day at midnight in the location of today.
+// If local midnight does not exist, it returns the same civil day in UTC.
 func (cal *Calendar) Value() time.Time {
 	return cal.localDay(cal.day)
 }
 
 func (cal *Calendar) localDay(day time.Time) time.Time {
-	return time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, cal.today.Location())
+	t, err := combineDay(day, time.Time{}, cal.today.Location())
+	if err != nil {
+		return day // Calendar days are stored at UTC midnight.
+	}
+	return t
 }
 
 // SetValue returns to single-day selection without calling OnChange.
@@ -213,7 +218,8 @@ func (cal *Calendar) bounds() (time.Time, time.Time) {
 	return end, cal.anchor
 }
 
-// Range returns the selected days in chronological order, at local midnight.
+// Range returns the selected days in chronological order, using the
+// same midnight convention as Value.
 func (cal *Calendar) Range() (time.Time, time.Time) {
 	start, end := cal.bounds()
 	return cal.localDay(start), cal.localDay(end)

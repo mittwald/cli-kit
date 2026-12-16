@@ -748,14 +748,29 @@ func pasteOpen(buf []byte) bool {
 }
 
 // layerRect is where a layer goes on a screen of w×h.
-func layerRect(l *layer, w, h int) (x, y, lw, lh int) {
+func layerRect(l *layer, w, h int, regions []region) (x, y, lw, lh int) {
+	var anchor region
+	if l.opts.Anchor != nil {
+		for _, r := range slices.Backward(regions) {
+			if same(r.w, l.opts.Anchor) {
+				anchor = r
+				// A field used as the root gets the whole canvas, even
+				// when it only draws the first row or two.
+				if s, ok := r.w.(Sizer); ok && r.h == h {
+					_, rows := s.Size(r.w2, r.h)
+					anchor.h = min(r.h, max(1, rows))
+				}
+				break
+			}
+		}
+	}
+	below := h - anchor.y - anchor.h
 	lw, lh = l.opts.Width, l.opts.Height
 	if s, ok := l.w.(Sizer); ok && (lw == 0 || lh == 0) {
-		// Dropdowns can reach the screen edges. Reserve one row for
-		// the field instead of the margins around a centered dialog.
+		// Let dropdowns choose a compact view that fits on one side.
 		availableW, availableH := w-2, h-2
-		if l.opts.Anchor != nil {
-			availableW, availableH = w, h-1
+		if anchor.w != nil {
+			availableW, availableH = w, max(anchor.y, below)
 		}
 		sw, sh := s.Size(availableW, availableH)
 		if lw == 0 {
@@ -772,6 +787,13 @@ func layerRect(l *layer, w, h int) (x, y, lw, lh int) {
 		lh = h * 2 / 3
 	}
 	lw, lh = min(lw, w), min(lh, h)
+	if anchor.w != nil {
+		x, y = min(anchor.x, w-lw), anchor.y+anchor.h
+		if lh > below && anchor.y > below {
+			y = anchor.y - lh
+		}
+		return x, max(0, min(y, h-lh)), lw, lh
+	}
 	return (w - lw) / 2, (h - lh) / 3, lw, lh
 }
 
@@ -816,19 +838,7 @@ func (a *App) renderOnce(w, h int) (*buffer, *frame) {
 			app.Draw(l.w)
 			continue
 		}
-		x, y, lw, lh := layerRect(l, w, h)
-		if anchor := l.opts.Anchor; anchor != nil {
-			for _, r := range slices.Backward(f.regions) {
-				if same(r.w, anchor) {
-					x, y = min(r.x, w-lw), r.y+r.h
-					if y+lh > h && r.y > h-y {
-						y = r.y - lh
-					}
-					y = max(0, min(y, h-lh))
-					break
-				}
-			}
-		}
+		x, y, lw, lh := layerRect(l, w, h, f.regions)
 		c := app.Sub(x, y, lw, lh).WithStyle(a.theme.Dialog)
 		c.Fill("")
 		if i < len(a.layers)-1 {

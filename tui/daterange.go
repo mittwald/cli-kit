@@ -12,6 +12,7 @@ import (
 // then submits the range. Type ".." or "-" between the endpoints.
 type DateTimeRangeInput struct {
 	start, end    *DateTimeInput
+	original      *datePair // Before a typed or pasted pair, until accepted.
 	updating      bool
 	showDayCounts bool
 	hints         dateHints
@@ -43,7 +44,12 @@ func NewDateTimeRangeInput(mode DateTimeMode, ref time.Time) *DateTimeRangeInput
 		}
 	}
 	end.OnSubmit = func(time.Time) {
-		if r.OnSubmit != nil && r.Err() == nil {
+		if r.Err() != nil {
+			return
+		}
+		// A mouse click can leave a live start edit behind.
+		r.start.finishText()
+		if r.OnSubmit != nil {
 			r.OnSubmit(r.Value())
 		}
 	}
@@ -55,6 +61,7 @@ func (r *DateTimeRangeInput) Children() []Widget { return []Widget{r.start, r.en
 
 // SetValue replaces both endpoints without calling OnChange.
 func (r *DateTimeRangeInput) SetValue(start, end time.Time) {
+	r.original = nil
 	r.start.SetValue(start)
 	r.end.SetValue(end)
 }
@@ -87,8 +94,18 @@ func (r *DateTimeRangeInput) Err() error {
 }
 
 func (r *DateTimeRangeInput) changed() {
-	if !r.updating && r.OnChange != nil && r.Err() == nil {
+	if r.updating {
+		return
+	}
+	r.acceptPair()
+	if r.OnChange != nil && r.Err() == nil {
 		r.OnChange(r.Value())
+	}
+}
+
+func (r *DateTimeRangeInput) acceptPair() {
+	if r.original != nil && !r.Editing() && r.Err() == nil {
+		r.original = nil
 	}
 }
 
@@ -203,11 +220,17 @@ func (r *DateTimeRangeInput) split(text string) bool {
 	if !ok {
 		return false
 	}
-	t, err := r.start.format.parseDateTime(left, r.start.mode, r.start.ref, r.start.value)
+	t, err := r.start.format.parseDateTime(left, r.start.mode, r.start.ref, r.start.value, false)
 	if err != nil {
 		return false
 	}
-	r.SetValue(t, t)
+	// The end inherits the new start as its base. Keep both old values
+	// for Esc unless the read-only edit session already owns the undo.
+	if r.original == nil && r.start.session == nil {
+		r.original = &datePair{r.start.value, r.end.value}
+	}
+	r.start.SetValue(t)
+	r.end.SetValue(t)
 	if r.start.app != nil {
 		r.start.app.Focus(r.end)
 	}
@@ -251,7 +274,7 @@ func (r *DateTimeRangeInput) configureCalendar(cal *Calendar, active *DateTimeIn
 		cal.SetRange(start, end)
 	}
 	cal.OnSelect = func(time.Time) {
-		first, last := cal.Range()
+		first, last := cal.bounds()
 		active.app.Pop()
 		// Commit together. Keep any nonexistent local clock editable.
 		r.updating = true

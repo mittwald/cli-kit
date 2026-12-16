@@ -275,6 +275,64 @@ func TestCalendarModifiedDown(t *testing.T) {
 	}
 }
 
+func TestCalendarMidnightGap(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := time.Date(2026, 9, 5, 12, 0, 0, 0, loc)
+	want := ref.AddDate(0, 0, 1)
+	field := tui.NewDateTimeInput(tui.DateTime, ref)
+	app := tui.New(tui.VBox(tui.Fit(field)))
+	h := tui.NewHeadless(app, 80, 14)
+	h.Press("f2", "right")
+	if got := app.Focused().(*tui.Calendar).Value(); got.Day() != 6 {
+		t.Errorf("selected day = %v", got)
+	}
+	h.Press("enter")
+	if got := field.Value(); !got.Equal(want) {
+		t.Errorf("selected %v, want %v", got, want)
+	}
+	r := tui.NewDateTimeRangeInput(tui.DateTime, ref)
+	h = tui.NewHeadless(tui.New(tui.VBox(tui.Fit(r))), 80, 14)
+	h.Press("f2", "right", "space", "right", "enter")
+	if a, b := r.Value(); !a.Equal(want) || !b.Equal(want.AddDate(0, 0, 1)) {
+		t.Errorf("selected range = %v..%v", a, b)
+	}
+	date := tui.NewDateTimeInput(tui.DateOnly, ref)
+	h = tui.NewHeadless(tui.New(date), 40, 12)
+	h.Press("f2", "right", "enter")
+	if date.Err() == nil || !strings.Contains(h.Screen(), "2026-09-06") {
+		t.Fatalf("missing midnight should be editable: %s", h.Screen())
+	}
+	h.Press("esc")
+	if date.Value().Day() != 5 {
+		t.Fatal(date.Value())
+	}
+}
+
+func TestCalendarFitsBesideField(t *testing.T) {
+	root := tui.NewDateTimeInput(tui.DateOnly, time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)).SetCalendar(tui.CalendarTwoMonths)
+	screen := tui.NewHeadless(tui.New(root), 40, 20)
+	screen.Press("f2")
+	if !strings.Contains(screen.Lines()[1], "December 2026") || !strings.Contains(screen.Lines()[9], "January 2027") {
+		t.Fatalf("root field lost its stacked calendar:\n%s", screen.Screen())
+	}
+	for _, row := range []int{9, 12} {
+		field := tui.NewDateTimeInput(tui.DateOnly, time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)).SetCalendar(tui.CalendarTwoMonths)
+		app := tui.New(tui.VBox(tui.Fixed(row, tui.Spacer{}), tui.Fit(field)))
+		h := tui.NewHeadless(app, 40, 20)
+		h.Press("f2")
+		header := row + 1
+		if row == 12 {
+			header = row - 9
+		}
+		if !strings.Contains(h.Lines()[row], "2026-12-14") || !strings.Contains(h.Lines()[header], "December 2026") {
+			t.Errorf("field on row %d:\n%s", row, h.Screen())
+		}
+	}
+}
+
 func TestCalendarDropdown(t *testing.T) {
 	ref := time.Date(2026, 12, 31, 11, 45, 0, 0, time.UTC)
 	field := tui.NewDateTimeInput(tui.DateTime, ref).SetCalendar(tui.CalendarTwoMonths)

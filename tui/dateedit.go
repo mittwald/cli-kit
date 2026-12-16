@@ -6,11 +6,15 @@ import (
 	"unicode"
 )
 
+type datePair struct {
+	first, last time.Time
+}
+
 // A range shares one edit session so calendar picks and pasted pairs
 // can be undone together, even after moving between endpoints.
 type dateEditSession struct {
-	active      bool
-	first, last time.Time
+	active bool
+	datePair
 }
 
 // SetReadOnly keeps the field focusable, requiring Enter, e or i before
@@ -38,8 +42,12 @@ func (r *DateTimeRangeInput) SetReadOnly(on bool) *DateTimeRangeInput {
 	}
 	var session *dateEditSession
 	if on {
+		if r.original != nil && r.Err() != nil {
+			r.SetValue(r.original.first, r.original.last)
+		}
 		r.start.finishText()
 		r.end.finishText()
+		r.original = nil
 		session = &dateEditSession{}
 	}
 	r.start.session, r.end.session = session, session
@@ -81,13 +89,16 @@ func (d *DateTimeInput) beginEdit() {
 	if d.span == nil {
 		s.first = d.value
 	} else {
-		s.first, s.last = d.span.Value()
+		s.first, s.last = d.span.start.value, d.span.end.value
 	}
 }
 
 func (d *DateTimeInput) finishText() {
 	if d.edit != nil {
 		d.SetValue(d.calendarValue())
+		if d.span != nil {
+			d.span.acceptPair()
+		}
 	}
 }
 

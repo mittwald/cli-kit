@@ -83,7 +83,7 @@ func NewDateTimeInput(mode DateTimeMode, ref time.Time) *DateTimeInput {
 	k.Bind("increase", func() { d.adjust(1) }, "up").When(d.TakesText).InGroup("Input")
 	k.Bind("decrease", func() { d.adjust(-1) }, "down").When(d.TakesText).Hide().InGroup("Input")
 	k.Bind("apply", d.submit, "enter").When(func() bool { return !d.ReadOnly() && (d.session != nil || d.edit != nil || d.OnSubmit != nil) }).InGroup("Input")
-	k.Bind("revert", d.revert, "esc").When(func() bool { return d.edit != nil || d.session != nil && d.session.active }).InGroup("Input")
+	k.Bind("revert", d.revert, "esc").When(d.canRevert).InGroup("Input")
 	return d
 }
 
@@ -151,10 +151,15 @@ func (d *DateTimeInput) SetValue(t time.Time) {
 	if d.mode == TimeOnly {
 		d.part = minutePart
 	}
+	d.refreshEnd()
 }
 
 func (d *DateTimeInput) parsed() (time.Time, error) {
 	if d.edit == nil {
+		if d.mode == DateOnly {
+			// Keep the supplied civil date visible even if midnight is missing.
+			return combineDay(d.value, time.Time{}, d.value.Location())
+		}
 		return d.value, nil
 	}
 	return d.preview, d.parseErr
@@ -183,29 +188,49 @@ func (d *DateTimeInput) Err() error {
 	return err
 }
 
+// Forms ask for validation several times per frame. Parse only when
+// the text or the reference for a relative end changes.
+func (d *DateTimeInput) refreshPreview(text string) {
+	ref, base := d.ref, d.value
+	rangeEnd := d.span != nil && d == d.span.end
+	if rangeEnd {
+		ref, base = d.span.endReference(text)
+	}
+	d.preview, d.parseErr = d.format.parseDateTime(text, d.mode, ref, base, rangeEnd)
+}
+
+func (d *DateTimeInput) refreshEnd() {
+	if r := d.span; r != nil && d == r.start && r.end.edit != nil {
+		r.end.refreshPreview(r.end.edit.String())
+	}
+}
+
 func (d *DateTimeInput) changed() {
-	// Forms ask for validation several times per frame. Parse once per edit.
 	if d.edit != nil {
 		text := d.edit.String()
-		ref, base := d.ref, d.value
-		if d.span != nil {
-			if d == d.span.start && d.span.split(text) {
-				return
-			}
-			if d == d.span.end {
-				ref, base = d.span.endReference(text)
-			}
+		if d.span != nil && d == d.span.start && d.span.split(text) {
+			return
 		}
-		d.preview, d.parseErr = d.format.parseDateTime(text, d.mode, ref, base)
+		d.refreshPreview(text)
 	}
+	d.refreshEnd()
 	if d.OnChange != nil && d.Err() == nil {
 		d.OnChange(d.Value())
 	}
 }
 
+func (d *DateTimeInput) canRevert() bool {
+	return d.edit != nil || d.session != nil && d.session.active || d.span != nil && d.span.original != nil
+}
+
 func (d *DateTimeInput) revert() {
 	if d.session != nil {
 		d.cancelEdit()
+		return
+	}
+	if r := d.span; r != nil && r.original != nil {
+		r.SetValue(r.original.first, r.original.last)
+		r.changed()
 		return
 	}
 	d.edit = nil
@@ -229,12 +254,9 @@ func (d *DateTimeInput) submit() {
 	if d.Err() != nil {
 		return
 	}
-	t := d.Value()
-	if d.edit != nil {
-		d.SetValue(t)
-	}
+	d.finishText()
 	if d.OnSubmit != nil {
-		d.OnSubmit(t)
+		d.OnSubmit(d.Value())
 	}
 }
 
@@ -251,9 +273,9 @@ func (d *DateTimeInput) Open() {
 	cal.holidays = d.holidays
 	d.popup = cal
 	cal.SetValue(t)
-	cal.OnSelect = func(day time.Time) {
+	cal.OnSelect = func(time.Time) {
 		d.app.Pop()
-		d.setDay(day, t, day.Day())
+		d.setDay(cal.day, t, cal.day.Day())
 	}
 	cal.keys.Bind("cancel", d.app.Pop, "esc", "f2").InGroup("Calendar")
 	cal.keys.Bind("help", d.app.ShowHelp, "f1", "?").InGroup("Calendar")
@@ -339,7 +361,11 @@ func (d *DateTimeInput) setDay(day, clock time.Time, preferred int) {
 	if !validYear(day) {
 		return
 	}
-	t, err := combineDay(day, clock, clock.Location())
+	loc := clock.Location()
+	if d.mode == DateOnly {
+		clock = time.Time{}
+	}
+	t, err := combineDay(day, clock, loc)
 	if err != nil {
 		// Keep a nonexistent local clock visible for correction.
 		d.edit = newEditor(false)
@@ -433,7 +459,7 @@ func (d *DateTimeInput) HandleKey(k Key) bool {
 	}
 	if k.Code == KeyTab {
 		if d.Err() == nil {
-			d.SetValue(d.Value())
+			d.finishText()
 		}
 		// Keep incomplete edits here for correction. Shift+Tab still
 		// passes through to backward focus navigation.

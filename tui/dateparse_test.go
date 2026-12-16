@@ -131,6 +131,22 @@ func TestDateTimeDaylightSaving(t *testing.T) {
 	}
 }
 
+func TestDateOnlyMidnightGap(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := time.Date(2026, 9, 6, 12, 0, 0, 0, loc)
+	got, err := tui.ParseDateTime("tomorrow", tui.DateOnly, ref)
+	want := time.Date(2026, 9, 7, 0, 0, 0, 0, loc)
+	if err != nil || !got.Equal(want) || got.Location() != loc {
+		t.Errorf("tomorrow = %v (%v), want %v", got, err, want)
+	}
+	if got, err := tui.ParseDateTime("today", tui.DateOnly, ref); err == nil {
+		t.Errorf("accepted missing midnight as %v", got)
+	}
+}
+
 func FuzzParseDateTime(f *testing.F) {
 	for _, s := range []string{"3.12.26", "9:00", "fr 1700", "29 feb 2100", "+1mo", "-30m", "7. März 2028 12:45 pm"} {
 		f.Add(s)

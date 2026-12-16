@@ -56,6 +56,79 @@ func TestDateTimeRangeEntry(t *testing.T) {
 	}
 }
 
+func TestCancelRangePair(t *testing.T) {
+	start := time.Date(0, 1, 1, 9, 0, 0, 0, time.UTC)
+	end := start.Add(8 * time.Hour)
+	for _, text := range []string{"10am..invalid", "10am..+2h", "10am-"} {
+		r := NewDateTimeRangeInput(TimeOnly, start)
+		r.SetValue(start, end)
+		h := NewHeadless(New(r), 70, 5)
+		h.Paste(text)
+		h.Press("esc")
+		if a, b := r.Value(); !a.Equal(start) || !b.Equal(end) || r.Editing() || r.Err() != nil {
+			t.Errorf("cancel %q restored %v..%v (%v)", text, a, b, r.Err())
+		}
+	}
+}
+
+func TestRangeClockOffsetDay(t *testing.T) {
+	ref := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+	for _, text := range []string{"9am..+25h", "9am..-12h", "9am..in 24 hours", "11pm..+60m"} {
+		r := NewDateTimeRangeInput(TimeOnly, ref)
+		r.OnSubmit = func(time.Time, time.Time) { t.Errorf("submitted %q", text) }
+		h := NewHeadless(New(r), 70, 5)
+		h.Paste(text)
+		h.Press("tab", "enter")
+		if r.Err() == nil {
+			t.Errorf("accepted %q", text)
+		}
+	}
+	if got, err := ParseDateTime("+25h", TimeOnly, ref); err != nil || got.Hour() != 10 || got.Day() != 1 {
+		t.Errorf("standalone clock = %v (%v)", got, err)
+	}
+}
+
+func TestRangeRelativeEndFollowsStart(t *testing.T) {
+	r := NewDateTimeRangeInput(TimeOnly, time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC))
+	var submitted time.Time
+	r.OnSubmit = func(_, end time.Time) { submitted = end }
+	h := NewHeadless(New(r), 70, 5)
+	h.Paste("9am..+3h")
+	h.Click(1, 0)
+	h.Press("up")
+	if a, b := r.Value(); a.Hour() != 10 || b.Hour() != 13 || !strings.Contains(h.Screen(), "→ 13:00") {
+		t.Fatalf("stale preview %v..%v\n%s", a, b, h.Screen())
+	}
+	h.Press("enter", "enter")
+	if submitted.Hour() != 13 {
+		t.Fatalf("submitted %v", submitted)
+	}
+	h.Click(1, 0)
+	h.Paste("8pm..+3h")
+	h.Click(1, 0)
+	h.Wheel(1, 0, -1)
+	if r.Err() == nil || !r.Editing() {
+		t.Fatalf("missed midnight after moving start: %s", h.Screen())
+	}
+	h.Press("esc")
+	if a, b := r.Value(); a.Hour() != 10 || b.Hour() != 13 {
+		t.Fatalf("did not preserve accepted pair %v..%v", a, b)
+	}
+}
+
+func TestRangeSubmitWithLiveStart(t *testing.T) {
+	r := NewDateTimeRangeInput(TimeOnly, time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC))
+	h := NewHeadless(New(r), 70, 5)
+	h.Paste("9am..+3h")
+	h.Click(1, 0)
+	h.Type("10am")
+	h.Click(40, 0)
+	h.Press("enter")
+	if a, b := r.Value(); r.Editing() || a.Hour() != 10 || b.Hour() != 13 {
+		t.Fatalf("failed to commit both edits: %s", h.Screen())
+	}
+}
+
 func TestRangeHyphenWithinStart(t *testing.T) {
 	ref := time.Date(2026, 12, 31, 9, 15, 0, 0, time.UTC)
 	for _, text := range []string{"-2d", "-30m", "2026-12-31", "2027-1-2", "2026-12-31T09:00:00-05:00"} {
