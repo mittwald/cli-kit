@@ -169,10 +169,15 @@ func newDatePrompt(opts DateTimeOptions, paint painter) *datePrompt[*tui.DateTim
 }
 
 func newDateRangePrompt(opts DateTimeRangeOptions, paint painter) *datePrompt[*tui.DateTimeRangeInput] {
+	// Resolve defaults from the civil date itself. A missing local
+	// midnight makes a DateOnly field's parsed value the zero time.
+	if opts.Reference.IsZero() {
+		opts.Reference = time.Now().Truncate(time.Minute)
+	}
 	field := tui.NewDateTimeRangeInput(opts.Mode, opts.Reference).SetDateFormat(opts.Format).SetCalendar(opts.Calendar).SetHolidays(opts.Holidays...)
 	field.SetShowDayCounts(opts.ShowDayCounts)
 	if opts.Start.IsZero() {
-		opts.Start, _ = field.Value()
+		opts.Start = opts.Reference
 	}
 	if opts.End.IsZero() {
 		opts.End = opts.Start

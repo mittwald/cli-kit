@@ -194,7 +194,12 @@ func (d *DateTimeInput) refreshPreview(text string) {
 	ref, base := d.ref, d.value
 	rangeEnd := d.span != nil && d == d.span.end
 	if rangeEnd {
-		ref, base = d.span.endReference(text)
+		var err error
+		ref, base, err = d.span.endReference(text)
+		if err != nil {
+			d.preview, d.parseErr = time.Time{}, err
+			return
+		}
 	}
 	d.preview, d.parseErr = d.format.parseDateTime(text, d.mode, ref, base, rangeEnd)
 }

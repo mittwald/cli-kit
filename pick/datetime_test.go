@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	_ "time/tzdata"
 
 	"github.com/mittwald/cli-kit/term"
 	"github.com/mittwald/cli-kit/tui"
@@ -207,6 +208,38 @@ func TestInlineDateTimeRange(t *testing.T) {
 		}
 		if got, _ := input.read(); string(got) != "next\r" {
 			t.Errorf("typeahead = %q", got)
+		}
+	}
+}
+
+func TestInlineDateRangeMissingMidnight(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := time.Date(2026, 9, 6, 12, 0, 0, 0, loc)
+	for _, end := range []time.Time{{}, ref.AddDate(0, 0, 2)} {
+		p := newDateRangePrompt(DateTimeRangeOptions{
+			Mode: DateOnly, Reference: ref, End: end, Calendar: CalendarTwoMonths,
+		}, painter{theme: th})
+		p.resize(80, 14)
+		lines := p.render(80)
+		want := "2026-09-06"
+		if !end.IsZero() {
+			want = end.Format(time.DateOnly)
+		}
+		left, right, ok := strings.Cut(term.StripANSI(lines[0]), "→")
+		if !ok || !strings.Contains(left, "2026-09-06") || !strings.Contains(right, want) {
+			t.Errorf("incorrect initial dates: %q", lines[0])
+		}
+		p.screen.Press("enter", "enter")
+		if p.submitted || p.field.Err() == nil {
+			t.Fatalf("submitted an invalid midnight: %q", lines)
+		}
+		p.screen.Paste("tomorrow..+1d")
+		p.screen.Press("enter")
+		if a, b := p.field.Value(); !p.submitted || a.Day() != 7 || b.Day() != 8 || a.Location() != loc || b.Location() != loc {
+			t.Fatalf("corrected dates = %v..%v (%v)", a, b, p.field.Err())
 		}
 	}
 }

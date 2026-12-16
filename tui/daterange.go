@@ -238,16 +238,13 @@ func (r *DateTimeRangeInput) split(text string) bool {
 	return true
 }
 
-// Signed offsets at the end of a range count from its start. Calendar
+// An end that depends on the start must wait for a valid start. Calendar
 // words like "today" still refer to the field's fixed reference date.
-func (r *DateTimeRangeInput) endReference(text string) (time.Time, time.Time) {
+func (r *DateTimeRangeInput) endReference(text string) (time.Time, time.Time, error) {
 	start, err := r.start.parsed()
-	if err != nil {
-		return r.end.ref, r.end.value
-	}
-	s := strings.ToLower(strings.TrimSpace(text))
+	s := strings.ToLower(strings.Join(strings.Fields(text), " "))
 	if strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-") || strings.HasPrefix(s, "in ") {
-		return start, start
+		return start, start, err
 	}
 	// "Mon..Fri" ends on the Friday following that Monday.
 	day := s
@@ -256,14 +253,14 @@ func (r *DateTimeRangeInput) endReference(text string) (time.Time, time.Time) {
 	}
 	ref, base := r.end.ref, r.end.value
 	if nameIndex(weekdays[:], strings.TrimSuffix(day, ".")) >= 0 {
-		ref = start
+		return start, base, err
 	}
-	if r.end.mode == DateTime && civilDay(base).Before(civilDay(start)) {
+	if r.end.mode == DateTime && (err != nil || civilDay(base).Before(civilDay(start))) {
 		if _, ok := parseClock(s); ok && !shortNumber.MatchString(s) {
-			base = start
+			return ref, start, err
 		}
 	}
-	return ref, base
+	return ref, base, nil
 }
 
 func (r *DateTimeRangeInput) configureCalendar(cal *Calendar, active *DateTimeInput) {

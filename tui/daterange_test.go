@@ -116,6 +116,29 @@ func TestRangeRelativeEndFollowsStart(t *testing.T) {
 	}
 }
 
+func TestRelativeEndWaitsForStart(t *testing.T) {
+	for _, key := range []string{"enter", "tab"} {
+		r := NewDateTimeRangeInput(TimeOnly, time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC))
+		var submitted time.Time
+		r.OnSubmit = func(_, end time.Time) { submitted = end }
+		h := NewHeadless(New(r), 70, 5)
+		h.Paste("9am..+3h")
+		h.Click(1, 0)
+		h.Press("ctrl+u")
+		h.Click(40, 0)
+		h.Press(key)
+		if !submitted.IsZero() || !r.end.Editing() || strings.Contains(h.Screen(), "12:00") {
+			t.Errorf("%s used a stale end while start was empty: %s", key, h.Screen())
+		}
+		h.Click(1, 0)
+		h.Type("10am")
+		h.Press("enter", "enter")
+		if submitted.Hour() != 13 {
+			t.Errorf("after %s and correcting start, submitted %v", key, submitted)
+		}
+	}
+}
+
 func TestRangeSubmitWithLiveStart(t *testing.T) {
 	r := NewDateTimeRangeInput(TimeOnly, time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC))
 	h := NewHeadless(New(r), 70, 5)
