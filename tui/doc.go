@@ -46,7 +46,8 @@
 //     [ProgressBar] (a bar with its label inside that glides to its
 //     value); any widget that is [Animated] keeps the screen redrawing,
 //     until [WithIdlePause] lets the application rest
-//   - Input: [Input], [TextArea], [Toggle] (checkbox or switch),
+//   - Input: [Input], [DateTimeInput], [DateTimeRangeInput], [Calendar],
+//     [TextArea], [Toggle] (checkbox or switch),
 //     [RadioGroup], [CheckList], [Select], [Button], [Form]
 //   - Choosing: [List] (a list or a table, with a filter, marks, cells of
 //     several styles and pages loaded on demand)

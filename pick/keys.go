@@ -39,6 +39,9 @@ const (
 type key struct {
 	kind keyKind
 	rune rune
+	// drive preserves non-text sequences for widgets that distinguish
+	// modifiers and function keys beyond the standard prompt bindings.
+	sequence string
 }
 
 // decode reads the first keypress from buf and reports how many bytes it

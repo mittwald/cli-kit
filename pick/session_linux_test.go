@@ -43,6 +43,12 @@ func TestPromptOnPTY(t *testing.T) {
 	case "list":
 		index, err := Select(os.Stdin, os.Stdout, Options{Title: "Which?", Items: items})
 		fmt.Fprintf(os.Stderr, "answer: %d, %v\n", index, err)
+	case "datetime":
+		when, err := DateTime(os.Stdin, os.Stdout, DateTimeOptions{
+			Prompt: "When?", Reference: time.Date(2026, 12, 31, 9, 15, 0, 0, time.UTC),
+			Format: DateDMY, Calendar: CalendarTwoMonths,
+		})
+		fmt.Fprintf(os.Stderr, "answer: %s, %v\n", when.Format(time.DateTime), err)
 	case "live":
 		// An application that has live put the cursor back on a signal:
 		// live's handler ends the process as soon as it is done.
@@ -251,6 +257,23 @@ func (c *ptyChild) expectRestored() {
 	}
 	if rest := drawn[shown+len(showCursor):]; strings.Contains(rest, "Which?") || strings.Contains(rest, hideCursor) {
 		c.t.Errorf("the prompt drew again after the terminal was put back: %q", rest)
+	}
+}
+
+func TestInlineDateTimeOnPTY(t *testing.T) {
+	child := startOnPTY(t, "datetime", "When?")
+	child.keys("\x1bOQ")
+	child.waitFor("January")
+	child.keys("\x1b[C\r")
+	child.waitFor("Fri")
+	child.keys("2pm\r")
+	state, reported := child.wait()
+	if !state.Success() || !strings.Contains(reported, "answer: 2027-01-01 14:00:00, <nil>") {
+		t.Errorf("date prompt returned %v, %q", state, reported)
+	}
+	child.expectRestored()
+	if strings.Contains(child.drawn(), "\x1b[2J") || strings.Contains(child.drawn(), "\x1b[?1049h") {
+		t.Error("inline prompt took over the screen")
 	}
 }
 

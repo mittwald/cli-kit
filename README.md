@@ -30,12 +30,12 @@ compiled into your binary.
 | [`term`](https://pkg.go.dev/github.com/mittwald/cli-kit/term) | Terminal detection and size, the `--color` mode with `NO_COLOR` and `TERM=dumb`, visible text width, truncation, padding, word wrapping, OSC 8 hyperlinks and when to write them, 24-bit color detection, and untrusted output made safe to show |
 | [`theme`](https://pkg.go.dev/github.com/mittwald/cli-kit/theme) | SGR styles, the scheme names (default, muted, deep, pastel, nexus) that pick colors across packages, styles parsed from user settings ("fg=white:bg=#aa0000:bold"), regular expression matches painted into painted text, rules that paint text in turn, the color roles the other packages paint with, unified diffs painted the way git paints them, painted JSON, and a stable color per name |
 | [`pick`](https://pkg.go.dev/github.com/mittwald/cli-kit/pick) | Interactive list selection with filtering, views and ranges, per-row and in-cell painting, an adjustable look, switches, and line-edited text and secret input |
-| [`tui`](https://pkg.go.dev/github.com/mittwald/cli-kit/tui) | Full-screen terminal applications from widgets: lists and tables that filter as you type, with colored tags and flags in the gutter, text fields and editors, switches, radio buttons, check lists, forms, dialogs and menus, panels with title bars, tabs and pages, a key legend, a help screen, title and status bars, shimmering text and gliding progress bars, themes by scheme for dark and light terminals, with a headless driver for tests |
+| [`tui`](https://pkg.go.dev/github.com/mittwald/cli-kit/tui) | Full-screen terminal applications from widgets: lists and tables that filter as you type, with colored tags and flags in the gutter, text fields and editors, date and time fields, calendars, switches, radio buttons, check lists, forms, dialogs and menus, panels with title bars, tabs and pages, a key legend, a help screen, title and status bars, shimmering text and gliding progress bars, themes by scheme for dark and light terminals, with a headless driver for tests |
 | [`live`](https://pkg.go.dev/github.com/mittwald/cli-kit/live) | Blocks of lines redrawn in place, detail/result output separation, and cursor and terminal restore on exit, panic and signals |
 | [`progress`](https://pkg.go.dev/github.com/mittwald/cli-kit/progress) | A gradient progress bar with a stall countdown that steps aside for log lines |
 | [`table`](https://pkg.go.dev/github.com/mittwald/cli-kit/table) | Tables in plain, framed and Markdown styles, and CSV/TSV records, with columns painted by style and pattern, a palette users can change through the environment, and spreadsheet formulas escaped on request |
 | [`format`](https://pkg.go.dev/github.com/mittwald/cli-kit/format) | An `--output` flag value, JSON/YAML writers driven by the same struct tags, ages compact ("3h", "5mo") and in words ("3 hours ago"), and timestamps as APIs write them |
-| [`ics`](https://pkg.go.dev/github.com/mittwald/cli-kit/ics) | An RFC 5545 iCalendar writer |
+| [`ics`](https://pkg.go.dev/github.com/mittwald/cli-kit/ics) | An RFC 5545 iCalendar writer and bank holiday importer |
 | [`secret`](https://pkg.go.dev/github.com/mittwald/cli-kit/secret) | Credentials from flags, files, environment, stdin, the OS keyring or a hidden prompt |
 | [`redact`](https://pkg.go.dev/github.com/mittwald/cli-kit/redact) | Known secrets and recognizable credentials removed from text before it is logged, with the standard library only |
 | [`selfupdate`](https://pkg.go.dev/github.com/mittwald/cli-kit/selfupdate) | Self-updates from GitHub Releases or a GitLab package registry, checked against the release's checksums file and, optionally, its minisign signature |
@@ -55,6 +55,7 @@ To see the interactive packages at work, run the demo program:
 go run github.com/mittwald/cli-kit/examples/demo@latest --help
 go run github.com/mittwald/cli-kit/examples/demo@latest pick
 go run github.com/mittwald/cli-kit/examples/demo@latest tui --theme deep
+go run github.com/mittwald/cli-kit/examples/demo@latest datetime
 ```
 
 ### Color and terminal
@@ -128,6 +129,202 @@ offer views (Tab), ranges, typed answers and per-column truncation; see the
 package documentation. Text handed to a prompt is shown as plain text, so a
 name from elsewhere cannot carry an escape sequence to the terminal, and the
 terminal is restored when the prompt ends, also by a signal.
+
+### Date and time fields
+
+For a single inline prompt, run `make demo ARGS="datetime --inline"`.
+The question appears above the input. The field matches the calendar's
+width and keeps that width after you change views with F3 and close the
+dropdown. The prompt clears itself on exit. The demo prints the chosen
+timestamp to standard output in RFC 3339 format.
+
+```go
+when, err := pick.DateTime(os.Stdin, os.Stderr, pick.DateTimeOptions{
+    Prompt: "When?", Format: pick.DateDMY, Calendar: pick.CalendarTwoMonths,
+})
+```
+
+The default edits both date and time. Set `Mode` to `pick.DateOnly` or
+`pick.TimeOnly` for one part. F2 opens the calendar. Enter chooses a day,
+then Enter submits the field. Esc closes the calendar or cancels the prompt.
+Cancellation matches `pick.ErrAborted`.
+
+Run `make demo ARGS=datetime` to try the three linked fields and the
+date, time and date-time ranges. **F4** cycles themes, **F5** cycles date
+formats, **F6** toggles day counts below ranges and **F7** toggles examples.
+All four work while the calendar is open. Both demos accept `--theme`. Try
+`make demo ARGS="datetime --inline --theme pastel"` for lavender selection
+and sky-blue calendar highlights. Type or paste to replace a value.
+Enter accepts the preview and Esc
+discards it. In a combined field, typing just a time keeps the selected
+date, and typing just a date keeps the time.
+
+#### Hints and examples
+
+Examples start hidden. Press **F7** in either demo to toggle them.
+To start with both a hint and examples, try
+`make demo ARGS="datetime --range time --hint='Local time' --examples"`.
+
+Single fields and ranges display the hint before any examples. Range
+counts appear first when enabled. Built-in examples follow the input
+mode and date format.
+
+```go
+day := tui.NewDateTimeInput(tui.DateOnly, now).SetHint("Due date").SetShowExamples(true)
+day.SetHint("") // Keep the examples.
+hours := tui.NewDateTimeRangeInput(tui.TimeOnly, now).SetHint("Local time").SetShowExamples(true)
+hours.SetShowExamples(false) // Keep the hint.
+```
+
+In `pick.DateTimeOptions` or `pick.DateTimeRangeOptions`, use
+`Hint: "Local time"` and `ShowExamples: true` independently or together.
+Set `AllowExampleToggle: true` to enable **F7**.
+
+#### Read-only until editing
+
+Press **F8** in the full-screen demo to toggle read-only mode. Start
+locked with `make demo ARGS="datetime --read-only"` or
+`make demo ARGS="datetime --range date --read-only"`. In code, use
+`field.SetReadOnly(true)` on a date, time or range input, or set
+`ReadOnly: true` in either inline prompt's options.
+
+The demos also enable direct entry. In your app, use
+`field.SetReadOnly(true).SetTypeToEdit(true)` or set both `ReadOnly` and
+`TypeToEdit` in the inline options. A letter, digit, `+`, `-`, `/` or
+`.` starts a replacement with that character. Try `31.12`, `tomorrow`,
+`in 2 days` or `9am..5pm`. Leave `TypeToEdit` off to keep other letter
+shortcuts available while the field is locked.
+
+- While locked, **↓** or **→** moves to the next field and **↑** or
+  **←** moves to the previous one, following Tab order.
+- **Enter**, **e** or **i** starts editing the focused control.
+- **F2**, **Alt+Down**, **Shift+Down**, **Ctrl+Down** or **Space** starts
+  editing and opens the calendar. F2 also unlocks time-only fields.
+- **Enter** in the calendar picks dates and returns to the editable field.
+  **Esc** closes the calendar and restores the previous lock state.
+- **Enter** in the field saves and locks it again, or submits an inline
+  prompt. **Esc** undoes the edit. For a range, Tab moves between
+  endpoints and Enter or Esc applies to both.
+- Leaving the control locks it again, keeping valid changes and reverting
+  incomplete or invalid edits. Locked fields still take focus with Tab.
+
+```go
+now := time.Now().Truncate(time.Minute)
+when := tui.NewDateTimeInput(tui.DateTime, now).SetCalendar(tui.CalendarTwoMonths)
+day := tui.NewDateTimeInput(tui.DateOnly, now)
+clock := tui.NewDateTimeInput(tui.TimeOnly, now)
+form := tui.NewForm().Add("When", when).Add("Date", day).Add("Time", clock)
+form.OnSubmit = func() { save(when.Value(), day.Value(), clock.Value()) }
+```
+
+Choose a numeric date format per field or standalone calendar with
+`day.SetDateFormat(tui.DateDMY)` or `cal.SetDateFormat(tui.DateDMY)`.
+Try `make demo ARGS="datetime --date-format MM/DD/YYYY"`.
+
+| Go setting | Demo `--date-format` | December 31, 2026 | Input `3/4` |
+|---|---|---|---|
+| `tui.DateISO` (default) | `YYYY-MM-DD` | `2026-12-31` | April 3 |
+| `tui.DateDMY` | `DD.MM.YYYY` | `31.12.2026` | April 3 |
+| `tui.DateMDY` | `MM/DD/YYYY` | `12/31/2026` | March 4 |
+
+Arrow keys and mouse clicks follow the displayed order. ISO and dotted
+dates work in every mode. Dotted dates always put the day first.
+
+| Input | Try typing |
+|---|---|
+| Date | `2028-02-29`, `20280229`, `3.12.`, `3/12/26`, `24 Dec`, `3. März` |
+| Relative day | `today`, `gestern`, `morgen`, `Fr.`, `next Tue`, `last Monday`, `+2w`, `-1mo`, `in 3 days` |
+| Clock | `905`, `14:30`, `2:30 pm`, `9:15:30`, `noon`, `now`, `+90m`, `in 30 Minuten` |
+| Both | `tomorrow 9am`, `Freitag um 14:30`, `+2w 0930`, `2028-02-29T08:15` |
+
+Missing years and bare weekdays resolve to the next occurrence, including
+today. `next` and `last` exclude
+today. The reference time fixes what “today” means. Pasted RFC 3339
+timestamps convert to the reference time zone. Use
+`tui.ParseDateTime(text, mode, now)` outside a form, or
+`tui.DateMDY.ParseDateTime(text, mode, now)` for month-first slash dates.
+
+| Keys | In the field | In the calendar |
+|---|---|---|
+| ← / → | Select a part or move the text cursor | Move one day |
+| ↑ / ↓ | Increase or decrease the selected part | Move one week |
+| PgUp / PgDn | Previous or next month | Previous or next month |
+| Shift + PgUp / PgDn | Previous or next year | Previous or next year |
+| F2 | Open the calendar | Cancel |
+| Alt + ↓ / Shift + ↓ / Ctrl + ↓ | Open the calendar | |
+| F3 | | Cycle through two months, one month, one week and one line |
+| Home / End | First or last part | Monday or Sunday |
+| Tab | Complete typed text in place. Once formatted, move to the next field. | |
+| Enter / Esc | Accept or revert an edit | Choose or cancel |
+
+The calendar starts weeks on Monday. Color marks today and a filled cell
+shows the selection. Press `t` to jump to today. With `tui.WithMouse()`,
+click a day to choose it or scroll with the wheel. For a standalone
+picker, use `tui.NewCalendar(view, now)` with
+`tui.CalendarTwoMonths`, `tui.CalendarMonth`, `tui.CalendarWeek` or
+`tui.CalendarLine`. The two months stack on narrow screens when space allows.
+
+#### Ranges
+
+| Inline demo | Try typing |
+|---|---|
+| `make demo ARGS="datetime --range date"` | `Mon..Fri`, `today..+6d` |
+| `make demo ARGS="datetime --range time"` | `9am..5pm`, `14:30..+90m` |
+| `make demo ARGS="datetime --range datetime"` | `tomorrow 9am..11am`, `Fri 23:30..+2h` |
+
+Type or paste both endpoints into the first field with `..` or `-`
+between them. Try `Mon-Fri`, `9am-5pm`, `tomorrow 9am-11am` or
+`2026-12-31-2027-01-03`. ISO dates and negative offsets keep their
+hyphens. Use `..` when a dash could also introduce a time zone offset.
+You can also edit them separately. Enter advances from start to end, then
+submits. An offset in the end field counts from the start. Time-only ranges
+stay within one day. Choose date-time for an overnight interval.
+
+Both date fields share **one calendar**. Click either dropdown arrow or
+press F2 from either endpoint. Browse freely while the existing range
+stays highlighted. Press **Space** on either end of the new range.
+Use the arrows or PgUp/PgDn to extend the highlight in either direction.
+Press **Space** again to lock the other endpoint and browse without
+changing the selection. A third **Space** starts over at the cursor.
+**Enter** applies the highlighted range, preserves the clock times and
+returns focus to the field that opened the calendar. **Esc** cancels the
+edit. With mouse support enabled, click the first and last days. Both
+days are included.
+
+The calendar shows total days and workdays as you move. Narrow views
+abbreviate these as `d` and `wd`. Workdays are Monday through Friday,
+excluding any bank holidays you supply. Holidays use the weekend color
+and remain selectable. No regional calendar is assumed.
+
+To keep counts visible below a date or datetime range, use
+`field.SetShowDayCounts(true)` in a TUI or `ShowDayCounts: true` in
+`pick.DateTimeRangeOptions`. Set `AllowDayCountToggle: true` to enable
+**F6** in an inline prompt. Both demos enable **F6** and show counts by
+default. Pass `--no-counts` to start with the extra text hidden.
+Calendar counts stay visible.
+
+Try `make demo ARGS="datetime --range date --holidays holidays.ics"`.
+The full-screen demo takes the same flag. Supply a local `.ics` calendar
+of individual all-day events or a text file with one `YYYY-MM-DD` date
+per line. Text files allow blank lines and `#` comments. Expand recurring
+holidays into individual events before importing. An all-day `DTEND` is
+exclusive, so an event from December 25 to December 27 covers December
+25 and 26.
+
+```go
+start, end, err := pick.DateTimeRange(os.Stdin, os.Stderr, pick.DateTimeRangeOptions{
+    Prompt: "Travel dates", Mode: pick.DateOnly, Calendar: pick.CalendarTwoMonths,
+})
+```
+
+In a TUI, add `tui.NewDateTimeRangeInput(tui.DateOnly, now)` to a form.
+Use `SetValue(start, end)` to initialize both endpoints and `Value()` to
+read them after validation. For a calendar alone, call
+`cal.SetRange(start, end)` and read `cal.Range()` on selection.
+`cal.DayCounts()` returns the total and workday counts. Pass dates from
+`ics.ReadHolidays(reader)` or your own `[]time.Time` to
+`field.SetHolidays(dates...)`, `cal.SetHolidays(dates...)` or the
+`Holidays` option on either inline prompt.
 
 ### Live output and progress
 

@@ -69,8 +69,11 @@ type Notice struct {
 type LayerOptions struct {
 	// Width and Height are the size of the layer in cells. Zero takes what
 	// the widget asks for as a [Sizer], or else two thirds of the screen.
-	// The layer is centered and never larger than the screen.
+	// The layer is never larger than the screen.
 	Width, Height int
+	// Anchor places the layer below this widget, or above it where
+	// there is more room. Without a visible anchor the layer is centered.
+	Anchor Widget
 	// NoEscape keeps Esc from closing the layer, for a layer that binds Esc
 	// itself or must be answered.
 	NoEscape bool
@@ -450,6 +453,11 @@ func (a *App) setFocus(l *layer, w Focusable) {
 	// has the focus once it is the topmost again.
 	active := l == a.top()
 	if active {
+		// Moving within a layer can finish a field edit. Temporarily
+		// covering the field with a popup must leave that edit intact.
+		if prev, ok := l.focus.(interface{ leaveFocus(Focusable) }); ok {
+			prev.leaveFocus(w)
+		}
 		notifyFocus(l.focus, false)
 	}
 	l.focus = w
@@ -740,10 +748,31 @@ func pasteOpen(buf []byte) bool {
 }
 
 // layerRect is where a layer goes on a screen of w×h.
-func layerRect(l *layer, w, h int) (x, y, lw, lh int) {
+func layerRect(l *layer, w, h int, regions []region) (x, y, lw, lh int) {
+	var anchor region
+	if l.opts.Anchor != nil {
+		for _, r := range slices.Backward(regions) {
+			if same(r.w, l.opts.Anchor) {
+				anchor = r
+				// A field used as the root gets the whole canvas, even
+				// when it only draws the first row or two.
+				if s, ok := r.w.(Sizer); ok && r.h == h {
+					_, rows := s.Size(r.w2, r.h)
+					anchor.h = min(r.h, max(1, rows))
+				}
+				break
+			}
+		}
+	}
+	below := h - anchor.y - anchor.h
 	lw, lh = l.opts.Width, l.opts.Height
 	if s, ok := l.w.(Sizer); ok && (lw == 0 || lh == 0) {
-		sw, sh := s.Size(w-2, h-2)
+		// Let dropdowns choose a compact view that fits on one side.
+		availableW, availableH := w-2, h-2
+		if anchor.w != nil {
+			availableW, availableH = w, max(anchor.y, below)
+		}
+		sw, sh := s.Size(availableW, availableH)
 		if lw == 0 {
 			lw = sw
 		}
@@ -758,6 +787,13 @@ func layerRect(l *layer, w, h int) (x, y, lw, lh int) {
 		lh = h * 2 / 3
 	}
 	lw, lh = min(lw, w), min(lh, h)
+	if anchor.w != nil {
+		x, y = min(anchor.x, w-lw), anchor.y+anchor.h
+		if lh > below && anchor.y > below {
+			y = anchor.y - lh
+		}
+		return x, max(0, min(y, h-lh)), lw, lh
+	}
 	return (w - lw) / 2, (h - lh) / 3, lw, lh
 }
 
@@ -802,7 +838,7 @@ func (a *App) renderOnce(w, h int) (*buffer, *frame) {
 			app.Draw(l.w)
 			continue
 		}
-		x, y, lw, lh := layerRect(l, w, h)
+		x, y, lw, lh := layerRect(l, w, h, f.regions)
 		c := app.Sub(x, y, lw, lh).WithStyle(a.theme.Dialog)
 		c.Fill("")
 		if i < len(a.layers)-1 {

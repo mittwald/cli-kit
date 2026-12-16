@@ -70,6 +70,11 @@ type Theme struct {
 	// focus.
 	Field        theme.Style
 	FieldFocused theme.Style
+	// DatePart highlights the active part of a date or time field.
+	// CalendarTitle colors month and year headings in calendar grids.
+	// Empty styles use the marked row background and Title respectively.
+	DatePart      theme.Style
+	CalendarTitle theme.Style
 	// On and Off are the two states of a switch.
 	On  theme.Style
 	Off theme.Style
@@ -170,14 +175,14 @@ var Schemes = map[theme.Scheme]Scheme{
 		}),
 	},
 	theme.SchemePastel: {
-		Dark: NewTheme(Palette{
+		Dark: pastelTheme(Palette{
 			Text: "#E0E0E0", Muted: "#8A8F98", Border: "#4A4E58",
 			TitleBar: "#2A2D34", Bar: "#3A3E46", Dialog: "#30333A", Status: "#30333A", Cursor: "#556078", Marked: "#5C78B0",
 			Badge: "#B4D8F0", BadgeText: "#0D2638", BadgeBlurred: "#5A5F6A",
 			Accent: "#F0B27A", Key: "#BBA8F0",
 			Info: "#B4D8F0", Success: "#B8E6C2", Warning: "#F6D58E", Error: "#F4B4B4",
 		}),
-		Light: NewTheme(Palette{
+		Light: pastelTheme(Palette{
 			Text: "#22262E", Muted: "#6A7080", Border: "#D3D8E0",
 			TitleBar: "#E3F0F9", Bar: "#ECEFF3", Dialog: "#F7F8FA", Status: "#ECEFF3", Cursor: "#C4D6F0", Marked: "#BCD4F6",
 			Badge: "#B4D8F0", BadgeText: "#0D2638", BadgeBlurred: "#D3D8E0",
@@ -186,6 +191,22 @@ var Schemes = map[theme.Scheme]Scheme{
 		}),
 	},
 	theme.SchemeNexus: nexus,
+}
+
+// Pastel pairs lavender in the field with the sky-blue selected day.
+// Both use the same dark ink on light and dark terminals.
+func pastelTheme(p Palette) Theme {
+	th := NewTheme(p)
+	// Give fields their own blue tint, separate from gray panel bars.
+	idle, focused := "#333F68", "#46579B"
+	if light(p) {
+		idle, focused = "#E2EEFF", "#BDDBFF"
+	}
+	th.Field = theme.Join(hexColor("48", idle), th.Text)
+	th.FieldFocused = theme.Join(hexColor("48", focused), th.Text)
+	th.DatePart = theme.Join(theme.Bold, hexColor("48", "#BBA8F0"), hexColor("38", p.BadgeText))
+	th.CalendarTitle = theme.Join(theme.Bold, th.KeyHelp)
+	return th
 }
 
 // nexus are the colors of the Nexus web interface: indigo #3128E7,

@@ -53,8 +53,7 @@ type input interface {
 }
 
 // screenState is what the key loop drives: a block that reacts to keys, draws
-// itself and refits when the terminal changes size. The list, the text field
-// and the switches are the three.
+// itself and refits when the terminal changes size.
 type screenState interface {
 	apply(k key) action
 	render(width int) []string
@@ -248,7 +247,16 @@ func drive(state screenState, screen *renderer, size func() (int, int), maxVisib
 				return err
 			}
 		}
+		var redraw *time.Timer
+		if animated, ok := state.(interface{ interval() time.Duration }); ok && source.wakes() {
+			if d := animated.interval(); d > 0 {
+				redraw = time.AfterFunc(d, source.wake)
+			}
+		}
 		chunk, readErr := source.read()
+		if redraw != nil {
+			redraw.Stop()
+		}
 		if errors.Is(readErr, errWoken) {
 			continue
 		}
@@ -269,6 +277,9 @@ func drive(state screenState, screen *renderer, size func() (int, int), maxVisib
 				if k, consumed = decode(pending, false); consumed == 0 {
 					break
 				}
+			}
+			if k.kind != keyRune {
+				k.sequence = string(pending[:consumed])
 			}
 			pending = pending[consumed:]
 			switch state.apply(k) {
