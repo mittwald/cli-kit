@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/mittwald/cli-kit/theme"
 )
 
 // ParseKey reads a key name as [Key.String] writes it: "ctrl+s", "alt+x",
@@ -52,8 +54,8 @@ func ParseKey(name string) (Key, error) {
 	return Key{}, fmt.Errorf("tui: unknown key %q", name)
 }
 
-// Headless runs an application without a terminal, one step at a time, for
-// tests: keys go in, and the screen comes out as text.
+// Headless runs an application without a terminal, one step at a time,
+// for tests or embedding in an inline prompt.
 //
 //	h := tui.NewHeadless(app, 80, 24)
 //	h.Type("versand")
@@ -169,6 +171,39 @@ func (h *Headless) step() {
 
 // Lines returns the rows of the screen as text, trailing spaces cut.
 func (h *Headless) Lines() []string { return h.buf.lines() }
+
+// ANSILines returns the screen as independently styled rows without cursor
+// movement or screen clearing. Reverse video marks the editing cursor.
+// With color off, only attributes like bold and reverse video are kept.
+func (h *Headless) ANSILines(color bool) []string {
+	rows := make([]string, h.buf.h)
+	for y := range h.buf.h {
+		var line, run strings.Builder
+		var style theme.Style
+		flush := func() {
+			line.WriteString(attributes(style, color).Paint(run.String()))
+			run.Reset()
+		}
+		for x := range h.buf.w {
+			cell := h.buf.at(x, y)
+			if cell.width == 0 {
+				continue
+			}
+			next := cell.style
+			if x == h.cursorX && y == h.cursorY {
+				next = theme.Join(next, theme.Reverse)
+			}
+			if next != style {
+				flush()
+				style = next
+			}
+			run.WriteString(cell.text)
+		}
+		flush()
+		rows[y] = strings.TrimRight(line.String(), " ")
+	}
+	return rows
+}
 
 // Screen returns the screen as text, rows joined by "\n", trailing blank
 // rows cut.

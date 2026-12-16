@@ -69,8 +69,11 @@ type Notice struct {
 type LayerOptions struct {
 	// Width and Height are the size of the layer in cells. Zero takes what
 	// the widget asks for as a [Sizer], or else two thirds of the screen.
-	// The layer is centered and never larger than the screen.
+	// The layer is never larger than the screen.
 	Width, Height int
+	// Anchor places the layer below this widget, or above it where
+	// there is more room. Without a visible anchor the layer is centered.
+	Anchor Widget
 	// NoEscape keeps Esc from closing the layer, for a layer that binds Esc
 	// itself or must be answered.
 	NoEscape bool
@@ -450,6 +453,11 @@ func (a *App) setFocus(l *layer, w Focusable) {
 	// has the focus once it is the topmost again.
 	active := l == a.top()
 	if active {
+		// Moving within a layer can finish a field edit. Temporarily
+		// covering the field with a popup must leave that edit intact.
+		if prev, ok := l.focus.(interface{ leaveFocus(Focusable) }); ok {
+			prev.leaveFocus(w)
+		}
 		notifyFocus(l.focus, false)
 	}
 	l.focus = w
@@ -743,7 +751,13 @@ func pasteOpen(buf []byte) bool {
 func layerRect(l *layer, w, h int) (x, y, lw, lh int) {
 	lw, lh = l.opts.Width, l.opts.Height
 	if s, ok := l.w.(Sizer); ok && (lw == 0 || lh == 0) {
-		sw, sh := s.Size(w-2, h-2)
+		// Dropdowns can reach the screen edges. Reserve one row for
+		// the field instead of the margins around a centered dialog.
+		availableW, availableH := w-2, h-2
+		if l.opts.Anchor != nil {
+			availableW, availableH = w, h-1
+		}
+		sw, sh := s.Size(availableW, availableH)
 		if lw == 0 {
 			lw = sw
 		}
@@ -803,6 +817,18 @@ func (a *App) renderOnce(w, h int) (*buffer, *frame) {
 			continue
 		}
 		x, y, lw, lh := layerRect(l, w, h)
+		if anchor := l.opts.Anchor; anchor != nil {
+			for _, r := range slices.Backward(f.regions) {
+				if same(r.w, anchor) {
+					x, y = min(r.x, w-lw), r.y+r.h
+					if y+lh > h && r.y > h-y {
+						y = r.y - lh
+					}
+					y = max(0, min(y, h-lh))
+					break
+				}
+			}
+		}
 		c := app.Sub(x, y, lw, lh).WithStyle(a.theme.Dialog)
 		c.Fill("")
 		if i < len(a.layers)-1 {

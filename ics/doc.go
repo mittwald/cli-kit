@@ -1,5 +1,6 @@
 // Package ics writes iCalendar (RFC 5545) files: a VCALENDAR holding VEVENT
 // components, as calendar clients import or subscribe to them.
+// [ReadHolidays] imports all-day events from a bank holiday calendar.
 //
 // The package handles the encoding rules that are easy to get wrong: TEXT
 // values are escaped, control characters are dropped, invalid UTF-8 is

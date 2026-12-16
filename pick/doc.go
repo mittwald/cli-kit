@@ -1,13 +1,15 @@
 // Package pick draws keyboard-driven prompts on a terminal: the interactive
 // counterpart of a flag the user did not pass.
 //
-// There are three shapes of prompt:
+// There are four shapes of prompt:
 //
 //   - A list ([Select], [SelectOrType], [SelectManyOrType], [SelectRange],
 //     [SelectView]) picks one row, several rows or a range of rows from many.
 //     Rows are aligned columns; typing filters them, views narrow them, and
 //     rows can carry an action, a flag, details and their own colors.
 //   - A text field ([Input]) takes a value, optionally without echoing it.
+//   - [DateTime] and [DateTimeRange] edit one or two dates, clock times
+//     or timestamps, with an optional calendar dropdown.
 //   - Switches ([Toggles], [Checklist]) set several yes/no values at once.
 //
 // Every prompt switches its input to raw mode, draws itself in place from
@@ -114,8 +116,15 @@
 // Space or Tab throws the switch under the cursor, "a" turns all on and "n"
 // all off.
 //
-// Alt with an arrow, or with another key that sends a sequence of its own,
-// acts as that key alone; Alt with a character is ignored.
+// In a [DateTime] field, Left and Right select a part and Up and Down
+// adjust it. F2, Alt+Down, Shift+Down or Ctrl+Down opens the calendar.
+// F3 cycles its views. Enter chooses a day, then Enter submits the field.
+// In a [DateTimeRange] calendar Space sets the start, the arrows extend
+// the highlight, and Enter applies the inclusive range.
+//
+// In the other prompts Alt with an arrow, or with another key that sends
+// a sequence of its own, acts as that key alone. Alt with a character is
+// ignored.
 //
 // # Errors
 //

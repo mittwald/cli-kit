@@ -329,25 +329,33 @@ func (e *editor) handle(k Key) (took, changed bool) {
 	return true, false
 }
 
+// scrollLine scrolls a one-line editor to keep the caret in view and
+// returns its position relative to the first visible cluster.
+func (ed *editor) scrollLine(width int, first *int) int {
+	line := ed.lines[0]
+	room := max(width-1, 1)
+	*first = min(*first, ed.col, len(line))
+	dist := colWidth(line[*first:], ed.col-*first)
+	for ; dist > room; *first++ {
+		dist -= clusterWidth(line[*first])
+	}
+	return dist
+}
+
 // drawLine draws the line of a one-line editor at x, y of c, scrolled so
 // the caret is in view, and puts the terminal's cursor at the caret when
 // focused. first is the first cluster shown, kept between frames.
 func drawLine(c Canvas, x, y int, ed *editor, first *int, style theme.Style, focused bool) {
-	line := ed.lines[0]
-	room := max(c.Width()-x-1, 1)
-	*first = min(*first, ed.col, len(line))
-	for dist := colWidth(line[*first:], ed.col-*first); dist > room; *first++ {
-		dist -= clusterWidth(line[*first])
-	}
+	caret := ed.scrollLine(c.Width()-x, first)
 	used := x
-	for _, cl := range line[*first:] {
+	for _, cl := range ed.lines[0][*first:] {
 		if used+clusterWidth(cl) > c.Width() {
 			break
 		}
 		used += c.Text(used, y, cl, style)
 	}
 	if focused {
-		c.ShowCursor(x+colWidth(line[*first:], ed.col-*first), y)
+		c.ShowCursor(x+caret, y)
 	}
 }
 
