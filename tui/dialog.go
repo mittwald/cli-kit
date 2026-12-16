@@ -418,16 +418,15 @@ type MenuItem struct {
 
 // menu is the layer Menu pushes.
 type menu struct {
-	app    *App
-	items  []MenuItem
-	cursor int
-	top    int
-	keymap *Keymap
+	app        *App
+	items      []MenuItem
+	styleLabel func(Theme, string) Line
+	cursor     int
+	top        int
+	keymap     *Keymap
 }
 
-// Menu shows actions to pick one from, as a context menu: ↑/↓ and Enter,
-// or the key of an item. The menu closes before the action runs.
-func (a *App) Menu(title string, items []MenuItem) {
+func (a *App) newMenu(items []MenuItem) *menu {
 	m := &menu{app: a, items: items, keymap: NewKeymap()}
 	m.cursor = -1
 	m.step(1)
@@ -439,6 +438,13 @@ func (a *App) Menu(title string, items []MenuItem) {
 			m.keymap.Bind(it.Label, func() { m.pick(i) }, it.Key).Hide().InGroup("Menu")
 		}
 	}
+	return m
+}
+
+// Menu shows actions to pick one from, as a context menu: ↑/↓ and Enter,
+// or the key of an item. The menu closes before the action runs.
+func (a *App) Menu(title string, items []MenuItem) {
+	m := a.newMenu(items)
 	w := textWidth(title) + 4
 	for _, it := range items {
 		w = max(w, textWidth(it.Label)+textWidth(a.KeySymbols().Label(it.Key))+6)
@@ -507,7 +513,11 @@ func (m *menu) Draw(c Canvas) {
 			style = theme.Join(th.Cursor, style, background(th.Cursor))
 			c.WithStyle(th.Cursor).FillRow(0, y, "")
 		}
-		c.Text(1, y, it.Label, style)
+		if m.styleLabel != nil && !it.Disabled {
+			c.WithStyle(style).Line(1, y, m.styleLabel(th, it.Label))
+		} else {
+			c.Text(1, y, it.Label, style)
+		}
 		if it.Key != "" {
 			k := c.App().KeySymbols().Label(it.Key)
 			c.Text(c.Width()-1-textWidth(k), y, k, theme.Join(style, th.Key))

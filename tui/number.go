@@ -1,0 +1,134 @@
+package tui
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+
+	"github.com/mittwald/cli-kit/term"
+)
+
+// NumberInput edits a number with optional inclusive bounds and a unit.
+// Type to replace, or press Left or Right to edit the formatted number.
+// Up and Down adjust one step, PgUp and PgDown ten. Home and End jump
+// to the bounds outside text editing. Esc discards a text edit.
+type NumberInput struct {
+	stepInput[float64, *NumberInput]
+	places int
+}
+
+// NewNumberInput starts at value with step 1 and no bounds.
+func NewNumberInput(value float64) *NumberInput {
+	n := &NumberInput{}
+	n.init(n, value, math.Inf(-1), math.Inf(1), 1)
+	return n
+}
+
+// SetStep sets a positive increment and the number of decimal places.
+// For example, 0.25 displays 2 as 2.00. Typed numbers can fall between
+// steps as long as they fit the precision and bounds.
+func (n *NumberInput) SetStep(step float64) *NumberInput {
+	n.step = step
+	_, fraction, _ := strings.Cut(decimal(step), ".")
+	n.places = len(fraction)
+	return n
+}
+
+// SetUnit displays a non-editable suffix such as "ms" or "GiB".
+func (n *NumberInput) SetUnit(unit string) *NumberInput {
+	n.unit = term.PlainLine(unit)
+	return n
+}
+
+func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
+func decimal(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+func (n *NumberInput) format(v float64) string {
+	if s := decimal(v); n.excess(s) {
+		return s
+	}
+	if v == 0 {
+		v = 0 // Drop the sign of negative zero.
+	}
+	return strconv.FormatFloat(v, 'f', n.places, 64)
+}
+
+func (n *NumberInput) exact(v float64) string { return n.format(v) }
+
+func (n *NumberInput) next(v float64, steps int) float64 {
+	// Round each operation back to the step's decimal precision so
+	// repeated steps of 0.1 reach exactly 1 and return to exactly 0.
+	next, err := strconv.ParseFloat(strconv.FormatFloat(v+float64(steps)*n.step, 'f', n.places, 64), 64)
+	if err != nil {
+		return v
+	}
+	return next
+}
+
+func (n *NumberInput) valid(v float64) error {
+	if !finite(v) {
+		return errors.New("enter a number")
+	}
+	if n.excess(decimal(v)) {
+		return errors.New("too many decimal places")
+	}
+	return nil
+}
+
+func (n *NumberInput) excess(s string) bool {
+	_, fraction, _ := strings.Cut(s, ".")
+	return len(strings.TrimRight(fraction, "0")) > n.places
+}
+
+func (n *NumberInput) parse() (float64, error) {
+	v, s := n.value, decimal(n.value)
+	if n.edit != nil {
+		s = strings.ReplaceAll(n.edit.String(), ",", ".")
+		var err error
+		v, err = strconv.ParseFloat(s, 64)
+		if err != nil || strings.Trim(s, "+-0123456789.") != "" {
+			return 0, errors.New("enter a number")
+		}
+	}
+	if !finite(v) {
+		return 0, errors.New("enter a number")
+	}
+	if n.excess(s) {
+		if n.places == 0 {
+			return 0, errors.New("enter a whole number")
+		}
+		return 0, fmt.Errorf("use at most %d decimal places", n.places)
+	}
+	// A long integer or fraction can round to a different decimal
+	// when parsed as float64. Never silently commit that other value.
+	if n.edit != nil && len(s) > 15 && significantDigits(s) != significantDigits(decimal(v)) {
+		return 0, errors.New("too many significant digits")
+	}
+	return v, nil
+}
+
+func significantDigits(s string) string {
+	s = strings.TrimLeft(s, "+-0")
+	if strings.Contains(s, ".") {
+		s = strings.TrimSuffix(strings.TrimRight(s, "0"), ".")
+	}
+	return s
+}
+
+// ConfigErr checks the step and bounds independently of the current
+// value. Both limits must be expressible at the step's precision.
+func (n *NumberInput) ConfigErr() error {
+	if !finite(n.step) || n.step <= 0 {
+		return errors.New("step must be positive and finite")
+	}
+	if !(n.min <= n.max) || math.IsInf(n.min, 1) || math.IsInf(n.max, -1) {
+		return errors.New("invalid number bounds")
+	}
+	if n.excess(decimal(n.min)) || n.excess(decimal(n.max)) {
+		return errors.New("bounds have more decimal places than the step")
+	}
+	return nil
+}

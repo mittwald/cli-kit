@@ -69,6 +69,8 @@ func run() int {
 		newNoticeCommand(),
 		newTUICommand(),
 		newDateTimeCommand(),
+		newNumberCommand(),
+		newAgeCommand(),
 		newTermCommand(links),
 		cobrax.NewVersionCommand(info),
 	)

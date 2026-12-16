@@ -530,8 +530,10 @@ func (d *DateTimeInput) HandleMouse(m Mouse) bool {
 	return true
 }
 
+func (d *DateTimeInput) inputRows(_, _ int) int { return 1 }
+
 func (d *DateTimeInput) hintLines(width, height int, th Theme) []Line {
-	if height <= 1 || d.hints.empty() || d.popup != nil || d.Err() != nil {
+	if height <= 1 || d.hints.empty() || d.Err() != nil {
 		return nil
 	}
 	return d.hints.lines(th, d, "", width, height-1)
@@ -579,8 +581,10 @@ func datePartStyle(th Theme) theme.Style {
 func (d *DateTimeInput) Draw(c Canvas) {
 	d.app, d.width = c.App(), c.Width()
 	th := c.Theme()
-	for i, line := range d.hintLines(d.width, c.Height(), th) {
-		c.Line(0, 1+i, TruncateLine(line, d.width))
+	if d.popup == nil {
+		for i, line := range d.hintLines(d.width, c.Height(), th) {
+			c.Line(0, 1+i, TruncateLine(line, d.width))
+		}
 	}
 	focused := c.Focused(d)
 	style := th.Field

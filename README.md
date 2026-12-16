@@ -130,6 +130,81 @@ package documentation. Text handed to a prompt is shown as plain text, so a
 name from elsewhere cannot carry an escape sequence to the terminal, and the
 terminal is restored when the prompt ends, also by a signal.
 
+### Number and age fields
+
+Run `make demo ARGS=number` to size a group of instances and see the
+totals change. For a single inline prompt, try
+`make demo ARGS="number --inline --prompt Memory --value 2 --min 0 --max 8 --step 0.25 --unit GiB"`.
+
+```go
+memory := tui.NewNumberInput(2).SetBounds(0, 8).SetStep(0.25).SetUnit("GiB")
+form := tui.NewForm().Add("Memory", memory)
+
+value, err := pick.Number(os.Stdin, os.Stderr, pick.NumberOptions{
+    Prompt: "Memory per instance", Value: 2, Min: 0, Max: 8, Step: 0.25, Unit: "GiB",
+})
+```
+
+The step controls the displayed precision. With a step of `0.25`, the
+field shows `2.00 GiB`. Type to replace the number or use Left and Right
+to edit it. A dot or comma works as the decimal separator. Typed values
+may fall between steps but must fit the precision and inclusive bounds.
+The unit stays outside the editable text.
+
+Up and Down move one step, Page Up and Page Down move ten. Home and End
+jump to the limits when the number is formatted. In the TUI you can
+also scroll the wheel or click the minus and plus controls.
+
+#### Ages
+
+The retention field in `make demo ARGS=number` edits an elapsed duration.
+Use **F5** for compact or long text, **F6** for the number of visible
+units and **F7** to step by seconds, minutes, hours or days. For a single
+prompt, try `make demo ARGS="age --step 15m --format long --units 2"`.
+
+```go
+day := 24 * time.Hour
+age := tui.NewAgeInput(26*time.Hour + 30*time.Minute).
+    SetBounds(0, 30*day).SetStep(15*time.Minute).
+    SetFormat(tui.AgeLong).SetMaxUnits(2).
+    SetHint("Keep backups for").SetPresets(day, 7*day, 30*day)
+
+duration, err := pick.Age(os.Stdin, os.Stderr, pick.AgeOptions{
+    Prompt: "Retention", Value: day, Max: 30*day, Step: time.Hour,
+    Format: pick.AgeCompact, MaxUnits: 2, Presets: []time.Duration{day, 7*day, 30*day},
+})
+```
+
+The field shows `1 day, 2 hours` or `1d 2h` for the first example. The
+underlying value keeps the extra 30 minutes. Left or Right reveals all
+parts for editing. A unit limit of zero shows every nonzero part.
+
+Enter `1d 2h 30m`, `90 minutes` or `1.5h`. A bare number uses the largest
+of days, hours, minutes or seconds that divides the step evenly. With a
+15-minute step, typing `30` means 30 minutes. Ages use nonnegative whole
+seconds, with fixed 24-hour days, 30-day months and 365-day years.
+
+#### Presets, hints and read-only editing
+
+Both controls accept optional suggestions. For example,
+`disk.SetUnit("GiB").SetPresets(10, 50, 100)` offers three storage sizes
+and still accepts other valid values. Clear the dropdown with
+`SetPresets()`. In inline options, use `Presets: []float64{10, 50, 100}`
+for a number or a slice of durations for an age.
+
+**F2**, **Alt+Down**, **Shift+Down**, **Ctrl+Down**, **Space** on a
+formatted value or a click on **▾** opens the dropdown. Enter chooses
+the highlighted value. Esc closes the list without changing the field.
+
+Use `SetHint("Shared storage")` for text below a field and
+`SetReadOnly(true)` to lock it. Arrows move between locked fields.
+**Enter**, **e**, **i** or a preset shortcut starts editing. Enter saves
+and locks again. Esc restores the original value. `SetTypeToEdit(true)`
+also lets a digit, sign or decimal separator start a replacement.
+Inline options have matching `Hint`, `ReadOnly` and `TypeToEdit` fields.
+Try **F8** in the full-screen demo or start with
+`make demo ARGS="number --inline --prompt Storage --read-only --unit GiB --step 1 --max 100 --presets 10,50,100 --hint='Shared storage'"`.
+
 ### Date and time fields
 
 For a single inline prompt, run `make demo ARGS="datetime --inline"`.

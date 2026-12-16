@@ -217,12 +217,15 @@ func (p *datePrompt[T]) bindExamples(show bool, set func(bool)) *tui.Binding {
 func (p *datePrompt[T]) init(prompt, subject string, paint painter, scheme theme.Scheme) {
 	p.prompt = promptParts(plainLine(prompt), plainLine(subject), paint.theme)
 	p.paint = paint
-	th := tui.ThemeOf(scheme)
-	if !paint.color || paint.theme == theme.Plain {
-		th = tui.PlainTheme
-	}
-	p.app = tui.New(tui.VBox(tui.Fit(p.field)), tui.WithTheme(th))
+	p.app = tui.New(tui.VBox(tui.Fit(p.field)), tui.WithTheme(paint.fieldTheme(scheme)))
 	p.screen = tui.NewHeadless(p.app, 80, 1)
+}
+
+func (p painter) fieldTheme(scheme theme.Scheme) tui.Theme {
+	if !p.color || p.theme == theme.Plain {
+		return tui.PlainTheme
+	}
+	return tui.ThemeOf(scheme)
 }
 
 func (p *datePrompt[T]) resize(_, height int) { p.height = max(1, height) }
