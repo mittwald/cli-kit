@@ -47,13 +47,20 @@ func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 func decimal(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 func (n *NumberInput) format(v float64) string {
-	if s := decimal(v); n.excess(s) {
-		return s
-	}
 	if v == 0 {
 		v = 0 // Drop the sign of negative zero.
 	}
-	return strconv.FormatFloat(v, 'f', n.places, 64)
+	// Pad the shortest round-trip decimal. Formatting the float directly
+	// at high precision can expose digits the editor rejects as inexact.
+	s := decimal(v)
+	_, fraction, dot := strings.Cut(s, ".")
+	if !finite(v) || len(fraction) >= n.places {
+		return s
+	}
+	if !dot {
+		s += "."
+	}
+	return s + strings.Repeat("0", n.places-len(fraction))
 }
 
 func (n *NumberInput) exact(v float64) string { return n.format(v) }

@@ -5,9 +5,12 @@ import (
 	"github.com/mittwald/cli-kit/tui"
 )
 
+const stepPromptWidth = 44
+
 type stepEditor interface {
 	tui.Widget
 	tui.Sizer
+	PreferredWidth() int
 	ReadOnly() bool
 	Err() error
 }
@@ -24,8 +27,8 @@ type stepPrompt[F stepEditor] struct {
 }
 
 func newStepPrompt[F stepEditor](field F, paint painter, scheme theme.Scheme, prompt, subject, hint string, presets int, typeToEdit bool) *stepPrompt[F] {
-	app := tui.New(tui.VBox(tui.Fit(field)), tui.WithTheme(paint.fieldTheme(scheme)))
-	return &stepPrompt[F]{field: field, app: app, screen: tui.NewHeadless(app, 44, 1), paint: paint, hint: hint,
+	app := tui.New(tui.VBox(tui.Fit(field)), tui.WithTheme(paint.fieldTheme(scheme)), tui.WithoutHelp())
+	return &stepPrompt[F]{field: field, app: app, screen: tui.NewHeadless(app, stepPromptWidth, 1), paint: paint, hint: hint,
 		prompt:  promptParts(plainLine(prompt), plainLine(subject), paint.theme),
 		presets: presets, readOnly: field.ReadOnly(), typeToEdit: typeToEdit}
 }
@@ -75,7 +78,7 @@ func (p *stepPrompt[F]) legend(w int) string {
 }
 
 func (p *stepPrompt[F]) render(cols int) []string {
-	w := max(1, min(cols, 44))
+	w := max(1, min(cols, max(stepPromptWidth, p.field.PreferredWidth())))
 	var lines []string
 	if p.height > 1 && partsText(p.prompt) != "" {
 		lines = append(lines, drawParts(p.prompt, cols, p.paint))
@@ -83,7 +86,11 @@ func (p *stepPrompt[F]) render(cols int) []string {
 	available := p.height - len(lines)
 	_, rows := p.field.Size(w, available)
 	if p.app.Layers() > 0 {
-		rows = min(available, 1+min(8, p.presets))
+		if menu, ok := p.app.Focused().(tui.Sizer); ok {
+			mw, mh := menu.Size(cols, available-1)
+			w = max(w, mw)
+			rows = min(available, 1+mh)
+		}
 	}
 	p.screen.Resize(w, rows)
 	lines = append(lines, p.screen.ANSILines(p.paint.color)...)

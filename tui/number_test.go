@@ -47,6 +47,31 @@ func TestNumberSteps(t *testing.T) {
 	}
 }
 
+func TestNumberEditRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		value float64
+		want  string
+	}{
+		{123456789.1, "123456789.10000000"},
+		{-123456789.1, "-123456789.10000000"},
+		{1, "1.00000000"},
+		{math.Copysign(0, -1), "0.00000000"},
+	} {
+		n := tui.NewNumberInput(tc.value).SetStep(1e-8)
+		h := tui.NewHeadless(tui.New(n), 40, 1)
+		for _, key := range []string{"left", "right"} {
+			h.Press(key)
+			if !n.Editing() || n.Err() != nil || n.Text() != tc.want {
+				t.Fatalf("%s on %v: %q, error %v", key, tc.value, n.Text(), n.Err())
+			}
+			h.Press("enter")
+			if n.Editing() || n.Value() != tc.value {
+				t.Fatalf("changed %v to %v", tc.value, n.Value())
+			}
+		}
+	}
+}
+
 func TestNumberText(t *testing.T) {
 	n := tui.NewNumberInput(2).SetStep(0.25).SetUnit("GiB").SetBounds(0, 10)
 	other := tui.NewInput()

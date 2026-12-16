@@ -324,6 +324,26 @@ func (n *stepInput[T, F]) Size(width, height int) (int, int) {
 	return width, 1
 }
 
+func (n *stepInput[T, F]) valueWidth(text string) int {
+	w := textWidth(text) + 1 // Room for the caret at the end.
+	if unit := textWidth(n.unit); unit > 0 {
+		w += 1 + unit
+	}
+	return w
+}
+
+// PreferredWidth returns the columns needed for the current text, unit and controls.
+func (n *stepInput[T, F]) PreferredWidth() int {
+	w := 1 + n.valueWidth(n.Text())
+	if !n.ReadOnly() {
+		w += 6 // Step buttons.
+	}
+	if len(n.presets) > 0 {
+		w += 3 // Dropdown arrow.
+	}
+	return w
+}
+
 // Draw keeps the unit outside the editable area and drops the step
 // buttons first when space is tight.
 func (n *stepInput[T, F]) Draw(c Canvas) {
@@ -336,11 +356,7 @@ func (n *stepInput[T, F]) Draw(c Canvas) {
 	c.FillRow(0, 0, style)
 	w, text := c.Width(), n.Text()
 	n.left, n.buttons, n.arrow, n.width = 0, 0, 0, w
-	room := textWidth(text) + 1
-	unitWidth := textWidth(n.unit)
-	if unitWidth > 0 {
-		room += 1 + unitWidth
-	}
+	room := n.valueWidth(text)
 	if len(n.presets) > 0 && w >= room+3 {
 		n.arrow = w - 3
 		w -= 3
@@ -364,7 +380,7 @@ func (n *stepInput[T, F]) Draw(c Canvas) {
 		n.left = 1
 		w--
 	}
-	if unitWidth > 0 && w >= room {
+	if unitWidth := textWidth(n.unit); unitWidth > 0 && w >= room {
 		w -= 1 + unitWidth
 		c.Text(n.left+textWidth(text)+1, 0, n.unit, theme.Join(style, th.Muted))
 	}

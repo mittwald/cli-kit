@@ -38,6 +38,22 @@ func TestNumberPrompt(t *testing.T) {
 	}
 }
 
+func TestInlineStepPromptIgnoresHelp(t *testing.T) {
+	for _, key := range []string{"f1", "?"} {
+		p := newNumberPrompt(NumberOptions{Value: 2}, painter{theme: th})
+		p.resize(80, 12)
+		p.screen.Press(key)
+		lines := p.render(80)
+		if p.app.Layers() != 0 || strings.Contains(lines[len(lines)-1], "preset") {
+			t.Errorf("%s opened an overlay: %q", key, lines)
+		}
+		p.screen.Press("up", "enter")
+		if !p.submitted || p.field.Value() != 3 {
+			t.Errorf("%s intercepted subsequent input", key)
+		}
+	}
+}
+
 func TestNumberPromptLayout(t *testing.T) {
 	p := newNumberPrompt(NumberOptions{
 		Prompt: "Delay for %s", Subject: "api", Unit: "ms", Step: 0.01, Value: 5, Max: 20,

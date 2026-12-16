@@ -46,6 +46,38 @@ func TestAgePrompt(t *testing.T) {
 	}
 }
 
+func TestInlineAgeLongPresets(t *testing.T) {
+	first, err := tui.ParseAge("1y 2mo 15d 12h 10m 15s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	presets := []time.Duration{first, first + time.Second}
+	p := newAgePrompt(AgeOptions{
+		Format: AgeLong, Value: time.Minute, Presets: presets,
+	}, painter{theme: th, color: true})
+	p.resize(100, 12)
+	p.render(100)
+	p.screen.Press("f2")
+	for _, cols := range []int{100, 40, 80} {
+		lines := p.render(cols)
+		for i, v := range presets {
+			got := strings.TrimSpace(term.StripANSI(lines[1+i]))
+			want := tui.FormatAge(v, AgeLong, 0)
+			if width(lines[1+i]) > cols || (width(want)+2 <= cols && got != want) {
+				t.Errorf("preset %d at width %d: %q", i, cols, got)
+			}
+		}
+	}
+	p.screen.Press("down", "enter")
+	if line := term.StripANSI(p.render(80)[0]); !strings.Contains(line, tui.FormatAge(presets[1], AgeLong, 0)) {
+		t.Errorf("truncated age field: %q", line)
+	}
+	p.screen.Press("enter")
+	if !p.submitted || p.field.Value() != presets[1] {
+		t.Fatal("second preset did not submit its full duration")
+	}
+}
+
 func TestInlinePresetsUndo(t *testing.T) {
 	p := newNumberPrompt(NumberOptions{
 		Prompt: "Storage", Value: 10, Unit: "GiB", Max: 200, ReadOnly: true, Hint: "Shared volume",
