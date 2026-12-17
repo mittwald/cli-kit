@@ -2,9 +2,9 @@ package tui
 
 import (
 	"fmt"
-	"math"
 	"time"
 
+	"github.com/mittwald/cli-kit/internal/motion"
 	"github.com/mittwald/cli-kit/theme"
 )
 
@@ -376,7 +376,7 @@ func (cal *Calendar) Size(width, height int) (int, int) {
 	return min(width, 59), 1
 }
 
-const calendarPulse = 500 * time.Millisecond
+const calendarPulse = motion.PulseDuration
 
 // Animating reports whether the selection or a heading is still pulsing.
 func (cal *Calendar) Animating() bool {
@@ -390,15 +390,7 @@ func (cal *Calendar) Animating() bool {
 }
 
 // Interval is the time between frames of a calendar pulse.
-func (*Calendar) Interval() time.Duration { return time.Second / 30 }
-
-func pulseStrength(elapsed time.Duration) float64 {
-	if elapsed <= 0 || elapsed >= calendarPulse {
-		return 0
-	}
-	k := math.Sin(math.Pi * float64(elapsed) / float64(calendarPulse))
-	return k * k
-}
+func (*Calendar) Interval() time.Duration { return motion.PulseInterval }
 
 func (h *calendarHeader) draw(c Canvas, date time.Time, short bool) {
 	style, month := c.Theme().Title, date.Format("January")
@@ -420,10 +412,7 @@ func (h *calendarHeader) draw(c Canvas, date time.Time, short bool) {
 	}
 	h.date = date
 	ink := func(start time.Time) theme.Style {
-		if k := pulseStrength(now.Sub(start)); k > 0 {
-			return theme.Join(style, paint(mix(fg.c, accent.c, k), false))
-		}
-		return style
+		return motion.PulseForeground(style, c.Theme().Accent, now.Sub(start))
 	}
 	c.Text(1, 0, month, ink(h.monthPulse))
 	c.Text(len(month)+2, 0, date.Format("2006"), ink(h.yearPulse))
@@ -450,7 +439,7 @@ func (cal *Calendar) selection(c Canvas) theme.Style {
 	}
 	// Keep the badge colors without its bold weight.
 	style = theme.Join(style, "22")
-	if k := pulseStrength(now.Sub(cal.pulse)); k > 0 {
+	if k := motion.PulseStrength(now.Sub(cal.pulse)); k > 0 {
 		style = theme.Join(style, paint(mix(bg.c, fg.c, 0.3*k), true))
 	}
 	return style
