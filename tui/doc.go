@@ -38,11 +38,11 @@
 //   - Layout: [VBox], [HBox] (children sized [Grow], [GrowBy], [Fixed] or
 //     [Fit]), [Panel], [Pages], [Tabs], [Pad], [Spacer], [Keyed], [Overlay]
 //     (a bar over a row, such as a progress bar while a list loads)
-//   - Text: [Label], [Viewport] (a scrolling, searchable pager), [Badge] and
+//   - Text: [Label], [BigText] (a large heading), [Viewport] (a scrolling, searchable pager), [Badge] and
 //     [BadgeWidth] (on a [Solid] or [SolidWith] color), [Tags], [GradientText],
 //     [Theme.UrgencyStyle] (a color by how long something waited),
 //     [Theme.Bubble] (a message of a conversation as a speech bubble)
-//   - Motion: [Shimmer] (text whose colors flow while work runs),
+//   - Motion: [Spinner] (an animated indicator and label), [Shimmer] (text whose colors flow while work runs),
 //     [ProgressBar] (a bar with its label inside that glides to its
 //     value); any widget that is [Animated] keeps the screen redrawing,
 //     until [WithIdlePause] lets the application rest

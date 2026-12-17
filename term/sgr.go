@@ -182,7 +182,21 @@ func extendedColor(fields []string) (n, index int, exact bool) {
 
 // cubeLevels are the six intensities of each channel in the 6×6×6 color
 // cube of the 256 colors, indexes 16 to 231.
-var cubeLevels = [6]int{0, 95, 135, 175, 215, 255}
+var cubeLevels = [6]uint8{0, 95, 135, 175, 215, 255}
+
+// PaletteRGB returns the RGB components of a 256-color palette entry.
+// The first 16 entries depend on the terminal and report ok as false.
+func PaletteRGB(n uint8) (r, g, b uint8, ok bool) {
+	if n < 16 {
+		return 0, 0, 0, false
+	}
+	if n >= 232 {
+		v := 8 + 10*(n-232)
+		return v, v, v, true
+	}
+	n -= 16
+	return cubeLevels[n/36], cubeLevels[n/6%6], cubeLevels[n%6], true
+}
 
 // Nearest256 returns the index among the 256 colors that is nearest to the
 // 24-bit color r, g, b, for a terminal that does not take 24-bit colors:
@@ -199,7 +213,7 @@ func Nearest256(r, g, b uint8) int {
 func nearest256(r, g, b int) int {
 	ri, gi, bi := cubeIndex(r), cubeIndex(g), cubeIndex(b)
 	cube := 16 + 36*ri + 6*gi + bi
-	cubeDistance := distance(cubeLevels[ri], cubeLevels[gi], cubeLevels[bi], r, g, b)
+	cubeDistance := distance(int(cubeLevels[ri]), int(cubeLevels[gi]), int(cubeLevels[bi]), r, g, b)
 	if cubeDistance == 0 {
 		return cube
 	}

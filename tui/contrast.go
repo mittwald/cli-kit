@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mittwald/cli-kit/term"
 	"github.com/mittwald/cli-kit/theme"
 )
 
@@ -136,19 +137,10 @@ func extended(params []string) (color, int) {
 	return color{}, 0
 }
 
-// cubeLevels are the six levels of each channel in the 6×6×6 color cube of
-// the 256-color palette.
-var cubeLevels = [6]uint8{0, 95, 135, 175, 215, 255}
-
-// palette256 is color n of the 256-color palette, n at least 16: the 16
-// below are the terminal's own.
+// palette256 is the color of palette entry n, at least 16.
 func palette256(n uint8) rgb {
-	if n >= 232 {
-		v := 8 + 10*(n-232)
-		return rgb{v, v, v}
-	}
-	n -= 16
-	return rgb{cubeLevels[n/36], cubeLevels[n/6%6], cubeLevels[n%6]}
+	r, g, b, _ := term.PaletteRGB(n)
+	return rgb{r, g, b}
 }
 
 // nearest256 is the color of the 256-color palette, from 16 on, closest to

@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mittwald/cli-kit/spinner"
 	"github.com/mittwald/cli-kit/theme"
 )
 
@@ -158,6 +159,11 @@ func WithAlternateScreen() Option { return func(a *App) { a.altScreen = true } }
 // WithoutHelp leaves out the "?" binding that shows the help.
 func WithoutHelp() Option { return func(a *App) { a.noHelp = true } }
 
+// WithBusySpinner chooses the status bar animation for App.Busy.
+func WithBusySpinner(animation spinner.Animation) Option {
+	return func(a *App) { a.busySpinner = animation }
+}
+
 // App runs a full-screen application: it takes the terminal over, draws
 // the widget tree for every change and hands keys, pastes and the mouse to
 // the widgets.
@@ -208,9 +214,11 @@ type App struct {
 	// skipPaste drops input up to the end of a paste that was too long.
 	skipPaste bool
 
-	notice  *Notice
-	busy    []string
-	started time.Time
+	notice      *Notice
+	busy        []string
+	busySpinner spinner.Animation
+	fade        fadeSurface
+	started     time.Time
 	// redraw asks for the whole screen to be drawn again.
 	redraw bool
 	// suspend is set by Suspend for the loop to act on.
@@ -358,13 +366,21 @@ func (a *App) Notifyf(level Level, format string, args ...any) {
 // Status returns the notice to show now, if any, and what the application
 // is busy with, with a spinner frame for it: what a [StatusBar] draws.
 func (a *App) Status() (notice *Notice, busy string) {
+	notice, line := a.statusLine()
+	return notice, line.String()
+}
+
+func (a *App) statusLine() (notice *Notice, busy Line) {
 	if a.notice != nil && time.Now().After(a.notice.until) {
 		a.notice = nil
 	}
 	if len(a.busy) > 0 {
-		frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-		i := int(time.Since(a.started)/tickInterval) % len(frames)
-		busy = frames[i] + " " + a.busy[len(a.busy)-1]
+		animation := a.busySpinner
+		if animation.NeedsBackground() {
+			animation = animation.WithBackground(a.fadeBackground(a.theme.StatusBar))
+		}
+		busy = spinnerLine(animation, time.Since(a.started), a.theme.SpinnerPalette())
+		busy = append(busy, Span{Text: " " + a.busy[len(a.busy)-1], Style: a.theme.Accent})
 	}
 	return a.notice, busy
 }
@@ -725,6 +741,15 @@ func (a *App) feed(data []byte, more bool) {
 			// up to the size a paste may have.
 			return
 		}
+		if a.fade.asked && a.input[0] == 0x1b {
+			if n := a.fade.reply(a.input, more); n >= 0 {
+				if n == 0 {
+					return
+				}
+				a.input = a.input[n:]
+				continue
+			}
+		}
 		ev, n := decode(a.input, more)
 		if n == 0 {
 			return
@@ -862,11 +887,13 @@ func (a *App) renderOnce(w, h int) (*buffer, *frame) {
 func (a *App) moving() bool { return a.pace() > 0 }
 
 // pace is how often the screen is redrawn without an event, 0 for never:
-// tickInterval for a spinner or a notice, the shortest Interval of the
-// widgets Animating otherwise.
+// the shortest interval requested by the status bar and animated widgets.
 func (a *App) pace() time.Duration {
 	var d time.Duration
-	if len(a.busy) > 0 || a.notice != nil {
+	if len(a.busy) > 0 {
+		d = a.busySpinner.RefreshInterval()
+	}
+	if a.notice != nil && (d == 0 || d > tickInterval) {
 		d = tickInterval
 	}
 	if a.Resting() {
@@ -1016,6 +1043,10 @@ func (a *App) draw(t driver) error {
 		prev, a.redraw = nil, false
 	}
 	out := buf.diff(prev, t.colored())
+	if a.fade.needed && !a.fade.asked && t.colored() {
+		a.fade.asked = true
+		out += backgroundQuery
+	}
 	if f.cursorX >= 0 {
 		out += fmt.Sprintf("\x1b[%d;%dH\x1b[?25h", f.cursorY+1, f.cursorX+1)
 	} else {

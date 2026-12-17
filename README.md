@@ -31,8 +31,10 @@ compiled into your binary.
 | [`term`](https://pkg.go.dev/github.com/mittwald/cli-kit/term) | Terminal detection and size, the `--color` mode with `NO_COLOR` and `TERM=dumb`, visible text width, truncation, padding, word wrapping, OSC 8 hyperlinks and when to write them, 24-bit color detection, and untrusted output made safe to show |
 | [`theme`](https://pkg.go.dev/github.com/mittwald/cli-kit/theme) | SGR styles, the scheme names (default, muted, deep, pastel, nexus) that pick colors across packages, styles parsed from user settings ("fg=white:bg=#aa0000:bold"), regular expression matches painted into painted text, rules that paint text in turn, the color roles the other packages paint with, unified diffs painted the way git paints them, painted JSON, and a stable color per name |
 | [`pick`](https://pkg.go.dev/github.com/mittwald/cli-kit/pick) | Interactive list selection with filtering, views and ranges, per-row and in-cell painting, an adjustable look, switches, and line-edited text and secret input |
-| [`tui`](https://pkg.go.dev/github.com/mittwald/cli-kit/tui) | Full-screen terminal applications from widgets: lists and tables that filter as you type, with colored tags and flags in the gutter, text fields and editors, date and time fields, calendars, switches, radio buttons, check lists, forms, dialogs and menus, panels with title bars, tabs and pages, a key legend, a help screen, title and status bars, shimmering text and gliding progress bars, themes by scheme for dark and light terminals, with a headless driver for tests |
+| [`tui`](https://pkg.go.dev/github.com/mittwald/cli-kit/tui) | Full-screen terminal applications from widgets: lists and tables that filter as you type, with colored tags and flags in the gutter, text fields and editors, date and time fields, calendars, switches, radio buttons, check lists, forms, dialogs and menus, panels with title bars, tabs and pages, a key legend, a help screen, title and status bars, large headings, spinners, shimmering text and gliding progress bars, themes by scheme for dark and light terminals, with a headless driver for tests |
 | [`live`](https://pkg.go.dev/github.com/mittwald/cli-kit/live) | Blocks of lines redrawn in place, detail/result output separation, and cursor and terminal restore on exit, panic and signals |
+| [`spinner`](https://pkg.go.dev/github.com/mittwald/cli-kit/spinner) | Six looping animations, custom frames and a single-line status indicator |
+| [`bigtext`](https://pkg.go.dev/github.com/mittwald/cli-kit/bigtext) | Terminal headings with eight fonts, optional reveals and looping color effects |
 | [`progress`](https://pkg.go.dev/github.com/mittwald/cli-kit/progress) | A gradient progress bar with a stall countdown that steps aside for log lines |
 | [`table`](https://pkg.go.dev/github.com/mittwald/cli-kit/table) | Tables in plain, framed and Markdown styles, and CSV/TSV records, with columns painted by style and pattern, a palette users can change through the environment, and spreadsheet formulas escaped on request |
 | [`format`](https://pkg.go.dev/github.com/mittwald/cli-kit/format) | An `--output` flag value, JSON/YAML writers driven by the same struct tags, ages compact ("3h", "5mo") and in words ("3 hours ago"), and timestamps as APIs write them |
@@ -401,6 +403,160 @@ read them after validation. For a calendar alone, call
 `ics.ReadHolidays(reader)` or your own `[]time.Time` to
 `field.SetHolidays(dates...)`, `cal.SetHolidays(dates...)` or the
 `Holidays` option on either inline prompt.
+
+### Spinners and large headings
+
+Run `make demo ARGS=spinners` to compare all nine animations. Space pauses
+or resumes them. Use C to cycle color presets, F to toggle fading, `+` and
+`-` to change the character count, and 0 to reset widths. S changes speed,
+F4 cycles themes, F5 cycles fonts and G toggles the heading gradient.
+
+```shell
+make demo ARGS="spinners --inline wave"
+make demo ARGS="spinners --inline wave --count 12 --preset rainbow --fade"
+make demo ARGS="spinners --inline bounce --colors 208"
+make demo ARGS="spinners --inline arrows --speed 0.5 --fade"
+make demo ARGS="spinners --preset police --count 8"
+make demo ARGS="spinners --preset fire --count 12 --fade"
+make demo ARGS="bigtext --demo ACADEMY"
+make demo ARGS="bigtext --loop fire --colors 63,81,195 --speed 1.5"
+make demo ARGS="bigtext --intro dissolve --loop fire --duration 5s ACADEMY"
+make demo ARGS="bigtext --font compact 12:34"
+```
+
+For work with no known total, start the spinner on the stream that shows
+status messages. Keep that terminal free of other output until the spinner
+stops. A pipe or file receives only the final message.
+
+```go
+s := spinner.Start(os.Stderr, "Downloading", spinner.Options{Animation: spinner.Bars})
+defer s.Stop()
+// Download the archive.
+s.SetText("Checking the archive")
+// Check the download.
+s.Finish("Archive ready")
+```
+
+Each spinner follows the active theme by default. Choose a color preset
+with `WithPreset` or pass one or more styles to `WithColors`. A single
+style colors the whole frame, including both sizes of dot in Bounce.
+Use `spinner.Plain` to leave the frame unstyled. Fading is off by default.
+With fading enabled, the moving highlight stands out as the surrounding
+colors blend into the terminal background. Fully faded cells disappear
+without moving the label. Bounce and Scan keep the
+brightest part of the trail close to the moving marker even on long tracks.
+
+Fades use the background of the style or enclosing TUI surface. To supply
+a background explicitly, use `WithBackground(theme.BgRGB(36, 40, 50))`,
+`SetBackground` on a TUI spinner, or `bigtext.Animation.Background`.
+With no color supplied, the TUI queries the terminal once using OSC 11.
+Inline animations and terminals without a reply use `COLORFGBG` if
+available, falling back to black. Inline output leaves stdin untouched.
+
+```go
+wave := spinner.Wave.WithCount(12).WithPreset(spinner.Rainbow).WithFade(true)
+bounce := spinner.Bounce.WithColors(theme.Fg256(208))
+```
+
+The same settings work on TUI widgets through `SetCount`, `SetPreset`,
+`SetColors` and `SetFade`. Dots and Orbit stagger their glyphs. Each bar
+follows its own rhythm. Bars and Wave need at least two cells, Bounce
+and Scan at least three. Counts below the minimum round up, and zero
+restores the default size.
+
+| Spinner | Default cells | Theme colors |
+|---|---:|---|
+| Dots | 1 | Accent |
+| Orbit | 1 | Info |
+| Bars | 3 | Success |
+| Wave | 4 | Info and accent |
+| Bounce | 5 | Accent and muted |
+| Scan | 5 | Warning and muted |
+| Squares | 4 | Info and muted |
+| Slants | 5 | Success and muted |
+| Arrows | 6 | Accent and muted |
+
+The scrolling windows follow the [tui-spinner demo](https://github.com/sorinirimies/tui-spinner).
+Squares scrolls two filled cells, Slants and Arrows three. Each keeps at
+least one open cell as the window wraps around.
+
+The demo accepts `--preset theme`, `mono`, `plain`, `rainbow`, `police`,
+`aurora` or `fire`. Use `--colors 208,244` for custom colors.
+
+Use `spinner.New(100*time.Millisecond, "[. ]", "[ .]")` for custom frames.
+In a block you already redraw, call `animation.Frame(time.Since(start))`.
+In a TUI, the application drives the animation.
+
+```go
+heading := tui.NewBigText("Deploy").SetGradient(tui.MittwaldGradient...)
+status := tui.NewSpinner("Waiting for a worker").SetAnimation(spinner.Orbit)
+app := tui.New(tui.VBox(tui.Fit(heading), tui.Fit(status)),
+    tui.WithBusySpinner(spinner.Bars))
+```
+
+`bigtext.Render` returns plain rows. `bigtext.Write` prints them using
+separate face and shadow colors, respecting the output's color mode.
+
+```go
+err := bigtext.Write(os.Stdout, "Academy", bigtext.Options{},
+    theme.Fg256(208), theme.Fg256(130))
+```
+
+Run `make demo ARGS=bigtext` to try the fonts and animations.
+Passing text or `--duration` prints a standalone heading. Use
+`make demo ARGS="bigtext --demo ACADEMY"` to preview your own text interactively.
+Press F5 to change fonts, I for the intro, L for the loop, C for colors
+and S for speed. R replays the intro, Space pauses or resumes, and F4
+switches themes. Both demos accept `--speed 0.5` for half speed or
+`--speed 2` for double speed.
+
+| Rows | Fonts |
+|---:|---|
+| 7 | `Large` double-width blocks, `Matrix` dot matrix |
+| 6 | `Banner` with a double-line shadow (default) |
+| 5 | `Solid` block letters |
+| 4 | `Block` half blocks, `Compact` quarter blocks |
+| 3 | `Mini` condensed solid letters |
+| 2 | `Dots` braille |
+
+Set `Options.Width` and `Options.Height` to limit the available space.
+Headings switch to smaller lettering when space runs out. Printable ASCII
+and German umlauts render in capitals. Other scripts keep their original
+text on one line.
+
+Headings are static by default. Choose a one-time intro with `wipe`,
+`split`, `dissolve` or `fade`. Follow it with a continuous `shine`,
+`breathe`, `rainbow`, `aurora` or `fire` loop. Either effect works on its
+own. Use `none` to turn it off.
+
+Pass `--colors 63,81,195` or comma-separated hex colors to customize the
+palette. Fire reads the colors from coolest to hottest. A single color
+varies in brightness. Use `WithColors` on an animation or `SetColors`
+on a widget. Pass no colors to restore the preset.
+
+```go
+heading := tui.NewBigText("Deploy").SetFont(bigtext.Solid).
+    SetIntro(bigtext.Split).SetLoop(bigtext.Shine).
+    SetColors(theme.Fg256(81), theme.Fg256(195)).SetSpeed(1.5)
+```
+
+Use `heading.Replay()` to repeat the intro and `heading.SetActive(false)`
+to pause. For custom timing, pass a `bigtext.Animation` to
+`heading.SetAnimation` or play it directly on a terminal.
+
+```go
+anim := bigtext.Animation{
+    Intro: bigtext.Wipe, IntroDuration: 600 * time.Millisecond,
+    Loop: bigtext.Fire, Period: 2 * time.Second, Speed: 1.5,
+}.WithColors(theme.Fg256(63), theme.Fg256(81), theme.Fg256(195))
+ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+defer cancel()
+err := anim.Play(ctx, os.Stdout, "Deploy", bigtext.Options{}, "", "")
+```
+
+`Play` leaves the complete heading on screen when the intro finishes
+or the context ends. With a loop it runs until cancellation. Pipes and
+terminals with animations disabled get one static heading immediately.
 
 ### Live output and progress
 

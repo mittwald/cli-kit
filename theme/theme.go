@@ -234,3 +234,41 @@ func Active() Theme {
 	}
 	return Default
 }
+
+// ForegroundRGB resolves a true color or palette foreground. A foreground
+// chosen by the terminal, such as a named ANSI color, reports ok as false.
+func (s Style) ForegroundRGB() (r, g, b uint8, ok bool) {
+	var state sgrState
+	state.apply(string(s))
+	return styleRGB(state[slotForeground])
+}
+
+// BackgroundRGB resolves a true color or palette background. A background
+// chosen by the terminal, such as a named ANSI color, reports ok as false.
+func (s Style) BackgroundRGB() (r, g, b uint8, ok bool) {
+	var state sgrState
+	state.apply(string(s))
+	return styleRGB(state[slotBackground])
+}
+
+func styleRGB(param string) (r, g, b uint8, ok bool) {
+	fields := strings.Split(param, ";")
+	switch {
+	case len(fields) == 3 && fields[1] == "5":
+		index, err := strconv.ParseUint(fields[2], 10, 8)
+		if err == nil {
+			return term.PaletteRGB(uint8(index))
+		}
+	case len(fields) == 5 && fields[1] == "2":
+		var rgb [3]uint8
+		for i := range rgb {
+			v, err := strconv.ParseUint(fields[i+2], 10, 8)
+			if err != nil {
+				return 0, 0, 0, false
+			}
+			rgb[i] = uint8(v)
+		}
+		return rgb[0], rgb[1], rgb[2], true
+	}
+	return 0, 0, 0, false
+}
