@@ -66,6 +66,70 @@ func TestNumberHighPrecisionSteps(t *testing.T) {
 	}
 }
 
+func TestNumberAccumulatesSmallSteps(t *testing.T) {
+	const start, lower = 123456789.1, 123456789.09999990
+	n := tui.NewNumberInput(start).SetStep(1e-8)
+	h := tui.NewHeadless(tui.New(n), 40, 1)
+	for range 10 {
+		h.Press("down")
+	}
+	if n.Value() != lower || n.Err() != nil {
+		t.Fatalf("ten down steps: %s (%v)", n.Text(), n.Err())
+	}
+	h.Press("pgup")
+	if n.Value() != start {
+		t.Fatalf("page up: %s", n.Text())
+	}
+	n.SetBounds(lower, start)
+	h.Press("pgdown", "down", "down")
+	if n.Value() != lower {
+		t.Fatalf("lower bound: %s", n.Text())
+	}
+	for range 10 {
+		h.Press("up")
+	}
+	if n.Value() != start {
+		t.Fatalf("ten up steps from lower bound: %s", n.Text())
+	}
+
+	// A step below this minimum rounds back to the minimum. It must
+	// not cancel the first step back into the allowed range.
+	n.SetBounds(start, start+1)
+	h.Press("down", "up")
+	if n.Value() != 123456789.10000001 {
+		t.Fatalf("step away from minimum: %s", n.Text())
+	}
+}
+
+func TestNumberResetsSmallSteps(t *testing.T) {
+	const start = 123456789.1
+	n := tui.NewNumberInput(start).SetStep(1e-8).SetPresets(start)
+	h := tui.NewHeadless(tui.New(n), 40, 5)
+	for _, reset := range []string{"set", "preset", "edit", "cancel", "step"} {
+		n.SetValue(start)
+		h.Press("down")
+		switch reset {
+		case "set":
+			n.SetValue(start)
+		case "preset":
+			h.Press("f2", "enter")
+		case "edit":
+			h.Type("123456789.1")
+			h.Press("enter")
+		case "cancel":
+			n.SetReadOnly(true)
+			h.Press("enter", "down", "esc")
+			n.SetReadOnly(false)
+		case "step":
+			n.SetStep(4e-8).SetStep(1e-8)
+		}
+		h.Press("down")
+		if n.Value() != start {
+			t.Errorf("%s retained a previous step: %s", reset, n.Text())
+		}
+	}
+}
+
 func TestNumberEditRoundTrip(t *testing.T) {
 	for _, tc := range []struct {
 		value float64

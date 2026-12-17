@@ -27,6 +27,7 @@ type stepInput[T float64 | time.Duration, F stepField[T]] struct {
 	arrow, width          int
 	popup                 bool
 	value, min, max, step T
+	stepping              bool // The next adjustment continues the previous one.
 	unit, hint            string
 	styleText             func(Theme, string) Line
 	keys                  *Keymap
@@ -73,6 +74,7 @@ func (n *stepInput[T, F]) init(owner F, value, minimum, maximum, step T) {
 // Typed values are validated.
 func (n *stepInput[T, F]) SetBounds(minimum, maximum T) F {
 	n.min, n.max = minimum, maximum
+	n.stepping = false
 	return n.owner
 }
 
@@ -90,7 +92,7 @@ func (n *stepInput[T, F]) SetReadOnly(on bool) F {
 		if on && n.edit != nil && !n.accept() {
 			n.edit = nil
 		}
-		n.readOnly, n.original = on, nil
+		n.readOnly, n.original, n.stepping = on, nil, false
 	}
 	return n.owner
 }
@@ -109,7 +111,7 @@ func (n *stepInput[T, F]) unlock() {
 }
 
 // SetValue replaces the value without calling OnChange.
-func (n *stepInput[T, F]) SetValue(value T) { n.value, n.edit = value, nil }
+func (n *stepInput[T, F]) SetValue(value T) { n.value, n.edit, n.stepping = value, nil, false }
 
 // SetDisabled keeps the field from taking focus.
 func (n *stepInput[T, F]) SetDisabled(on bool) F { n.disabled = on; return n.owner }
@@ -173,8 +175,13 @@ func (n *stepInput[T, F]) changed() {
 }
 
 func (n *stepInput[T, F]) change(v T) {
+	n.stepping = false
+	n.applyValue(v)
+}
+
+func (n *stepInput[T, F]) applyValue(v T) {
 	if finite(float64(v)) && (n.edit != nil || n.value != v) {
-		n.SetValue(v)
+		n.value, n.edit = v, nil
 		n.changed()
 	}
 }
@@ -185,7 +192,8 @@ func (n *stepInput[T, F]) adjust(steps int) {
 		return
 	}
 	next := n.owner.next(v, steps)
-	n.change(max(n.min, min(n.max, next)))
+	n.stepping = finite(float64(next)) && next >= n.min && next <= n.max
+	n.applyValue(max(n.min, min(n.max, next)))
 }
 
 func (n *stepInput[T, F]) accept() bool {
@@ -201,7 +209,7 @@ func (n *stepInput[T, F]) revert() {
 	if n.original != nil {
 		n.value, n.original = *n.original, nil
 	}
-	n.edit = nil
+	n.edit, n.stepping = nil, false
 	n.changed()
 }
 
@@ -226,7 +234,7 @@ func (n *stepInput[T, F]) begin(replace bool) {
 		return
 	}
 	text := n.owner.exact(n.value)
-	n.edit, n.first = newEditor(false), 0
+	n.edit, n.first, n.stepping = newEditor(false), 0, false
 	if !replace {
 		n.edit.set(text)
 	}

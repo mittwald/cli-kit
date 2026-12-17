@@ -18,6 +18,7 @@ import (
 type NumberInput struct {
 	stepInput[float64, *NumberInput]
 	places int
+	total  big.Rat
 }
 
 // NewNumberInput starts at value with step 1 and no bounds.
@@ -29,9 +30,11 @@ func NewNumberInput(value float64) *NumberInput {
 
 // SetStep sets a positive increment and the number of decimal places.
 // For example, 0.25 displays 2 as 2.00. Typed numbers can fall between
-// steps as long as they fit the precision and bounds.
+// steps as long as they fit the precision and bounds. Small steps accumulate
+// even when a single step rounds to the same float64.
 func (n *NumberInput) SetStep(step float64) *NumberInput {
 	n.step = step
+	n.stepping = false
 	_, fraction, _ := strings.Cut(decimal(step), ".")
 	n.places = len(fraction)
 	return n
@@ -67,13 +70,25 @@ func (n *NumberInput) format(v float64) string {
 func (n *NumberInput) exact(v float64) string { return n.format(v) }
 
 func (n *NumberInput) next(v float64, steps int) float64 {
-	// Both operands are finite. Add their exact decimal values so a
-	// small step on a large number rounds only once, at the end.
-	var value, delta big.Rat
-	value.SetString(decimal(v))
+	// Keep the decimal total across adjustments. Feeding the rounded
+	// float64 back into the sum can lose an entire step each time.
+	if !n.stepping {
+		n.total.SetString(decimal(v))
+	}
+	var delta big.Rat
 	delta.SetString(decimal(n.step))
 	delta.Mul(&delta, big.NewRat(int64(steps), 1))
-	next, _ := value.Add(&value, &delta).Float64()
+	next, _ := n.total.Add(&n.total, &delta).Float64()
+	// A slight overshoot can round to the bound itself. Discard only
+	// the excess so steps away from that bound still accumulate.
+	if finite(next) && (next == n.min || next == n.max) {
+		var bound big.Rat
+		bound.SetString(decimal(next))
+		cmp := n.total.Cmp(&bound)
+		if (next == n.min && cmp < 0) || (next == n.max && cmp > 0) {
+			n.total.Set(&bound)
+		}
+	}
 	return next
 }
 
