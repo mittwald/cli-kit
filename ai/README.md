@@ -65,10 +65,11 @@ for domain rules. Validation feedback goes to the model. Keep secrets out of it.
   reason and reported usage. `Stream` calls a synchronous callback with text
   and reasoning deltas. Returning an error stops the stream. `Request.Reasoning`
   can limit thinking time, detect loops and retry at lower effort before
-  output reaches the callback.
+  output reaches the callback. A broken stream can return partial content
+  alongside an error. Check the error before using a reply or executing tools.
 - `Request.MaxRequestBytes` trims plain text, starting with tool results
-  and earlier turns. Multipart content stays intact. If the request still
-  cannot fit, the client returns `ErrRequestTooLarge`. For raw streaming,
+  and earlier turns. Media, tool IDs and structured arguments stay intact.
+  If the request still cannot fit, the client returns `ErrRequestTooLarge`. For raw streaming,
   set `Stream: true` and pass the same extra fields to `TrimOpenAIRequest`
   and `Endpoint.OpenStreamWith`. Check the returned byte count before sending.
 - `ai.UserWith("Read this", ai.ImagePart(ai.MediaJPEG, photo), ai.PDFPart("plan.pdf", pdf))`

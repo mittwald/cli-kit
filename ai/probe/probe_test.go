@@ -3,6 +3,7 @@ package probe
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func (fixture) Complete(_ context.Context, r *ai.Request) (*ai.Response, error) 
 
 func TestCombinationAndCache(t *testing.T) {
 	r, err := Check(t.Context(), fixture{}, "test", []string{"high", "low"})
-	if err != nil || len(r.Efforts) != 1 || r.Efforts[0] != "low" || !r.Caps.Tools || !r.Caps.JSONSchema || r.Caps.ToolsJSONSchema {
+	if err != nil || len(r.Efforts) != 1 || r.Efforts[0] != "low" || !r.Caps.Tools || !r.Caps.JSONSchema || !r.Caps.JSONMode || r.Caps.ToolsJSONSchema {
 		t.Fatalf("%+v %v", r, err)
 	}
 	c := Cache[Result]{Path: filepath.Join(t.TempDir(), "caps"), Model: func(r Result) string { return r.Model }}
@@ -42,5 +43,27 @@ func TestCombinationAndCache(t *testing.T) {
 	}
 	if _, ok, err := c.Lookup("https://example.test", "test", "v2"); err != nil || ok {
 		t.Fatal(ok, err)
+	}
+}
+
+type promptOnly struct {
+	ai.Provider
+	alwaysJSON bool
+}
+
+func (p promptOnly) Complete(_ context.Context, r *ai.Request) (*ai.Response, error) {
+	text := "OK"
+	if p.alwaysJSON || strings.Contains(r.Messages[0].Content, `{"ok":true}`) {
+		text = `{"ok":true}`
+	}
+	return &ai.Response{Text: text}, nil
+}
+
+func TestPromptComplianceDoesNotDemonstrateStructuredModes(t *testing.T) {
+	for _, always := range []bool{false, true} {
+		result, err := Check(t.Context(), promptOnly{alwaysJSON: always}, "m", nil)
+		if err != nil || result.Caps.JSONSchema || result.Caps.JSONMode {
+			t.Fatal(result, err)
+		}
 	}
 }

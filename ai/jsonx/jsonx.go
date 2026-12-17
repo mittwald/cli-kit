@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -172,7 +173,7 @@ type FallbackType struct {
 // contains a single JSON candidate. When multiple candidates are found,
 // each candidate that parses into a fresh *v-typed value and is not the
 // zero value is merged into an accumulator: slice fields concatenate,
-// scalar fields use last-non-zero-wins, pointer/interface fields use
+// scalar fields use last-non-zero-wins, scalar pointers and interfaces use
 // last-non-nil-wins, maps union with last-wins on key collisions, and
 // nested structs recurse. Candidates that parse to a zero *v (no field
 // overlap) or fail to parse into *v are tried against each fallback in
@@ -319,11 +320,16 @@ func mergeJSONValue(dst, src reflect.Value) {
 		if src.IsNil() {
 			return
 		}
-		if dst.IsNil() {
-			dst.Set(src)
-			return
+		// A non-nil pointer explicitly supplies even false, 0 or "".
+		// Still combine partial objects and collections across answers.
+		if !dst.IsNil() {
+			switch src.Elem().Kind() {
+			case reflect.Struct, reflect.Map, reflect.Slice:
+				mergeJSONValue(dst.Elem(), src.Elem())
+				return
+			}
 		}
-		mergeJSONValue(dst.Elem(), src.Elem())
+		dst.Set(src)
 	case reflect.Slice:
 		if src.IsNil() || src.Len() == 0 {
 			return
@@ -395,59 +401,75 @@ func isLanguageTag(s string) bool {
 // balanced structure (e.g. one appearing in surrounding prose) is skipped and
 // later candidates are still found.
 func extractJSONCandidates(content string) []string {
-	var candidates []string
-	for pos := 0; pos < len(content); pos++ {
-		c := content[pos]
-		if c != '{' && c != '[' {
+	// Scan backwards so a broken prefix cannot hide a valid later answer.
+	// A pair encloses an even number of unescaped double quotes. Keep
+	// separate stacks for each quote parity and delimiter, so even an
+	// unmatched quote in prose doesn't change the pairs inside a candidate.
+	var braces, brackets [2][]int
+	parity := 0
+	type span struct{ start, end int }
+	var found []span
+	for i := len(content) - 1; i >= 0; i-- {
+		var stack *[]int
+		switch content[i] {
+		case '"':
+			// Each run of backslashes is visited at most twice.
+			j := i
+			for j > 0 && content[j-1] == '\\' {
+				j--
+			}
+			if (i-j)%2 == 0 {
+				parity ^= 1
+			}
+			continue
+		case '}':
+			braces[parity] = append(braces[parity], i)
+			continue
+		case ']':
+			brackets[parity] = append(brackets[parity], i)
+			continue
+		case '{':
+			stack = &braces[parity]
+		case '[':
+			stack = &brackets[parity]
+		default:
 			continue
 		}
-		var closing byte
-		if c == '{' {
-			closing = '}'
-		} else {
-			closing = ']'
+		n := len(*stack)
+		if n == 0 {
+			continue
 		}
-		if extracted, end, ok := scanBalanced(content, pos, c, closing); ok {
-			candidates = append(candidates, extracted)
-			pos = end
-		}
+		end := (*stack)[n-1]
+		*stack = (*stack)[:n-1]
+		found = append(found, span{i, end})
 	}
-	return candidates
-}
-
-func scanBalanced(content string, start int, open, closing byte) (string, int, bool) {
-	depth := 0
-	inString := false
-	escape := false
-	for i := start; i < len(content); i++ {
-		c := content[i]
-		if escape {
-			escape = false
+	// Prefer the first outer match. A match can cross its boundary when
+	// malformed prose contains an unmatched quote. In that case prefer a
+	// complete JSON value over an invalid fragment. Bound this extra work
+	// even for adversarial sequences of overlapping matches.
+	var candidates []string
+	budget := 2 * len(content)
+	lastEnd := -1
+	for _, m := range slices.Backward(found) {
+		if m.end <= lastEnd {
 			continue
 		}
-		if inString {
-			if c == '\\' {
-				escape = true
+		value := content[m.start : m.end+1]
+		if m.start <= lastEnd {
+			prev := candidates[len(candidates)-1]
+			if len(prev)+len(value) > budget {
 				continue
 			}
-			if c == '"' {
-				inString = false
+			budget -= len(prev) + len(value)
+			if json.Valid([]byte(prev)) || !json.Valid([]byte(value)) {
+				continue
 			}
-			continue
+			candidates = candidates[:len(candidates)-1]
 		}
-		switch c {
-		case '"':
-			inString = true
-		case open:
-			depth++
-		case closing:
-			depth--
-			if depth == 0 {
-				return content[start : i+1], i, true
-			}
-		}
+		candidates = append(candidates, value)
+		lastEnd = m.end
 	}
-	return "", 0, false
+	return candidates
 }
 
 // RepairJSON applies best-effort fixes to common malformations produced by

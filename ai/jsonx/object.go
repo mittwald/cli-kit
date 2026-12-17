@@ -21,14 +21,15 @@ func UnmarshalObject(s string, v any) error {
 	if strict == nil {
 		return nil
 	}
-	for _, c := range jsonCandidates(s) {
+	candidates, first := jsonCandidates(s)
+	for _, c := range candidates {
 		if unmarshalFresh([]byte(c), v) == nil || unmarshalFresh(repairJSON([]byte(c)), v) == nil {
 			return nil
 		}
 	}
 	// no balanced candidate (cut off, or a quote in a value threw the
 	// scan off): repair from the first brace to the last
-	if i, j := strings.IndexByte(s, '{'), strings.LastIndexByte(s, '}'); i >= 0 && j > i {
+	if i, j := first, strings.LastIndexByte(s, '}'); i >= 0 && j > i {
 		if unmarshalFresh(repairJSON([]byte(s[i:j+1])), v) == nil {
 			return nil
 		}
@@ -39,8 +40,10 @@ func UnmarshalObject(s string, v any) error {
 // jsonCandidates lists the balanced JSON objects in s, in order: also one
 // wrapped in an array or in prose. Braces inside strings do not count. An
 // object that is cut off ends the list: what follows is inside it.
-func jsonCandidates(s string) []string {
+// The fallback must also start outside comments, even for an unbalanced object.
+func jsonCandidates(s string) ([]string, int) {
 	var out []string
+	first := -1
 	for pos := 0; pos < len(s); pos++ {
 		if e := commentEnd(s, pos); e > pos {
 			pos = e - 1 // an object in a comment is no answer
@@ -48,6 +51,9 @@ func jsonCandidates(s string) []string {
 		}
 		if s[pos] != '{' {
 			continue
+		}
+		if first < 0 {
+			first = pos
 		}
 		const open, closing = '{', '}'
 		depth, inStr, esc, closed := 0, false, false, false
@@ -77,7 +83,7 @@ func jsonCandidates(s string) []string {
 			break
 		}
 	}
-	return out
+	return out, first
 }
 
 // repairJSON fixes what models get wrong most: trailing commas, single

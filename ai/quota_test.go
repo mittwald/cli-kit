@@ -113,3 +113,23 @@ func TestQuotaWindowAdvance(t *testing.T) {
 		t.Fatal("missed reset")
 	}
 }
+
+func TestQuotaInitialTransportFailure(t *testing.T) {
+	q := &Quota{}
+	first, err := q.wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Observe the same notification as concurrent calls waiting for headers.
+	q.changed = make(chan struct{})
+	changed := q.changed
+	q.seen(nil, false, first)
+	select {
+	case <-changed:
+	default:
+		t.Fatal("initial slot was released without waking waiters")
+	}
+	if q.answered || q.known || q.inflight != 0 {
+		t.Fatal("failed request established a quota")
+	}
+}

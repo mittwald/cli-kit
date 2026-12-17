@@ -203,7 +203,7 @@ func (c *Endpoint) Stream(ctx context.Context, req *Request, on func(Chunk) erro
 			retries++
 			continue
 		}
-		return nil, err
+		return resp, err
 	}
 }
 
@@ -298,6 +298,20 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 		}
 		return nil
 	}
+	// Keep received fragments available for diagnostics, always alongside
+	// an error. A partial reply must never be treated as a finished batch.
+	failed := func(err error) (*Response, error) {
+		se := &streamError{err: err, started: started}
+		if !started {
+			return nil, se
+		}
+		t, tr := split.flush()
+		out.Text = text.String() + t
+		out.Reasoning = reason.String() + tr
+		out.RequestBytes = len(body)
+		out.Usage.Calls = 1
+		return &out, se
+	}
 	sc := bufio.NewScanner(hresp.Body)
 	sc.Buffer(make([]byte, 0, 64*1024), 16<<20)
 	for sc.Scan() {
@@ -308,13 +322,16 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 			continue // comments (": keep-alive"), event: lines, blank separators
 		}
 		data = strings.TrimSpace(data)
+		if data == "" || data == ": keep-alive" || data == ": keepalive" {
+			continue
+		}
 		if data == "[DONE]" {
 			complete = true
 			break
 		}
 		var ev chunkEvent
 		if err := json.Unmarshal([]byte(data), &ev); err != nil {
-			continue // tolerate junk lines some proxies inject
+			return failed(fmt.Errorf("%s: malformed stream event: %w", c.cfg.Name, err))
 		}
 		if ev.Error != nil {
 			return nil, &Error{Provider: c.cfg.Name, Message: ev.Error.Message, Unsupported: unsupported(ev.Error.Message)}
@@ -329,12 +346,15 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 			if ch.Index != 0 {
 				continue
 			}
+			if ch.Delta.Refusal != "" {
+				return nil, c.refusal()
+			}
 			if ch.FinishReason != "" {
 				out.Finish = ch.FinishReason
 				complete = true
 			}
 			out.ToolCalls = mergeCalls(out.ToolCalls, ch.Delta.ToolCalls)
-			if len(ch.Delta.ToolCalls) > 0 {
+			if len(ch.Delta.ToolCalls) > 0 || ch.Delta.Content != "" {
 				started = true
 			}
 			r := ch.Delta.ReasoningContent + ch.Delta.Reasoning
@@ -348,13 +368,13 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 			err = cause
 		}
-		return nil, &streamError{err: fmt.Errorf("%s: stream: %w", c.cfg.Name, err), started: started}
+		return failed(fmt.Errorf("%s: stream: %w", c.cfg.Name, err))
 	}
 	if ctx.Err() != nil {
-		return nil, &streamError{err: context.Cause(ctx), started: started}
+		return failed(context.Cause(ctx))
 	}
 	if !complete {
-		return nil, &streamError{err: fmt.Errorf("%s: stream ended before the reply was complete", c.cfg.Name), started: started}
+		return failed(fmt.Errorf("%s: stream ended before the reply was complete", c.cfg.Name))
 	}
 	t, tr := split.flush()
 	if err := emit(Chunk{Text: t, Reasoning: tr}); err != nil {
@@ -377,6 +397,7 @@ func (c *Endpoint) decodeWhole(r io.Reader, on func(Chunk) error) (*Response, er
 			Message struct {
 				ToolCalls        []wireCall `json:"tool_calls"`
 				Content          string     `json:"content"`
+				Refusal          string     `json:"refusal"`
 				ReasoningContent string     `json:"reasoning_content"`
 				Reasoning        string     `json:"reasoning"`
 			} `json:"message"`
@@ -391,6 +412,9 @@ func (c *Endpoint) decodeWhole(r io.Reader, on func(Chunk) error) (*Response, er
 		return nil, &Error{Provider: c.cfg.Name, Message: "response has no choices", Internal: true}
 	}
 	ch := whole.Choices[0]
+	if ch.Message.Refusal != "" {
+		return nil, c.refusal()
+	}
 	var split thinkSplitter
 	t, tr := split.feed(ch.Message.Content)
 	t2, tr2 := split.flush()
@@ -556,14 +580,28 @@ func (c *Endpoint) httpError(resp *http.Response) error {
 	}
 	e := &Error{Provider: c.cfg.Name, Status: resp.StatusCode, Message: msg}
 	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
-		e.Unsupported = unsupported(msg) || c.anthropic && mentions(msg, "output_config", "format")
+		e.Unsupported = unsupported(msg)
 	}
 	e.SetResponse(resp)
 	return e
 }
 
+// Cache only a rejection of the output mode itself. A bad schema or a
+// rejected keyword in one schema says nothing about the next request.
+const outputModeName = `(?:response_format|json_schema|json_object|structured outputs?|output_config\.format|json mode)\b`
+
+var outputModeRejection = regexp.MustCompile(`(?i)\b(?:` +
+	outputModeName + `['"]?(?:\s+type\s+['"]?json_(?:schema|object)['"]?)?\s*:?\s*` +
+	`(?:(?:is|are)\s+)?(?:unsupported|not supported|not available|not implemented|schema feature not supported)\b` +
+	`|(?:does not support|doesn't support|unsupported|unknown (?:parameter|field)|unrecognized (?:parameter|field))[:\s]+['"]?` +
+	outputModeName + `)`)
+
 func unsupported(msg string) bool {
-	return mentions(msg, "response_format", "json_schema", "json_object", "structured output", "schema")
+	if mentions(msg, "invalid schema", "invalid json schema", "invalid json_schema", "schema validation",
+		"input_schema", "tools[", "tools.", "tool schema", "tool input", "unsupported keyword", "unsupported schema") {
+		return false
+	}
+	return outputModeRejection.MatchString(msg)
 }
 
 func mentions(msg string, words ...string) bool {

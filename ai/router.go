@@ -10,13 +10,20 @@ import (
 
 // Binding is the provider and model chosen to serve a role.
 type Binding struct {
-	Provider Provider
-	Model    ModelInfo
-	reg      *Registry
+	Provider    Provider
+	Model       ModelInfo
+	reg         *Registry
+	providerKey string
 }
 
 // Ref is the "provider/model" reference of the binding.
-func (b Binding) Ref() string { return b.Provider.Name() + "/" + b.Model.ID }
+func (b Binding) Ref() string {
+	name := b.providerKey
+	if name == "" {
+		name = b.Provider.Name()
+	}
+	return name + "/" + b.Model.ID
+}
 
 // Caps returns the model's capabilities, minus any the provider rejected at
 // runtime.
@@ -152,14 +159,14 @@ func (r *Router) Tune(tuning map[Role]Tuning) {
 // Tuning returns the role's settings when they apply to the model the role
 // uses now.
 func (r *Router) Tuning(role Role) (Tuning, bool) {
-	b, err := r.Untuned(role)
-	if err != nil {
-		return Tuning{}, false
-	}
 	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.tuningLocked(role, r.roleRefLocked(role))
+}
+
+func (r *Router) tuningLocked(role Role, ref string) (Tuning, bool) {
 	t, ok := r.tuning[role]
-	r.mu.RUnlock()
-	if !ok || t.IsZero() || (t.Ref != "" && t.Ref != b.Ref()) {
+	if ref == "" || !ok || t.IsZero() || (t.Ref != "" && t.Ref != ref) {
 		return Tuning{}, false
 	}
 	return t, true
@@ -167,11 +174,16 @@ func (r *Router) Tuning(role Role) (Tuning, bool) {
 
 // For returns the binding serving role, with the role's settings applied.
 func (r *Router) For(role Role) (Binding, error) {
-	b, err := r.Untuned(role)
+	// Capture the model and its tuning before a replacement can change either.
+	r.mu.RLock()
+	ref := r.roleRefLocked(role)
+	b, err := r.resolveRoleLocked(role, ref)
+	t, tuned := r.tuningLocked(role, ref)
+	r.mu.RUnlock()
 	if err != nil {
 		return b, err
 	}
-	if t, ok := r.Tuning(role); ok {
+	if tuned {
 		b.Model.Params = b.Model.Params.With(t)
 		b.Model.ByEffort = maps.Clone(b.Model.ByEffort)
 		for e, v := range b.Model.ByEffort {
@@ -188,6 +200,11 @@ func (r *Router) For(role Role) (Binding, error) {
 // before the role's.
 func (r *Router) Untuned(role Role) (Binding, error) {
 	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.resolveRoleLocked(role, r.roleRefLocked(role))
+}
+
+func (r *Router) roleRefLocked(role Role) string {
 	ref := r.roles[role]
 	if ref == "" {
 		for _, candidate := range r.fallbacks[role] {
@@ -196,13 +213,15 @@ func (r *Router) Untuned(role Role) (Binding, error) {
 			}
 		}
 	}
-	missing := r.missing
-	r.mu.RUnlock()
+	return ref
+}
+
+func (r *Router) resolveRoleLocked(role Role, ref string) (Binding, error) {
 	if ref != "" {
-		return r.Resolve(ref)
+		return r.resolveLocked(ref)
 	}
-	if missing != nil {
-		return Binding{}, missing
+	if r.missing != nil {
+		return Binding{}, r.missing
 	}
 	return Binding{}, fmt.Errorf("no model configured for the %s role: set llm.roles.%s to \"provider/model\"", role, role)
 }
@@ -210,19 +229,23 @@ func (r *Router) Untuned(role Role) (Binding, error) {
 // Resolve turns a "provider/model" reference into a binding. The model part
 // may itself contain slashes ("openrouter/anthropic/claude-…").
 func (r *Router) Resolve(ref string) (Binding, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.resolveLocked(ref)
+}
+
+func (r *Router) resolveLocked(ref string) (Binding, error) {
 	name, model, ok := strings.Cut(ref, "/")
 	if !ok || name == "" || model == "" {
 		return Binding{}, fmt.Errorf("model reference %q is not \"provider/model\"", ref)
 	}
-	r.mu.RLock()
 	p, ok := r.providers[name]
 	info, known := r.models[ref]
 	d, hasDefaults := r.models[name+"/*"]
 	reg := r.reg
 	limit := r.limits[ref]
-	r.mu.RUnlock()
 	if !ok {
-		return Binding{}, fmt.Errorf("unknown provider %q in %q (configured: %s)", name, ref, strings.Join(r.ProviderNames(), ", "))
+		return Binding{}, fmt.Errorf("unknown provider %q in %q (configured: %s)", name, ref, strings.Join(slices.Sorted(maps.Keys(r.providers)), ", "))
 	}
 	if !known {
 		info = ModelInfo{ID: model}
@@ -235,13 +258,16 @@ func (r *Router) Resolve(ref string) (Binding, error) {
 	if limit > 0 {
 		p = limited{Provider: p, gate: r.gateFor(ref), limit: limit}
 	}
-	return Binding{Provider: p, Model: info, reg: reg}, nil
+	return Binding{Provider: p, Model: info, reg: reg, providerKey: name}, nil
 }
 
 // Prepare fills a request for the bound model: its ID, and the model's
 // parameters wherever the request sets none.
 func (b Binding) Prepare(req *Request) {
 	req.Model = b.Model.ID
+	if req.MaxTokens == 0 && b.Model.MaxOutput > 0 {
+		req.MaxTokens = b.Model.MaxOutput
+	}
 	p := b.Model.Params
 	if req.Reasoning.Effort != "" {
 		req.ReasoningEffort = req.Reasoning.Effort
@@ -277,11 +303,11 @@ func (b Binding) Prepare(req *Request) {
 
 // WithRole returns a copy of the router with role bound to ref.
 func (r *Router) WithRole(role Role, ref string) (*Router, error) {
-	if _, err := r.Resolve(ref); err != nil {
-		return nil, err
-	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	if _, err := r.resolveLocked(ref); err != nil {
+		return nil, err
+	}
 	c := &Router{gates: r.gates, fallbacks: r.fallbacks, providers: r.providers, models: r.models, tuning: r.tuning, limits: r.limits, reg: r.reg, missing: r.missing,
 		roles: make(map[Role]string, len(r.roles)+1)}
 	maps.Copy(c.roles, r.roles)
@@ -306,14 +332,12 @@ func (r *Router) Provider(name string) (Provider, bool) {
 
 // RoleRefs returns the effective reference for every role.
 func (r *Router) RoleRefs() map[Role]string {
-	out := map[Role]string{}
 	r.mu.RLock()
-	roles := slices.Collect(maps.Keys(r.roles))
-	roles = append(roles, slices.Collect(maps.Keys(r.fallbacks))...)
-	r.mu.RUnlock()
-	for _, role := range roles {
-		if b, err := r.For(role); err == nil {
-			out[role] = b.Ref()
+	defer r.mu.RUnlock()
+	out := maps.Clone(r.roles)
+	for role := range r.fallbacks {
+		if ref := r.roleRefLocked(role); ref != "" {
+			out[role] = ref
 		}
 	}
 	return out

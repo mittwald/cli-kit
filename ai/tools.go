@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,19 +94,45 @@ func marshalRequest(b map[string]any, msgs []map[string]any, limit int) ([]byte,
 	if err != nil || limit <= 0 || len(data) <= limit {
 		return data, err
 	}
-	// Multipart content and tool declarations are indivisible. Only plain
-	// string fields participate in the same budget as raw chat requests.
-	text := make([]openai.ChatCompletionMessage, len(msgs))
-	for i, m := range msgs {
-		text[i].Role, _ = m["role"].(string)
-		text[i].Content, _ = m["content"].(string)
+	// Only shorten text on the wire. Keep the original request, media,
+	// tool-use IDs and structured arguments intact.
+	type target struct {
+		block map[string]any
+		key   string
+	}
+	var text []openai.ChatCompletionMessage
+	var targets []target
+	add := func(role string, block map[string]any, key string) {
+		if value, ok := block[key].(string); ok {
+			text = append(text, openai.ChatCompletionMessage{Role: role, Content: value})
+			targets = append(targets, target{block, key})
+		}
+	}
+	system, _ := b["system"].([]map[string]any)
+	for _, block := range system {
+		add("system", block, "text")
+	}
+	for _, m := range msgs {
+		role, _ := m["role"].(string)
+		add(role, m, "content")
+		blocks, _ := m["content"].([]map[string]any)
+		for _, block := range blocks {
+			switch block["type"] {
+			case "text":
+				add(role, block, "text")
+			case "tool_result":
+				// Anthropic carries tool results in a user message.
+				add("tool", block, "content")
+			}
+		}
 	}
 	for len(data) > limit {
 		i := trimNext(text, len(data)-limit)
 		if i < 0 {
 			return nil, fmt.Errorf("%w (%d > %d)", ErrRequestTooLarge, len(data), limit)
 		}
-		msgs[i]["content"] = text[i].Content
+		dst := targets[i]
+		dst.block[dst.key] = text[i].Content
 		data, err = json.Marshal(b)
 		if err != nil {
 			return nil, err
@@ -237,8 +264,16 @@ func NormalizeToolCallArguments(arguments string) (string, bool) {
 	if strings.TrimSpace(arguments) == "" {
 		return "{}", true
 	}
+	var raw json.RawMessage
+	if err := jsonx.LenientUnmarshal(arguments, &raw); err != nil {
+		return "", false
+	}
+	// Keep deterministic key ordering without rounding identifiers or
+	// changing the spelling of decimal numbers in the recovered payload.
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var args any
-	if err := jsonx.LenientUnmarshal(arguments, &args); err != nil {
+	if err := dec.Decode(&args); err != nil {
 		return "", false
 	}
 	normalized, err := json.Marshal(args)

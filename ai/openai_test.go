@@ -467,3 +467,124 @@ func TestCallbackErrorIsNotRetried(t *testing.T) {
 		t.Fatalf("err=%v calls=%d", err, calls.Load())
 	}
 }
+
+func TestMalformedStreamEvent(t *testing.T) {
+	for _, first := range []string{delta("hello", ""), `{"choices":[{"delta":{"tool_calls":[{"id":"a","function":{"name":"f","arguments":"{"}}]}}]}`} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			sse(w, "", ": keep-alive", first, `{"choices":[`, delta("partial", ""))
+		}))
+		t.Cleanup(srv.Close)
+		c := NewOpenAI(Config{BaseURL: srv.URL, Retrier: fastRetrier()})
+		partial, err := c.Complete(t.Context(), &Request{Model: "m"})
+		if partial == nil || (partial.Text != "hello" && (len(partial.ToolCalls) != 1 || partial.ToolCalls[0].Arguments != "{")) {
+			t.Fatalf("lost received fragments: %+v", partial)
+		}
+		var se *streamError
+		if !errors.As(err, &se) || !se.started || calls.Load() != 1 {
+			t.Fatalf("err=%v calls=%d", err, calls.Load())
+		}
+	}
+}
+
+func TestMalformedStreamBeforeOutputCanRetry(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			sse(w, "broken")
+			return
+		}
+		sse(w, delta("ok", ""))
+	}))
+	defer srv.Close()
+	c := NewOpenAI(Config{BaseURL: srv.URL, Retrier: fastRetrier()})
+	out, err := c.Complete(t.Context(), &Request{Model: "m"})
+	if err != nil || out.Text != "ok" || calls.Load() != 2 {
+		t.Fatal(out, err, calls.Load())
+	}
+}
+
+func TestOpenAIRefusal(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls.Add(1)
+			if stream {
+				sse(w, `{"choices":[{"delta":{"content":null,"refusal":"sensitive"},"finish_reason":"stop"}]}`)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"choices":[{"message":{"refusal":"sensitive","content":null},"finish_reason":"stop"}]}`)
+		}))
+		t.Cleanup(srv.Close)
+		c := Bind(NewOpenAI(Config{BaseURL: srv.URL, Retrier: fastRetrier()}), ModelInfo{ID: "m", Caps: Caps{JSONSchema: true}})
+		_, textErr := c.Text(t.Context(), "hi")
+		_, _, jsonErr := JSON[structuredValue](t.Context(), c, structuredRequest())
+		for _, err := range []error{textErr, jsonErr} {
+			var le *Error
+			if !errors.As(err, &le) || !strings.Contains(le.Message, "refusal") || strings.Contains(err.Error(), "sensitive") {
+				t.Fatal(err)
+			}
+		}
+		if calls.Load() != 2 {
+			t.Fatal("retried refused generation", calls.Load())
+		}
+	}
+}
+
+func TestInvalidSchemaDoesNotDowngrade(t *testing.T) {
+	for _, tc := range []struct {
+		status  int
+		message string
+	}{
+		{400, "Invalid schema for response_format"},
+		{422, "tools.0.input_schema: unsupported keyword in schema"},
+		{400, "output_config.format: invalid JSON schema"},
+		{422, "schema property pattern is not supported"},
+		{400, "response_format: unsupported keyword pattern in schema"},
+	} {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) == 1 {
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.message)
+				return
+			}
+			body, _ := io.ReadAll(r.Body)
+			if !strings.Contains(string(body), `"type":"json_schema"`) {
+				t.Error("schema dropped")
+			}
+			sse(w, delta(`{"value":7}`, ""))
+		}))
+		t.Cleanup(srv.Close)
+		c := Bind(NewOpenAI(Config{BaseURL: srv.URL}), ModelInfo{ID: "m", Caps: Caps{JSONSchema: true, JSONMode: true}})
+		_, _, err := JSON[structuredValue](t.Context(), c, structuredRequest())
+		var le *Error
+		if !errors.As(err, &le) || le.Unsupported || !c.Caps().JSONSchema || calls.Load() != 1 {
+			t.Fatal(tc.message, err, calls.Load())
+		}
+		if got, _, err := JSON[structuredValue](t.Context(), c, structuredRequest()); err != nil || got.Value != 7 {
+			t.Fatal(got, err)
+		}
+	}
+}
+
+func TestReasoningFailureRetainsUsage(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			sse(w, delta("", "thinking"), `{"usage":{"completion_tokens":9}}`)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	c := Bind(NewOpenAI(Config{BaseURL: srv.URL}), ModelInfo{ID: "m", Efforts: []string{"high", "low"}})
+	req := structuredRequest()
+	req.Reasoning = Reasoning{Effort: "high", Fallback: true}
+	_, u, err := JSON[structuredValue](t.Context(), c, req)
+	if err == nil || u.Calls != 1 || u.Total() != 9 || calls.Load() != 2 {
+		t.Fatal(u, err, calls.Load())
+	}
+}

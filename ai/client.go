@@ -204,14 +204,17 @@ func (b Binding) run(ctx context.Context, req Request, on func(Chunk) error) (*R
 		}
 		out, err := b.attempt(ctx, &r, fn)
 		if err == nil && out == nil {
-			return nil, errors.New("ai: provider returned no response")
+			err = errors.New("ai: provider returned no response")
 		}
 		if out != nil {
 			total.Add(out.Usage)
 			out.Usage = total
+		} else if total != (Usage{}) {
+			// A later failure must not erase the cost of earlier attempts.
+			out = &Response{Usage: total}
 		}
 		if callbackErr != nil {
-			return nil, callbackErr
+			return out, callbackErr
 		}
 		if err == nil && out != nil && req.Reasoning.Fallback && out.Text == "" && len(out.ToolCalls) == 0 && out.Reasoning != "" {
 			err = errReasoningBudget

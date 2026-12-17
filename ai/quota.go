@@ -136,9 +136,12 @@ func (b *Quota) seen(h http.Header, limited bool, tk sendTicket) {
 	now := time.Now()
 	b.inflight = max(0, b.inflight-1)
 	later := b.seq - tk.seq // requests sent after this one
-	if !b.answered && h != nil {
-		b.answered = true
-		b.wakeLocked()
+	if !b.answered {
+		b.answered = h != nil
+		// With no headers, wake a waiter to take over the initial request.
+		if b.answered || b.inflight == 0 {
+			b.wakeLocked()
+		}
 	}
 	if n, err := strconv.Atoi(h.Get("x-ratelimit-user-limit-requests")); err == nil && n > 0 {
 		b.limit = n

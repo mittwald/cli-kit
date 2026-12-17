@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mittwald/cli-kit/ai/openai"
 )
 
 // newTestReasoningLoopDetector returns a detector with a controllable clock.
@@ -362,6 +364,12 @@ func TestRepeatedChunkFromError(t *testing.T) {
 		want string
 		ok   bool
 	}{
+		{
+			name: "sanitized stream error",
+			err:  &openai.StreamError{Message: "The model is repeating the same chunk = repeated chunk"},
+			want: "repeated chunk",
+			ok:   true,
+		},
 		{
 			name: "missing received model group suffix",
 			err:  errors.New("error: The model is repeating the same chunk = truncated repeated chunk"),

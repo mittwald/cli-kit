@@ -24,13 +24,16 @@ func NewAnthropic(cfg Config) *Endpoint {
 }
 
 func (c *Endpoint) claude(ctx context.Context, r *Request, on func(Chunk) error) (*Response, error) {
+	if r.Probe && r.JSONMode {
+		return nil, &Error{Provider: c.Name(), Unsupported: true, Internal: true, Message: "JSON object mode is unavailable"}
+	}
 	if err := ValidateMessages(r.Messages); err != nil {
 		return nil, err
 	}
 	var messages []map[string]any
 	for _, m := range r.Messages {
 		role := m.Role
-		var blocks []any
+		var blocks []map[string]any
 		if role == "tool" {
 			role = "user"
 			blocks = append(blocks, map[string]any{"type": "tool_result", "tool_use_id": m.ToolCallID, "content": m.Content})
@@ -38,7 +41,7 @@ func (c *Endpoint) claude(ctx context.Context, r *Request, on func(Chunk) error)
 			for _, p := range m.AllParts() {
 				switch p.Type {
 				case PartText:
-					blocks = append(blocks, map[string]string{"type": "text", "text": p.Text})
+					blocks = append(blocks, map[string]any{"type": "text", "text": p.Text})
 				case PartPDF, PartImage:
 					kind := "image"
 					if p.Type == PartPDF {
@@ -65,7 +68,7 @@ func (c *Endpoint) claude(ctx context.Context, r *Request, on func(Chunk) error)
 		b["temperature"] = *r.Temperature
 	}
 	if r.System != "" {
-		b["system"] = []any{map[string]any{"type": "text", "text": r.System, "cache_control": map[string]string{"type": "ephemeral"}}}
+		b["system"] = []map[string]any{{"type": "text", "text": r.System, "cache_control": map[string]string{"type": "ephemeral"}}}
 	}
 	var tools []any
 	for _, t := range r.Tools {
@@ -186,7 +189,7 @@ func (c *Endpoint) claude(ctx context.Context, r *Request, on func(Chunk) error)
 			out.Usage.ReasoningTokens = e.Usage.Details.Thinking
 		case "message_stop":
 			if out.Finish == "refusal" {
-				return nil, &Error{Provider: c.Name(), Message: "the model declined to answer (refusal)", Internal: true}
+				return nil, c.refusal()
 			}
 			if out.Finish == "" {
 				return nil, errors.New("ai: missing finish reason")

@@ -12,8 +12,9 @@ import (
 
 type fake struct {
 	ai.Provider
-	calls []ai.ToolCall
-	last  ai.Request
+	calls  []ai.ToolCall
+	finish string
+	last   ai.Request
 }
 
 func (p *fake) Complete(_ context.Context, r *ai.Request) (*ai.Response, error) {
@@ -21,6 +22,7 @@ func (p *fake) Complete(_ context.Context, r *ai.Request) (*ai.Response, error) 
 	out := &ai.Response{Usage: ai.Usage{InputTokens: 1, Calls: 1}, Text: "done"}
 	if len(r.Messages) == 0 {
 		out.ToolCalls = p.calls
+		out.Finish = p.finish
 	}
 	return out, nil
 }
@@ -62,6 +64,20 @@ func TestValidateBeforeExecution(t *testing.T) {
 		}
 		if _, err := Run(t.Context(), p, ai.Request{}, []Tool{tool}, Options{MaxCalls: 1}); !errors.Is(err, ErrLimit) {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestTruncatedBatch(t *testing.T) {
+	for _, finish := range []string{"length", "max_tokens"} {
+		p := &fake{finish: finish, calls: []ai.ToolCall{{ID: "a", Name: "f", Arguments: "{}"}, {ID: "b", Name: "f"}}}
+		tool := Tool{Definition: ai.Tool{Name: "f"}, Run: func(context.Context, json.RawMessage) (string, error) {
+			t.Error("truncated batch dispatched")
+			return "", nil
+		}}
+		out, err := Run(t.Context(), p, ai.Request{}, []Tool{tool}, Options{})
+		if !errors.Is(err, ErrTruncated) || out.Usage.Calls != 1 || out.ToolCalls[1].Arguments != "" {
+			t.Fatal(finish, out, err)
 		}
 	}
 }

@@ -45,6 +45,10 @@ func (c *Endpoint) send(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
+func (c *Endpoint) refusal() *Error {
+	return &Error{Provider: c.Name(), Message: "the model declined to answer (refusal)", Internal: true}
+}
+
 type feature struct{ model, field string }
 
 func (c *Endpoint) applyRejections(r *Request) {

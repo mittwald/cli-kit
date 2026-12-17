@@ -2,12 +2,15 @@ package ai
 
 import (
 	"context"
+	"errors"
 	"hash/fnv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/mittwald/cli-kit/ai/openai"
 )
 
 // The detector watches streamed reasoning content and cancels the stream when
@@ -671,6 +674,9 @@ func repeatedChunkFromError(err error) (string, bool) {
 		return "", false
 	}
 	message := err.Error()
+	if streamErr, ok := errors.AsType[*openai.StreamError](err); ok {
+		message = streamErr.Message
+	}
 	_, after, ok := strings.Cut(message, liteLLMRepeatedChunkMarker)
 	if !ok {
 		return "", false

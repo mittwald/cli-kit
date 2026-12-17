@@ -283,3 +283,43 @@ func TestAnthropicModelPages(t *testing.T) {
 		t.Fatal(models, err)
 	}
 }
+
+func TestAnthropicByteLimit(t *testing.T) {
+	var body map[string]any
+	srv := sseServer(t, "end_turn", &body)
+	c := NewAnthropic(Config{BaseURL: srv.URL})
+	large := strings.Repeat("ü", 5000)
+	req := Request{Model: "m", MaxRequestBytes: 1000, Messages: []Message{
+		UserWith("photo", ImagePart(MediaJPEG, []byte{1, 2, 3})),
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "call", Name: "f", Arguments: `{"key":"value"}`}}},
+		{Role: "tool", ToolCallID: "call", Content: large},
+		User(large),
+	}}
+	out, err := c.Complete(t.Context(), &req)
+	if err != nil || out.RequestBytes > req.MaxRequestBytes {
+		t.Fatal(out, err)
+	}
+	messages := body["messages"].([]any)
+	block := func(i, j int) map[string]any {
+		return messages[i].(map[string]any)["content"].([]any)[j].(map[string]any)
+	}
+	if block(0, 1)["source"].(map[string]any)["data"] != "AQID" || block(1, 0)["input"].(map[string]any)["key"] != "value" || block(2, 0)["tool_use_id"] != "call" {
+		t.Fatal("media or call structure changed")
+	}
+	if !strings.Contains(block(2, 0)["content"].(string), RequestContentOmitted) || !strings.Contains(block(3, 0)["text"].(string), RequestContentOmitted) {
+		t.Fatal("text not shortened")
+	}
+	if req.Messages[2].Content != large || req.Messages[3].Content != large {
+		t.Fatal("caller data mutated")
+	}
+}
+
+func TestAnthropicDoesNotProbeJSONMode(t *testing.T) {
+	srv := sseServer(t, "end_turn", nil)
+	c := NewAnthropic(Config{BaseURL: srv.URL})
+	_, err := c.Complete(t.Context(), &Request{Probe: true, JSONMode: true, Messages: []Message{User("hi")}})
+	var le *Error
+	if !errors.As(err, &le) || !le.Unsupported {
+		t.Fatal(err)
+	}
+}

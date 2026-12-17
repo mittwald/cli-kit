@@ -31,6 +31,9 @@ type Options struct {
 // ErrLimit indicates that the model asked for more than the configured budget.
 var ErrLimit = errors.New("agent: tool budget exhausted")
 
+// ErrTruncated indicates that generation stopped before the tool batch was complete.
+var ErrTruncated = errors.New("agent: truncated tool batch")
+
 // Run executes only registered tools. It validates each batch before dispatch,
 // preserves result order even for parallel calls, and never retries a handler.
 // Returned usage includes all completed model rounds, even on failure.
@@ -71,6 +74,9 @@ func Run(ctx context.Context, p ai.Provider, req ai.Request, tools []Tool, opts 
 		out.Usage = total
 		if err != nil || len(out.ToolCalls) == 0 {
 			return out, err
+		}
+		if out.Finish == "length" || out.Finish == "max_tokens" {
+			return out, ErrTruncated
 		}
 		if round >= opts.MaxRounds || len(out.ToolCalls) > opts.MaxCalls-len(seen) {
 			return out, ErrLimit

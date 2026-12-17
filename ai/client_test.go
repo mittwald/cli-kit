@@ -199,3 +199,32 @@ func TestRawRequestBudgetMatchesWire(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNormalizeToolCallArgumentsPreservesNumbers(t *testing.T) {
+	const want = `{"id":9007199254740993,"other":[123456789012345678901234567890,1.0050]}`
+	for _, s := range []string{want, `Here: {'other':[123456789012345678901234567890,1.0050,], 'id':9007199254740993,}`} {
+		if got, ok := ai.NormalizeToolCallArguments(s); !ok || got != want {
+			t.Fatal(got, ok)
+		}
+	}
+}
+
+func TestVideoClipFallbackIsTemporary(t *testing.T) {
+	for _, cause := range []error{
+		fmt.Errorf("local budget: %w", ai.ErrRequestTooLarge),
+		&ai.Error{Status: 400, Message: "video exceeds maximum duration"},
+		&ai.Error{Status: 415, Message: "unsupported video codec"},
+		&ai.Error{Status: 422, Message: "invalid video encoding"},
+	} {
+		var v ai.VideoSupport
+		frames := func(context.Context) (string, error) { return "frames", nil }
+		out, err := ai.WithVideoFallback(t.Context(), &v, func(context.Context) (string, error) { return "", cause }, frames)
+		if err != nil || out != "frames" || v.FramesOnly() {
+			t.Fatal(cause, out, err)
+		}
+		out, err = ai.WithVideoFallback(t.Context(), &v, func(context.Context) (string, error) { return "native", nil }, frames)
+		if err != nil || out != "native" {
+			t.Fatal(cause, out, err)
+		}
+	}
+}

@@ -44,6 +44,7 @@ func TestExtractJSONCandidates(t *testing.T) {
 		{"escaped quote", `{"a":"\"}"}`, []string{`{"a":"\"}"}`}},
 		{"brace in prose before json", `Here is the configuration { as requested: {"key": "value"}`, []string{`{"key": "value"}`}},
 		{"unbalanced first then balanced", `prefix { unbalanced [1,2,3]`, []string{`[1,2,3]`}},
+		{"brackets across strings", `{"a":"["} {"b":"]"}`, []string{`{"a":"["}`, `{"b":"]"}`}},
 		{"multiple candidates in order", `{"a":1} and then [2,3]`, []string{`{"a":1}`, `[2,3]`}},
 		{"none", "no json here", nil},
 	}
@@ -590,5 +591,41 @@ func TestLenientUnmarshalFailedCandidateDoesNotContaminateResult(t *testing.T) {
 	}
 	if got.A != "" || got.B != 0 {
 		t.Fatalf("result = %+v, want zero value (no contamination from failed candidate)", got)
+	}
+}
+
+func TestCandidateRecoveryAfterMalformedPrefix(t *testing.T) {
+	prefix := strings.Repeat("[", 200000) + `{"unterminated: `
+	const first = `{"a":"escaped \" [ and }", "items":[1,2]}`
+	const second = `[{"b":"}"}]`
+	if got := Candidates(prefix + first + " then " + second); !reflect.DeepEqual(got, []string{first, second}) {
+		t.Fatalf("lost candidates: %q", got)
+	}
+}
+
+func TestMergeExplicitScalarPointers(t *testing.T) {
+	var dst struct {
+		Flag *bool
+		N    *int
+		Name *string
+	}
+	err := LenientUnmarshalMerge(`{"Flag":true,"N":7,"Name":"before"} {'Flag':False, 'N':0, 'Name':'',} {"Flag":null}`, &dst)
+	if err != nil || dst.Flag == nil || *dst.Flag || dst.N == nil || *dst.N != 0 || dst.Name == nil || *dst.Name != "" {
+		t.Fatal(dst, err)
+	}
+}
+
+func TestObjectSkipsCommentedExamples(t *testing.T) {
+	for _, example := range []string{`// example: {"ok":true}`, `/* {"ok":true} */`} {
+		var dst struct {
+			OK   bool
+			Name string
+		}
+		if err := UnmarshalObject(example, &dst); err == nil {
+			t.Fatal("accepted comment", example)
+		}
+		if err := UnmarshalObject(example+"\n"+`{'name':'actual',}`, &dst); err != nil || dst.OK || dst.Name != "actual" {
+			t.Fatal(dst, err)
+		}
 	}
 }

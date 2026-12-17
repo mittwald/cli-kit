@@ -101,6 +101,7 @@ type Event struct {
 		Delta struct {
 			ToolCalls        []ToolCall `json:"tool_calls"`
 			Content          string     `json:"content"`
+			Refusal          string     `json:"refusal"`
 			ReasoningContent string     `json:"reasoning_content"`
 			Reasoning        string     `json:"reasoning"`
 		} `json:"delta"`
@@ -124,6 +125,15 @@ type Usage struct {
 		ReasoningTokens int `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
 }
+
+// ErrRefusal reports a model refusal. The event retains the original text.
+var ErrRefusal = errors.New("openai: model declined to answer (refusal)")
+
+// StreamError keeps the provider message available for inspection without
+// exposing potentially sensitive content in logs.
+type StreamError struct{ Message string }
+
+func (*StreamError) Error() string { return "openai: provider stream failed" }
 
 // Stream reads a bounded sequence of chat events. Close releases the body.
 type Stream struct {
@@ -150,7 +160,7 @@ func (s *Stream) Recv() (Event, error) {
 			continue
 		}
 		data := strings.TrimSpace(line)
-		if data == "" {
+		if data == "" || data == ": keep-alive" || data == ": keepalive" {
 			continue
 		}
 		if data == "[DONE]" {
@@ -162,7 +172,12 @@ func (s *Stream) Recv() (Event, error) {
 			return ev, err
 		}
 		if ev.Error != nil {
-			return ev, errors.New(ev.Error.Message)
+			return ev, &StreamError{Message: ev.Error.Message}
+		}
+		for _, ch := range ev.Choices {
+			if ch.Index == 0 && ch.Delta.Refusal != "" {
+				return ev, ErrRefusal
+			}
 		}
 		return ev, nil
 	}

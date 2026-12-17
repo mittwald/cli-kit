@@ -28,3 +28,24 @@ data: invalid
 		t.Fatal(err)
 	}
 }
+
+func TestStreamErrorRedactsProviderMessage(t *testing.T) {
+	s := NewStream(io.NopCloser(strings.NewReader(`data: {"error":{"message":"private prompt"}}`)))
+	defer s.Close()
+	event, err := s.Recv()
+	var provider *StreamError
+	if !errors.As(err, &provider) || strings.Contains(err.Error(), "private") || provider.Message != "private prompt" || event.Error.Message != provider.Message {
+		t.Fatal(event, err)
+	}
+}
+
+func TestRawRefusal(t *testing.T) {
+	stream := NewStream(io.NopCloser(strings.NewReader(`data: : keep-alive
+data: {"choices":[{"delta":{"refusal":"private"}}]}
+`)))
+	defer stream.Close()
+	ev, err := stream.Recv()
+	if !errors.Is(err, ErrRefusal) || strings.Contains(err.Error(), "private") || ev.Choices[0].Delta.Refusal != "private" {
+		t.Fatal(ev, err)
+	}
+}

@@ -40,11 +40,16 @@ func Check(ctx context.Context, p ai.Provider, model string, efforts []string) (
 		}
 		return out, err
 	}
-	plain := ai.Request{Messages: []ai.Message{ai.User("Reply with just the word OK.")}}
+	// Use the same prompt as a control and for both structured probes.
+	// Mention JSON for servers requiring that keyword without giving away the
+	// schema or asking for an object that a plain completion can mimic.
+	plain := ai.Request{Messages: []ai.Message{ai.User("Reply with just the word OK, without JSON.")}}
 	out, err := ask(plain, false)
 	if err != nil {
 		return result, err
 	}
+	var control map[string]json.RawMessage
+	plainObject := json.Unmarshal([]byte(out.Text), &control) == nil && control != nil
 	result.Response = strings.EqualFold(strings.TrimSpace(out.Text), "ok")
 	result.Caps.Reasoning = out.Reasoning != ""
 	for _, effort := range efforts {
@@ -62,7 +67,8 @@ func Check(ctx context.Context, p ai.Provider, model string, efforts []string) (
 	}
 	schema := &ai.Schema{Name: "check", JSON: json.RawMessage(`{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}`)}
 	for _, native := range []bool{true, false} {
-		r := ai.Request{Messages: []ai.Message{ai.User(`Reply with JSON {"ok":true}.`)}, JSONMode: !native}
+		r := plain
+		r.JSONMode = !native
 		if native {
 			r.Schema = schema
 		}
@@ -70,12 +76,13 @@ func Check(ctx context.Context, p ai.Provider, model string, efforts []string) (
 		if err != nil {
 			return result, err
 		}
-		var obj struct{ OK bool }
-		ok := json.Unmarshal([]byte(out.Text), &obj) == nil && obj.OK
+		var obj map[string]any
+		object := json.Unmarshal([]byte(out.Text), &obj) == nil && obj != nil
 		if native {
-			result.Caps.JSONSchema = ok
+			_, boolean := obj["ok"].(bool)
+			result.Caps.JSONSchema = !plainObject && object && len(obj) == 1 && boolean
 		} else {
-			result.Caps.JSONMode = ok
+			result.Caps.JSONMode = !plainObject && object
 		}
 	}
 	r := ai.Request{Messages: []ai.Message{ai.User("Call check with ok set to true.")}, Tools: []ai.Tool{{Name: "check", Parameters: schema.JSON}}}
