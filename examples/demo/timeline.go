@@ -3,11 +3,13 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/mittwald/cli-kit/internal/motion"
 	"github.com/mittwald/cli-kit/theme"
 	"github.com/mittwald/cli-kit/tui"
 )
@@ -23,7 +25,11 @@ func newTimelineCommand() *cobra.Command {
 			app := newTimelineApp(horizontal, ranges)
 			err := app.Run()
 			if errors.Is(err, tui.ErrNotATerminal) {
-				h := tui.NewHeadless(app, 80, 24)
+				height := 24
+				if !horizontal && !ranges {
+					height = 34 // Fit all seven punches and the final clock in plain output.
+				}
+				h := tui.NewHeadless(app, 80, height)
 				_, err = fmt.Fprintln(cmd.OutOrStdout(), strings.TrimRight(h.Screen(), " \n"))
 			}
 			return err
@@ -40,9 +46,35 @@ type timelineSketch struct {
 	punches                     []int // minutes since midnight, alternating in and out
 	fields                      []dateField
 	endpoints                   []tui.Focusable
+	stamps, durations           []timelineLabel
+	work, rest                  timelineLabel
+	lastEdit                    time.Time
 }
 
+// Track labels by the punch or interval they describe, independent of
+// the layout and of which rows happen to be visible.
+type timelineLabel struct {
+	text    string
+	changed time.Time
+}
+
+func (l *timelineLabel) set(text string, at time.Time) {
+	if l.text != text {
+		l.text, l.changed = text, at
+	}
+}
+
+func (l timelineLabel) span(style, accent theme.Style) tui.Span {
+	return tui.Span{Text: l.text, Style: motion.PulseForeground(style, accent, time.Since(l.changed))}
+}
+
+func (s *timelineSketch) Animating() bool       { return time.Since(s.lastEdit) < motion.PulseDuration }
+func (*timelineSketch) Interval() time.Duration { return motion.PulseInterval }
+
 const sampleNow = 15*60 + 20
+
+// One connector-only line above and below each duration in vertical layouts.
+const verticalStep = 4
 
 func timelineClock(m int) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) }
 func timelineDuration(m int) string {
@@ -57,6 +89,9 @@ func newTimelineApp(horizontal, ranges bool) *tui.App {
 		horizontal: horizontal, ranges: ranges,
 		punches: []int{8*60 + 37, 9*60 + 11, 9*60 + 35, 9*60 + 47, 10*60 + 44, 13*60 + 7, 14*60 + 29},
 	}
+	s.stamps = make([]timelineLabel, len(s.punches))
+	s.durations = make([]timelineLabel, len(s.punches))
+	s.updateLabels(time.Time{})
 	s.makeFields()
 	header := tui.NewTitleBar(func() tui.Line { return tui.Text(" CLI-KIT   /   Timeline", theme.Bold) }, func() tui.Line {
 		mode, layout := "Punches", "Vertical"
@@ -84,7 +119,10 @@ func newTimelineApp(horizontal, ranges bool) *tui.App {
 	}
 	keys.Bind("ranges", toggleMode, "r").When(punches)
 	keys.Bind("punches", toggleMode, "r").When(func() bool { return s.ranges })
-	keys.Bind("missing", func() { s.missing = !s.missing }, "m")
+	keys.Bind("missing", func() {
+		s.missing = !s.missing
+		s.updateLabels(time.Time{})
+	}, "m")
 	keys.Bind("quit", app.Quit, "q", "esc")
 	return app
 }
@@ -113,7 +151,7 @@ func (s *timelineSketch) makeFields() {
 			start := tui.NewDateTimeInput(tui.TimeOnly, clock(sampleNow)).SetReadOnly(true)
 			start.SetValue(clock(s.punches[i]))
 			start.Validate = func(t time.Time) error { return validate(t, clock(sampleNow)) }
-			start.OnChange = func(t time.Time) { s.punches[i] = minute(t) }
+			start.OnChange = func(t time.Time) { s.edit(i, minute(t)) }
 			s.fields = append(s.fields, start)
 			s.endpoints = append(s.endpoints, start)
 			continue
@@ -121,7 +159,7 @@ func (s *timelineSketch) makeFields() {
 		pair := tui.NewDateTimeRangeInput(tui.TimeOnly, clock(sampleNow)).SetReadOnly(true)
 		pair.SetValue(clock(s.punches[i]), clock(s.punches[i+1]))
 		pair.Validate = validate
-		pair.OnChange = func(a, b time.Time) { s.punches[i], s.punches[i+1] = minute(a), minute(b) }
+		pair.OnChange = func(a, b time.Time) { s.edit(i, minute(a), minute(b)) }
 		s.fields = append(s.fields, pair)
 		for _, child := range pair.Children() {
 			if field, ok := child.(tui.Focusable); ok {
@@ -166,27 +204,50 @@ func (s *timelineSketch) duration(i int) int {
 	return sampleNow - s.punches[i]
 }
 
+func (s *timelineSketch) edit(i int, values ...int) {
+	if slices.Equal(s.punches[i:i+len(values)], values) {
+		return
+	}
+	copy(s.punches[i:], values)
+	s.lastEdit = time.Now()
+	s.updateLabels(s.lastEdit)
+}
+
+// Recompute once per valid edit, so moving both ends of a range together
+// leaves its unchanged duration alone.
+func (s *timelineSketch) updateLabels(at time.Time) {
+	work, rest := 0, 0
+	for i, m := range s.punches {
+		d := s.duration(i)
+		s.stamps[i].set(timelineClock(m), at)
+		s.durations[i].set(timelineDuration(d), at)
+		if i%2 == 0 {
+			work += d
+		} else {
+			rest += d
+		}
+	}
+	s.work.set(timelineDuration(work), at)
+	s.rest.set(timelineDuration(rest), at)
+}
+
 func (s *timelineSketch) Draw(c tui.Canvas) {
 	th := c.Theme()
 	selected := s.index(c.App())
-	work, rest := 0, 0
-	for i := range s.punches {
-		if i%2 == 0 {
-			work += s.duration(i)
-		} else {
-			rest += s.duration(i)
-		}
-	}
 	status, ink := "Running at "+timelineClock(sampleNow), th.Info
 	if s.missing {
 		status, ink = "Missing out punch", th.Error
 	}
 	c.Line(0, 0, tui.Line{
-		{Text: "Presence ", Style: th.Muted}, {Text: timelineDuration(work), Style: th.Success},
-		{Text: "   Break ", Style: th.Muted}, {Text: timelineDuration(rest), Style: th.Text},
+		{Text: "Presence ", Style: th.Muted}, s.work.span(th.Success, th.Accent),
+		{Text: "   Break ", Style: th.Muted}, s.rest.span(th.Text, th.Accent),
 	})
+	y := 2
 	if c.Width() < 51 {
 		c.Text(0, 1, status, ink)
+		if !s.horizontal && c.Height() > y+1 {
+			y++ // Keep a blank line below the wrapped status.
+		}
 	} else {
 		c.Text(34, 0, status, ink)
 	}
@@ -196,7 +257,6 @@ func (s *timelineSketch) Draw(c tui.Canvas) {
 			c.Text(0, 0, err.Error(), th.Error)
 		}
 	}
-	y := 2
 	if s.horizontal && c.Width() >= 20 && c.Height() >= 9 {
 		s.drawStrip(c.Sub(0, y, min(c.Width(), 110), 3), selected)
 		y += 5
@@ -211,11 +271,15 @@ func (s *timelineSketch) Draw(c tui.Canvas) {
 	}
 	// Give each punch the same room so short breaks remain legible.
 	body := c.Sub(0, y, c.Width(), max(0, c.Height()-y))
-	first := max(0, min(2*selected-body.Height()/2, 2*len(s.punches)+1-body.Height()))
-	for i := range s.punches {
-		s.drawPunch(body, i, 2*i-first, i == selected)
+	end := verticalStep * len(s.punches)
+	first := max(0, min(verticalStep*selected-body.Height()/2, end+1-body.Height()))
+	if selected == len(s.punches)-1 && body.Height() > verticalStep {
+		first = max(0, end+1-body.Height())
 	}
-	body.Text(0, 2*len(s.punches)-first, s.lastLabel(), ink)
+	for i := range s.punches {
+		s.drawPunch(body, i, verticalStep*i-first, i == selected)
+	}
+	body.Text(1, end-first, s.lastLabel(), ink)
 }
 
 func (s *timelineSketch) lastLabel() string {
@@ -231,21 +295,31 @@ func (s *timelineSketch) drawDetail(c tui.Canvas, i, y int) {
 	if i%2 == 1 {
 		from, to, kind, ink = "Out", "In", "Break", th.Muted
 	}
-	next := sampleNow
+	next := tui.Span{Text: timelineClock(sampleNow), Style: th.Text}
 	if i+1 < len(s.punches) {
-		next = s.punches[i+1]
+		next = s.stamps[i+1].span(th.Text, th.Accent)
 	} else if s.missing {
-		c.Text(0, y, timelineClock(s.punches[i])+"  In   →   --:--  Missing out punch", th.Error)
+		c.Line(0, y, tui.Line{s.stamps[i].span(th.Error, th.Accent), {Text: "  In   →   --:--  Missing out punch", Style: th.Error}})
 		return
 	} else {
 		to = "Now"
 	}
 	c.Line(0, y, tui.Line{
-		{Text: timelineClock(s.punches[i]) + "  " + from, Style: th.Text},
+		s.stamps[i].span(th.Text, th.Accent), {Text: "  " + from, Style: th.Text},
 		{Text: "   →   ", Style: th.Muted},
-		{Text: timelineClock(next) + "  " + to, Style: th.Text},
+		next, {Text: "  " + to, Style: th.Text},
 	})
-	c.Text(0, y+1, kind+"   "+timelineDuration(s.duration(i)), ink)
+	c.Line(0, y+1, tui.Line{{Text: kind + "   ", Style: ink}, s.durations[i].span(ink, th.Accent)})
+}
+
+// x is the first digit. Keep it fixed when the highlight moves.
+func (l timelineLabel) drawTime(c tui.Canvas, x, y int, style theme.Style, selected bool) {
+	if selected {
+		x--
+		l.text = " " + l.text + " "
+		style = c.Theme().FieldFocused
+	}
+	c.Line(x, y, tui.Line{l.span(style, c.Theme().Accent)})
 }
 
 func (s *timelineSketch) drawPunch(c tui.Canvas, i, y int, selected bool) {
@@ -257,34 +331,51 @@ func (s *timelineSketch) drawPunch(c tui.Canvas, i, y int, selected bool) {
 	if i == len(s.punches)-1 {
 		bar = "┊"
 	}
-	dot, style := "●", th.Text
+	dot := ink
 	if selected {
-		dot, style = "◆", th.FieldFocused
+		dot = th.Accent
 	}
-	c.Text(0, y, timelineClock(s.punches[i]), style)
-	c.Text(7, y, dot, ink)
-	c.Text(10, y, action, th.Text)
-	c.Text(7, y+1, bar, ink)
-	if d := s.duration(i); d > 0 {
-		c.Text(10, y+1, kind, ink)
-		c.Text(21, y+1, timelineDuration(d), th.Muted)
+	s.stamps[i].drawTime(c, 1, y, th.Text, selected)
+	c.Text(8, y, "●", dot)
+	c.Text(11, y, action, th.Text)
+	for row := y + 1; row < y+verticalStep; row++ {
+		c.Text(8, row, bar, ink)
+	}
+	gap := y + verticalStep/2
+	if s.duration(i) > 0 {
+		c.Text(11, gap, kind, ink)
+		c.Line(22, gap, tui.Line{s.durations[i].span(th.Muted, th.Accent)})
 	}
 }
 
 func (s *timelineSketch) drawRanges(c tui.Canvas, selected int) {
 	th := c.Theme()
 	width := min(29, max(17, c.Width()-13))
-	first := max(0, min(selected*2-c.Height()/2, 2*len(s.fields)-1-c.Height()))
+	step := verticalStep
+	if s.horizontal {
+		step = 2
+	}
+	height := step*(len(s.fields)-1) + step/2
+	first := max(0, min(selected*step-c.Height()/2, height-c.Height()))
 	for i, field := range s.fields {
-		y := 2*i - first
+		y := step*i - first
+		if i+1 < len(s.fields) {
+			for row := y + 1; row < y+step; row++ {
+				c.Text(0, row, "│", th.Muted)
+			}
+			c.Line(4, y+step/2, tui.Line{
+				{Text: "Break   ", Style: th.Muted},
+				s.durations[2*i+1].span(th.Muted, th.Accent),
+			})
+		}
 		if y < 0 || y >= c.Height() {
 			continue
 		}
-		marker := "●"
+		dot := th.Success
 		if i == selected {
-			marker = "▶"
+			dot = th.Accent
 		}
-		c.Text(0, y, marker, th.Success)
+		c.Text(0, y, "●", dot)
 		d := s.duration(i * 2)
 		if i == len(s.fields)-1 {
 			w := (width - 3) / 2
@@ -296,11 +387,9 @@ func (s *timelineSketch) drawRanges(c tui.Canvas, selected int) {
 			c.Text(3+w, y, end, style)
 		} else {
 			c.Sub(3, y, width, 1).Draw(field)
-			c.Text(0, y+1, "│", th.Muted)
-			c.Text(4, y+1, "Break   "+timelineDuration(s.duration(2*i+1)), th.Muted)
 		}
 		if d > 0 {
-			c.Text(width+5, y, timelineDuration(d), th.Success)
+			c.Line(width+5, y, tui.Line{s.durations[2*i].span(th.Success, th.Accent)})
 		}
 	}
 }
@@ -314,11 +403,13 @@ func (s *timelineSketch) drawStrip(c tui.Canvas, selected int) {
 		times = append(times, sampleNow)
 	}
 	span := times[len(times)-1] - times[0]
-	right := c.Width() - 3
+	// Reserve both ends of the strip for a centered " HH:MM " label.
+	const left = 3
+	right := c.Width() - 1 - left
 	positions := make([]int, len(times))
-	prev := 1
+	prev := left - 1
 	for i, t := range times {
-		x := 2 + ((t-times[0])*(right-2)+span/2)/span
+		x := left + ((t-times[0])*(right-left)+span/2)/span
 		positions[i] = min(right-(len(times)-1-i), max(prev+1, x))
 		prev = positions[i]
 	}
@@ -328,7 +419,7 @@ func (s *timelineSketch) drawStrip(c tui.Canvas, selected int) {
 			dot, style = "◌", th.Info
 		}
 		if i == selected {
-			dot, style = "◆", th.FieldFocused
+			style = th.Accent
 		}
 		if i+1 < len(times) {
 			bar, ink := "━", th.Success
@@ -349,15 +440,11 @@ func (s *timelineSketch) drawStrip(c tui.Canvas, selected int) {
 			if i != selected && (x-last < 6 || row == selected%2 && i < selected && positions[selected]-x < 6) {
 				continue
 			}
-			style := th.Muted
-			if i == selected {
-				style = th.FieldFocused
-			}
-			label := timelineClock(times[i])
 			if i == len(s.punches) {
-				label = " now "
+				c.Text(x-2, row*2, " now ", th.Muted)
+			} else {
+				s.stamps[i].drawTime(c, x-2, row*2, th.Muted, i == selected)
 			}
-			c.Text(x-2, row*2, label, style)
 			last = x
 		}
 	}
