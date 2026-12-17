@@ -83,3 +83,22 @@ func TestDefaultStatusIsMuted(t *testing.T) {
 		t.Errorf("Default.Status = %q, want Muted's %q", Default.Status, Default.Muted)
 	}
 }
+
+func TestForegroundRGB(t *testing.T) {
+	for _, tc := range []struct {
+		style   Style
+		r, g, b uint8
+		ok      bool
+	}{
+		{Join(Bold, Fg256(208), Bg256(99)), 255, 135, 0, true},
+		{Fg256(244), 128, 128, 128, true},
+		{Join(Fg256(244), RGB(12, 40, 89)), 12, 40, 89, true},
+		{Fg256(8), 0, 0, 0, false},
+		{"38;2;1;2;300", 0, 0, 0, false},
+		{Join(Fg256(208), "39"), 0, 0, 0, false},
+	} {
+		if r, g, b, ok := tc.style.ForegroundRGB(); r != tc.r || g != tc.g || b != tc.b || ok != tc.ok {
+			t.Errorf("%s: %d %d %d %v", tc.style, r, g, b, ok)
+		}
+	}
+}

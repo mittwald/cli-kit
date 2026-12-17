@@ -213,7 +213,7 @@ func (s *StatusBar) Draw(c Canvas) {
 	}
 	var left Line
 	if app := c.App(); app != nil && !s.top {
-		notice, busy := app.Status()
+		notice, busy := app.statusLine()
 		switch {
 		case notice != nil:
 			color, label := map[Level]theme.Style{
@@ -228,8 +228,8 @@ func (s *StatusBar) Draw(c Canvas) {
 				{Text: term.PlainLine(notice.Text), Style: "22"},
 			}, c.Width()))
 			return
-		case busy != "":
-			left = Text(" "+busy, th.Accent)
+		case busy != nil:
+			left = append(Line{{Text: " "}}, busy...)
 		}
 	}
 	c = c.WithStyle(style)
