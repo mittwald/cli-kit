@@ -404,6 +404,23 @@ read them after validation. For a calendar alone, call
 `field.SetHolidays(dates...)`, `cal.SetHolidays(dates...)` or the
 `Holidays` option on either inline prompt.
 
+### Timeline sketch
+
+Run `make demo ARGS=timeline` to explore a sample day. The vertical view
+gives every punch equal space. Press **V** for a horizontal strip where
+longer intervals take more space. The arrows select a punch and show
+the exact times even when labels are too close to fit.
+
+Press **R** to switch between read-only punches and editable ranges.
+Use **Enter** to edit, **Tab** to move between endpoints, **Enter** to
+keep the change or **Esc** to undo it. Breaks follow the gaps between
+periods. **M** switches the final interval between running and missing
+its end punch. Only a running interval counts toward the sample clock
+at 15:20. Edits stay in memory until you quit with **Q**.
+
+To open the range editor with the strip already visible, run
+`make demo ARGS="timeline --horizontal --ranges"`.
+
 ### Spinners and large headings
 
 Run `make demo ARGS=spinners` to compare all nine animations. Space pauses
