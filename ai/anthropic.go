@@ -61,6 +61,9 @@ func (c *Endpoint) claude(ctx context.Context, r *Request, on func(Chunk) error)
 		messages = append(messages, map[string]any{"role": role, "content": blocks})
 	}
 	b := map[string]any{"model": r.Model, "max_tokens": cmp.Or(r.MaxTokens, 16000), "messages": messages, "stream": true}
+	if r.Temperature != nil {
+		b["temperature"] = *r.Temperature
+	}
 	if r.System != "" {
 		b["system"] = []any{map[string]any{"type": "text", "text": r.System, "cache_control": map[string]string{"type": "ephemeral"}}}
 	}

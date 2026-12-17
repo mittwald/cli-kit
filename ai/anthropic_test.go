@@ -92,6 +92,45 @@ func TestAnthropicStream(t *testing.T) {
 	}
 }
 
+func TestAnthropicTemperature(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		tuning  *float64
+		request *float64
+		want    float64
+	}{
+		{"model default", nil, nil, 0.7},
+		{"router override", new(0.3), nil, 0.3},
+		{"request override", new(0.3), new(0.5), 0.5},
+		{"explicit zero", new(0.3), new(0.0), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var body map[string]any
+			srv := sseServer(t, "end_turn", &body)
+			c := NewAnthropic(Config{BaseURL: srv.URL})
+			router, err := NewRouter(map[string]Provider{"anthropic": c},
+				map[string]ModelInfo{"anthropic/m": {Params: Params{Temperature: new(0.7)}}},
+				map[Role]string{"writer": "anthropic/m"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			router.Tune(map[Role]Tuning{"writer": {Params: Params{Temperature: tc.tuning}}})
+			b, err := router.For("writer")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := &Request{Messages: []Message{User("hi")}, Temperature: tc.request}
+			b.Prepare(req)
+			if _, err := b.Provider.Complete(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+			if got := body["temperature"]; got != tc.want {
+				t.Errorf("temperature = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestAnthropicRefusal(t *testing.T) {
 	srv := sseServer(t, "refusal", nil)
 	c := NewAnthropic(Config{Name: "claude", APIKey: "k", BaseURL: srv.URL, MaxRetries: 1})
