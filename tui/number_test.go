@@ -47,6 +47,25 @@ func TestNumberSteps(t *testing.T) {
 	}
 }
 
+func TestNumberHighPrecisionSteps(t *testing.T) {
+	n := tui.NewNumberInput(123456789.1).SetStep(4e-8)
+	h := tui.NewHeadless(tui.New(n), 40, 1)
+	for _, tc := range []struct {
+		key  string
+		want float64
+	}{
+		{"down", 123456789.09999996},
+		{"up", 123456789.1},
+		{"pgdown", 123456789.0999996},
+		{"pgup", 123456789.1},
+	} {
+		h.Press(tc.key)
+		if n.Err() != nil || n.Value() != tc.want {
+			t.Fatalf("%s: got %s (%v), want %.8f", tc.key, n.Text(), n.Err(), tc.want)
+		}
+	}
+}
+
 func TestNumberEditRoundTrip(t *testing.T) {
 	for _, tc := range []struct {
 		value float64

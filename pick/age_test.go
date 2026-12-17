@@ -46,6 +46,32 @@ func TestAgePrompt(t *testing.T) {
 	}
 }
 
+func TestInlineAgeLongEdit(t *testing.T) {
+	value, err := tui.ParseAge("1y 2mo 15d 12h 10m 15s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newAgePrompt(AgeOptions{
+		Format: AgeLong, MaxUnits: 2, Value: value,
+	}, painter{theme: th, color: true})
+	p.resize(100, 12)
+	if line := term.StripANSI(p.render(100)[0]); !strings.Contains(line, "1 year, 2 months") || strings.Contains(line, "15 days") {
+		t.Fatalf("unexpected collapsed age: %q", line)
+	}
+	p.screen.Press("right")
+	want := tui.FormatAge(value, AgeLong, 0)
+	for _, cols := range []int{100, 32, 100} {
+		line := term.StripANSI(p.render(cols)[0])
+		if cols == 32 {
+			if width(line) > cols || !strings.Contains(line, "15 seconds") {
+				t.Errorf("missing end of narrow edit: %q", line)
+			}
+		} else if !strings.Contains(line, want) {
+			t.Errorf("missing start of expanded edit: %q", line)
+		}
+	}
+}
+
 func TestInlineAgeLongPresets(t *testing.T) {
 	first, err := tui.ParseAge("1y 2mo 15d 12h 10m 15s")
 	if err != nil {

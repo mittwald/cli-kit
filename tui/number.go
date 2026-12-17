@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 
@@ -66,12 +67,13 @@ func (n *NumberInput) format(v float64) string {
 func (n *NumberInput) exact(v float64) string { return n.format(v) }
 
 func (n *NumberInput) next(v float64, steps int) float64 {
-	// Round each operation back to the step's decimal precision so
-	// repeated steps of 0.1 reach exactly 1 and return to exactly 0.
-	next, err := strconv.ParseFloat(strconv.FormatFloat(v+float64(steps)*n.step, 'f', n.places, 64), 64)
-	if err != nil {
-		return v
-	}
+	// Both operands are finite. Add their exact decimal values so a
+	// small step on a large number rounds only once, at the end.
+	var value, delta big.Rat
+	value.SetString(decimal(v))
+	delta.SetString(decimal(n.step))
+	delta.Mul(&delta, big.NewRat(int64(steps), 1))
+	next, _ := value.Add(&value, &delta).Float64()
 	return next
 }
 

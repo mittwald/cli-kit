@@ -391,6 +391,10 @@ func (n *stepInput[T, F]) Draw(c Canvas) {
 		c.Line(0, 1, TruncateLine(Text(n.hint, th.Muted), c.Width()))
 	}
 	field := c.Sub(n.left, 0, w, 1)
+	// An inline field can expand after the first frame of an edit.
+	if n.first > 0 && textWidth(text) < w {
+		n.first = 0
+	}
 	if n.styleText != nil && !invalid {
 		x := 0
 		if n.edit != nil {
