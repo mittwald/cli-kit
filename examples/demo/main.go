@@ -12,6 +12,7 @@
 //   - live: a block of lines redrawn in place
 //   - spinners: an animation gallery, or one spinner below the cursor
 //   - bigtext: an interactive font and effect gallery, or one large heading
+//   - timeline: sketch a sample day as punches or editable time ranges
 //   - datetime: date and time fields and ranges with calendar dropdowns (needs a terminal)
 //   - tui: a full-screen ticket tool on made-up tickets: a filtered table,
 //     dialogs, a thread, a reply editor and the key legend (needs a
@@ -68,6 +69,7 @@ func run() int {
 		newLiveCommand(),
 		newSpinnersCommand(),
 		newBigTextCommand(),
+		newTimelineCommand(),
 		newTableCommand(),
 		newThemeCommand(),
 		newNoticeCommand(),
