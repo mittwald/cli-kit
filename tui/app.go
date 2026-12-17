@@ -754,9 +754,11 @@ func layerRect(l *layer, w, h int, regions []region) (x, y, lw, lh int) {
 		for _, r := range slices.Backward(regions) {
 			if same(r.w, l.opts.Anchor) {
 				anchor = r
-				// A field used as the root gets the whole canvas, even
-				// when it only draws the first row or two.
-				if s, ok := r.w.(Sizer); ok && r.h == h {
+				// A dropdown can cover its field's hints without removing
+				// those rows from the surrounding layout.
+				if field, ok := r.w.(interface{ inputRows(int, int) int }); ok {
+					anchor.h = field.inputRows(r.w2, r.h)
+				} else if s, ok := r.w.(Sizer); ok && r.h == h {
 					_, rows := s.Size(r.w2, r.h)
 					anchor.h = min(r.h, max(1, rows))
 				}

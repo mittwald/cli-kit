@@ -1,13 +1,15 @@
 // Package pick draws keyboard-driven prompts on a terminal: the interactive
 // counterpart of a flag the user did not pass.
 //
-// There are four shapes of prompt:
+// There are five shapes of prompt:
 //
 //   - A list ([Select], [SelectOrType], [SelectManyOrType], [SelectRange],
 //     [SelectView]) picks one row, several rows or a range of rows from many.
 //     Rows are aligned columns; typing filters them, views narrow them, and
 //     rows can carry an action, a flag, details and their own colors.
 //   - A text field ([Input]) takes a value, optionally without echoing it.
+//   - [Number] and [Age] edit a number or elapsed duration with
+//     optional bounds, a step and a preset dropdown.
 //   - [DateTime] and [DateTimeRange] edit one or two dates, clock times
 //     or timestamps, with an optional calendar dropdown.
 //   - Switches ([Toggles], [Checklist]) set several yes/no values at once.
@@ -115,6 +117,10 @@
 // and a value longer than the line scrolls with it. In a set of switches
 // Space or Tab throws the switch under the cursor, "a" turns all on and "n"
 // all off.
+//
+// In [Number] and [Age], Up and Down adjust one step, PgUp and PgDown ten.
+// Type to replace the value or use Left and Right to edit it. F2 opens
+// the dropdown when presets are configured.
 //
 // In a [DateTime] field, Left and Right select a part and Up and Down
 // adjust it. F2, Alt+Down, Shift+Down or Ctrl+Down opens the calendar.

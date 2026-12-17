@@ -286,20 +286,24 @@ func (r *DateTimeRangeInput) configureCalendar(cal *Calendar, active *DateTimeIn
 	}
 }
 
-func (r *DateTimeRangeInput) layout(width, height int, th Theme) (fields, inset int, hints []Line) {
+func (r *DateTimeRangeInput) inputRows(width, height int) int {
 	field := max(len(r.start.layout(r.start.value)), len(r.end.layout(r.end.value))) + 2
 	if r.start.hasArrow() {
 		field += 2
 	}
-	fields = 1
 	if width < 2*field+3 && height >= 2 {
-		fields = 2
-		if width >= len(r.end.layout(r.end.value))+9 {
-			inset = 5
-		}
+		return 2
+	}
+	return 1
+}
+
+func (r *DateTimeRangeInput) layout(width, height int, th Theme) (fields, inset int, hints []Line) {
+	fields = r.inputRows(width, height)
+	if fields == 2 && width >= len(r.end.layout(r.end.value))+9 {
+		inset = 5
 	}
 	showCounts := r.showDayCounts && r.start.mode != TimeOnly
-	if fields >= height || r.popup() != nil || (!showCounts && r.hints.empty()) || r.Err() != nil {
+	if fields >= height || (!showCounts && r.hints.empty()) || r.Err() != nil {
 		return fields, inset, nil
 	}
 	width -= inset
@@ -333,7 +337,9 @@ func (r *DateTimeRangeInput) Draw(c Canvas) {
 		c.Text(left, 0, " → ", c.Theme().Muted)
 		c.Sub(left+3, 0, w-left-3, 1).Draw(r.end)
 	}
-	for i, line := range hints {
-		c.Line(inset, fields+i, TruncateLine(line, w-inset))
+	if r.popup() == nil {
+		for i, line := range hints {
+			c.Line(inset, fields+i, TruncateLine(line, w-inset))
+		}
 	}
 }
