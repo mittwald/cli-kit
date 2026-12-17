@@ -16,35 +16,6 @@ import (
 	"github.com/mittwald/cli-kit/tui"
 )
 
-var fonts = []bigtext.Font{bigtext.Banner, bigtext.Block, bigtext.Large, bigtext.Compact, bigtext.Dots}
-
-func newBigTextCommand() *cobra.Command {
-	var font string
-	var width int
-	cmd := &cobra.Command{
-		Use:   "bigtext [text...]",
-		Short: "Print a large terminal heading",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if !slices.Contains(fonts, bigtext.Font(font)) || width < 0 {
-				return fmt.Errorf("choose a font from %v and a nonnegative width", fonts)
-			}
-			text := strings.Join(args, " ")
-			if len(args) == 0 {
-				text = "CLI-KIT"
-			}
-			// The handbook's ember wordmark and darker outline.
-			face, shadow := theme.Fg256(208), theme.Fg256(130)
-			if term.TrueColor() {
-				face, shadow = theme.RGB(232, 116, 59), theme.RGB(150, 72, 38)
-			}
-			return bigtext.Write(cmd.OutOrStdout(), text, bigtext.Options{Font: bigtext.Font(font), Width: width}, face, shadow)
-		},
-	}
-	cmd.Flags().StringVar(&font, "font", "banner", "lettering: banner, block, large, compact or dots")
-	cmd.Flags().IntVar(&width, "width", 0, "available columns (default terminal width)")
-	return cmd
-}
-
 var animations = []struct {
 	name      string
 	animation spinner.Animation
@@ -52,9 +23,27 @@ var animations = []struct {
 	{"dots", spinner.Dots}, {"orbit", spinner.Orbit}, {"bars", spinner.Bars},
 	{"wave", spinner.Wave},
 	{"bounce", spinner.Bounce}, {"scan", spinner.Scan},
+	{"squares", spinner.Squares}, {"slants", spinner.Slants}, {"arrows", spinner.Arrows},
+}
+
+func checkSpeed(speed float64) error {
+	if !(speed >= 0.01 && speed <= 100) {
+		return errors.New("choose a speed between 0.01 and 100")
+	}
+	return nil
+}
+
+func nextSpeed(speed float64) float64 {
+	for _, rate := range []float64{0.5, 1, 1.5, 2} {
+		if rate > speed {
+			return rate
+		}
+	}
+	return 0.5
 }
 
 type spinnerSettings struct {
+	speed  float64
 	preset spinner.Preset
 	count  int
 	fade   bool
@@ -62,6 +51,9 @@ type spinnerSettings struct {
 }
 
 func (s spinnerSettings) configure(a spinner.Animation) spinner.Animation {
+	if s.speed > 0 {
+		a = a.WithInterval(time.Duration(float64(a.Interval()) / s.speed))
+	}
 	a = a.WithCount(s.count).WithFade(s.fade)
 	if len(s.colors) > 0 {
 		return a.WithColors(s.colors...)
@@ -89,6 +81,9 @@ func newSpinnersCommand() *cobra.Command {
 			}
 			if settings.count < 0 || settings.count > 4096 {
 				return fmt.Errorf("choose a count from 0 to 4096")
+			}
+			if err := checkSpeed(settings.speed); err != nil {
+				return err
 			}
 			settings.colors = nil
 			for _, spec := range colors {
@@ -135,9 +130,10 @@ func newSpinnersCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&schemeName, "theme", string(theme.SchemeNexus), "initial color scheme")
-	cmd.Flags().StringVar(&inline, "inline", "", "show one inline spinner: dots, orbit, bars, wave, bounce, scan")
-	cmd.Flags().StringVar(&name, "preset", string(spinner.Themed), "colors: theme, mono, plain, rainbow, police, aurora, ember")
+	cmd.Flags().StringVar(&inline, "inline", "", "show one inline spinner: dots, orbit, bars, wave, bounce, scan, squares, slants, arrows")
+	cmd.Flags().StringVar(&name, "preset", string(spinner.Themed), "colors: theme, mono, plain, rainbow, police, aurora, fire")
 	cmd.Flags().StringSliceVar(&colors, "colors", nil, "one color or comma-separated colors, overriding the preset")
+	cmd.Flags().Float64Var(&settings.speed, "speed", 1, "playback multiplier (0.5 for half speed, 2 for double)")
 	cmd.Flags().IntVar(&settings.count, "count", 0, "characters per spinner (zero uses each default)")
 	cmd.Flags().BoolVar(&settings.fade, "fade", false, "blend spinner colors")
 	cmd.Flags().StringVar(&title, "title", "Spinners", "large heading above the animations")
@@ -151,13 +147,15 @@ func newSpinnersApp(scheme theme.Scheme, title string, settings spinnerSettings)
 	for _, item := range animations {
 		widgets = append(widgets, tui.NewSpinner("").SetAnimation(settings.configure(item.animation)))
 	}
-	font, speed := 0, 1
-	rates := []int{50, 100, 150, 200}
+	font := 0
+	if settings.speed == 0 {
+		settings.speed = 1
+	}
 	active, gradient := true, true
 	header := tui.NewTitleBar(func() tui.Line {
 		return tui.Text(" CLI-KIT   /   Motion", theme.Bold)
 	}, func() tui.Line {
-		return tui.Text(fmt.Sprintf("%s   ·   %s   ·   %d%% ", scheme, fonts[font], rates[speed]), "")
+		return tui.Text(fmt.Sprintf("%s   ·   %s   ·   %.0f%% ", scheme, bigtext.Fonts[font], settings.speed*100), "")
 	})
 	rows := tui.NewDynamic(func() []tui.Line {
 		th := app.Theme()
@@ -234,9 +232,9 @@ func newSpinnersApp(scheme theme.Scheme, title string, settings spinnerSettings)
 		}
 	}, "space")
 	keys.Bind("speed", func() {
-		speed = (speed + 1) % len(rates)
+		settings.speed = nextSpeed(settings.speed)
 		for i, w := range widgets {
-			w.SetInterval(animations[i].animation.Interval() * 100 / time.Duration(rates[speed]))
+			w.SetInterval(settings.configure(animations[i].animation).Interval())
 		}
 	}, "s")
 	keys.Bind("theme", func() {
@@ -244,8 +242,8 @@ func newSpinnersApp(scheme theme.Scheme, title string, settings spinnerSettings)
 		tui.WithScheme(scheme)(app)
 	}, "f4")
 	keys.Bind("font", func() {
-		font = (font + 1) % len(fonts)
-		heading.SetFont(fonts[font])
+		font = (font + 1) % len(bigtext.Fonts)
+		heading.SetFont(bigtext.Fonts[font])
 	}, "f5")
 	keys.Bind("gradient", func() {
 		gradient = !gradient

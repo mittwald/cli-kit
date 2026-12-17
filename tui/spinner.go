@@ -48,6 +48,12 @@ func (s *Spinner) SetCount(count int) *Spinner { s.animation = s.animation.WithC
 // SetFade switches color blending on or off.
 func (s *Spinner) SetFade(on bool) *Spinner { s.animation = s.animation.WithFade(on); return s }
 
+// SetBackground sets the surface for fades. An empty style restores detection.
+func (s *Spinner) SetBackground(bg theme.Style) *Spinner {
+	s.animation = s.animation.WithBackground(bg)
+	return s
+}
+
 // SetPreset chooses a named palette and clears explicit color overrides.
 func (s *Spinner) SetPreset(p spinner.Preset) *Spinner {
 	s.style, s.track = "", ""
@@ -87,11 +93,13 @@ func (s *Spinner) Animating() bool {
 }
 
 // Interval is how often the application should redraw this spinner.
-func (s *Spinner) Interval() time.Duration { return s.animation.Interval() }
+func (s *Spinner) Interval() time.Duration { return s.animation.RefreshInterval() }
 
 // Line returns the current frame and label for use in other widgets.
 // Use App.Watch to keep it moving when the spinner itself is off screen.
-func (s *Spinner) Line() Line {
+func (s *Spinner) Line() Line { return s.line("") }
+
+func (s *Spinner) line(surface theme.Style) Line {
 	now := time.Now()
 	if s.Animating() {
 		s.elapsed += now.Sub(s.stamp)
@@ -103,7 +111,11 @@ func (s *Spinner) Line() Line {
 	} else {
 		p = DefaultTheme().SpinnerPalette()
 	}
-	line := spinnerLine(s.animation.WithStyles(s.style, s.track, p), s.elapsed, p)
+	animation := s.animation.WithStyles(s.style, s.track, p)
+	if animation.NeedsBackground() {
+		animation = animation.WithBackground(s.app.fadeBackground(surface))
+	}
+	line := spinnerLine(animation, s.elapsed, p)
 	if s.text != "" {
 		line = append(line, Span{Text: " " + s.text})
 	}
@@ -117,7 +129,7 @@ func (th Theme) SpinnerPalette() spinner.Palette {
 
 func spinnerLine(animation spinner.Animation, elapsed time.Duration, p spinner.Palette) Line {
 	var line Line
-	for part, style := range animation.StyledFrame(elapsed, p) {
+	for part, style := range animation.DisplayFrame(elapsed, p) {
 		line = append(line, Span{Text: part, Style: style})
 	}
 	return line
@@ -126,7 +138,17 @@ func spinnerLine(animation spinner.Animation, elapsed time.Duration, p spinner.P
 // Draw shows the current frame and label.
 func (s *Spinner) Draw(c Canvas) {
 	s.app = c.App()
-	c.Line(0, 0, TruncateLine(s.Line(), c.Width()))
+	if !s.animation.Fading() {
+		c.Line(0, 0, TruncateLine(s.Line(), c.Width()))
+		return
+	}
+	line := s.line(theme.Join(c.base, c.under))
+	x := 0
+	for _, span := range TruncateLine(line, c.Width()) {
+		// Contrast correction would brighten the dim end of the fade.
+		c.exact(x, 0, span.Text, span.Style)
+		x += textWidth(span.Text)
+	}
 }
 
 // Size reserves the widest frame and the label on a single row.

@@ -217,6 +217,7 @@ type App struct {
 	notice      *Notice
 	busy        []string
 	busySpinner spinner.Animation
+	fade        fadeSurface
 	started     time.Time
 	// redraw asks for the whole screen to be drawn again.
 	redraw bool
@@ -374,7 +375,11 @@ func (a *App) statusLine() (notice *Notice, busy Line) {
 		a.notice = nil
 	}
 	if len(a.busy) > 0 {
-		busy = spinnerLine(a.busySpinner, time.Since(a.started), a.theme.SpinnerPalette())
+		animation := a.busySpinner
+		if animation.NeedsBackground() {
+			animation = animation.WithBackground(a.fadeBackground(a.theme.StatusBar))
+		}
+		busy = spinnerLine(animation, time.Since(a.started), a.theme.SpinnerPalette())
 		busy = append(busy, Span{Text: " " + a.busy[len(a.busy)-1], Style: a.theme.Accent})
 	}
 	return a.notice, busy
@@ -736,6 +741,15 @@ func (a *App) feed(data []byte, more bool) {
 			// up to the size a paste may have.
 			return
 		}
+		if a.fade.asked && a.input[0] == 0x1b {
+			if n := a.fade.reply(a.input, more); n >= 0 {
+				if n == 0 {
+					return
+				}
+				a.input = a.input[n:]
+				continue
+			}
+		}
 		ev, n := decode(a.input, more)
 		if n == 0 {
 			return
@@ -877,7 +891,7 @@ func (a *App) moving() bool { return a.pace() > 0 }
 func (a *App) pace() time.Duration {
 	var d time.Duration
 	if len(a.busy) > 0 {
-		d = a.busySpinner.Interval()
+		d = a.busySpinner.RefreshInterval()
 	}
 	if a.notice != nil && (d == 0 || d > tickInterval) {
 		d = tickInterval
@@ -1029,6 +1043,10 @@ func (a *App) draw(t driver) error {
 		prev, a.redraw = nil, false
 	}
 	out := buf.diff(prev, t.colored())
+	if a.fade.needed && !a.fade.asked && t.colored() {
+		a.fade.asked = true
+		out += backgroundQuery
+	}
 	if f.cursorX >= 0 {
 		out += fmt.Sprintf("\x1b[%d;%dH\x1b[?25h", f.cursorY+1, f.cursorX+1)
 	} else {

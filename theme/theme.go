@@ -240,7 +240,19 @@ func Active() Theme {
 func (s Style) ForegroundRGB() (r, g, b uint8, ok bool) {
 	var state sgrState
 	state.apply(string(s))
-	fields := strings.Split(state[slotForeground], ";")
+	return styleRGB(state[slotForeground])
+}
+
+// BackgroundRGB resolves a true color or palette background. A background
+// chosen by the terminal, such as a named ANSI color, reports ok as false.
+func (s Style) BackgroundRGB() (r, g, b uint8, ok bool) {
+	var state sgrState
+	state.apply(string(s))
+	return styleRGB(state[slotBackground])
+}
+
+func styleRGB(param string) (r, g, b uint8, ok bool) {
+	fields := strings.Split(param, ";")
 	switch {
 	case len(fields) == 3 && fields[1] == "5":
 		index, err := strconv.ParseUint(fields[2], 10, 8)

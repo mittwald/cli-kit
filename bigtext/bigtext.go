@@ -18,6 +18,12 @@ const (
 	Large Font = "large"
 	// Banner draws six rows with a solid face and a double-line shadow.
 	Banner Font = "banner"
+	// Solid draws the five-row face of Banner without the shadow.
+	Solid Font = "solid"
+	// Mini packs the solid face into three rows.
+	Mini Font = "mini"
+	// Matrix draws a seven-row dot matrix.
+	Matrix Font = "matrix"
 	// Block draws four rows of half blocks.
 	Block Font = "block"
 	// Compact draws four rows of quarter blocks.
@@ -25,6 +31,27 @@ const (
 	// Dots draws two rows of braille dots.
 	Dots Font = "dots"
 )
+
+// Fonts lists the choices in display order.
+var Fonts = []Font{Banner, Block, Large, Solid, Mini, Compact, Matrix, Dots}
+
+// Height returns the font's natural height in rows.
+func (f Font) Height() int {
+	switch f {
+	case Large, Matrix:
+		return 7
+	case Solid:
+		return 5
+	case Block, Compact:
+		return 4
+	case Mini:
+		return 3
+	case Dots:
+		return 2
+	default:
+		return BannerHeight
+	}
+}
 
 // Options configures Render. A zero width or height leaves that dimension
 // unrestricted. The default font is Banner.
@@ -52,9 +79,22 @@ func Render(text string, opts Options) []string {
 	fits := func(width, height int) bool {
 		return (opts.Width <= 0 || width <= opts.Width) && (opts.Height <= 0 || height <= opts.Height)
 	}
-	if (opts.Font == "" || opts.Font == Banner) && fits(0, BannerHeight) {
-		if rows := banner(caps, opts.Width); rows != nil {
-			return rows
+	font := opts.Font
+	if font == "" {
+		font = Banner
+	}
+	if font == Banner || font == Solid || font == Mini {
+		face := font
+		if face == Banner && opts.Height == 5 {
+			face = Solid
+		}
+		if opts.Height == 3 {
+			face = Mini
+		}
+		if fits(0, face.Height()) {
+			if rows := faceRows(caps, opts.Width, face); rows != nil {
+				return rows
+			}
 		}
 	}
 	var columns []byte
@@ -88,25 +128,29 @@ func Render(text string, opts Options) []string {
 	}
 
 	w := len(columns)
-	switch opts.Font {
-	case Large:
-		if fits(w*2, 7) {
-			return render(columns, Large, 7)
+	switch font {
+	case Large, Matrix:
+		columnsPerPixel := 1
+		if font == Large {
+			columnsPerPixel = 2
+		}
+		if fits(w*columnsPerPixel, font.Height()) {
+			return render(columns, font)
 		}
 		fallthrough
-	case "", Banner, Block:
+	case Banner, Solid, Block:
 		if fits(w, 4) {
-			return render(columns, Block, 4)
+			return render(columns, Block)
 		}
 		fallthrough
 	case Compact:
 		if fits((w+1)/2, 4) {
-			return render(columns, Compact, 4)
+			return render(columns, Compact)
 		}
 		fallthrough
-	case Dots:
+	case Mini, Dots:
 		if fits((w+1)/2, 2) {
-			return render(columns, Dots, 2)
+			return render(columns, Dots)
 		}
 	}
 	return plain()
@@ -117,8 +161,8 @@ var (
 	quarters = []rune(" ▘▖▌▝▀▞▛▗▚▄▙▐▜▟█")
 )
 
-func render(columns []byte, font Font, height int) []string {
-	rows := make([]string, height)
+func render(columns []byte, font Font) []string {
+	rows := make([]string, font.Height())
 	columns = append(columns, 0) // Right half of an odd final column.
 	for y := range rows {
 		var line strings.Builder
@@ -127,6 +171,8 @@ func render(columns []byte, font Font, height int) []string {
 			switch font {
 			case Large:
 				line.WriteString([2]string{"  ", "██"}[left>>y&1])
+			case Matrix:
+				line.WriteString([2]string{" ", "●"}[left>>y&1])
 			case Block:
 				line.WriteRune(halves[left>>(2*y)&3])
 			case Compact:

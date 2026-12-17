@@ -93,7 +93,7 @@ func TestStatusBounce(t *testing.T) {
 }
 
 func TestSpinnerThemeDefaults(t *testing.T) {
-	for _, a := range []spinner.Animation{spinner.Dots, spinner.Orbit, spinner.Bars, spinner.Wave, spinner.Bounce, spinner.Scan} {
+	for _, a := range []spinner.Animation{spinner.Dots, spinner.Orbit, spinner.Bars, spinner.Wave, spinner.Bounce, spinner.Scan, spinner.Squares, spinner.Slants, spinner.Arrows} {
 		s := NewSpinner("").SetAnimation(a).SetActive(false)
 		app := New(s)
 		for _, scheme := range theme.Schemes {

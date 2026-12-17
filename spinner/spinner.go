@@ -63,7 +63,7 @@ func start(w io.Writer, text string, opts Options, animate bool) *Spinner {
 		label := s.text
 		s.mu.Unlock()
 		var frame strings.Builder
-		for part, style := range animation.StyledFrame(elapsed, palette) {
+		for part, style := range animation.DisplayFrame(elapsed, palette) {
 			frame.WriteString(style.Paint(part))
 		}
 		line := frame.String()
@@ -81,7 +81,7 @@ func start(w io.Writer, text string, opts Options, animate bool) *Spinner {
 	go func() {
 		defer close(s.done)
 		defer cursor.Show()
-		ticker := time.NewTicker(opts.Animation.Interval())
+		ticker := time.NewTicker(opts.Animation.RefreshInterval())
 		defer ticker.Stop()
 		for {
 			select {

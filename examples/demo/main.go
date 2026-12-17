@@ -11,7 +11,7 @@
 //     around it and a stalled step that counts down its timeout
 //   - live: a block of lines redrawn in place
 //   - spinners: an animation gallery, or one spinner below the cursor
-//   - bigtext: a large heading sized to the terminal
+//   - bigtext: an interactive font and effect gallery, or one large heading
 //   - datetime: date and time fields and ranges with calendar dropdowns (needs a terminal)
 //   - tui: a full-screen ticket tool on made-up tickets: a filtered table,
 //     dialogs, a thread, a reply editor and the key legend (needs a

@@ -3,10 +3,13 @@ package spinner
 import (
 	"iter"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/rivo/uniseg"
 
+	"github.com/mittwald/cli-kit/internal/motion"
+	"github.com/mittwald/cli-kit/term"
 	"github.com/mittwald/cli-kit/theme"
 )
 
@@ -22,11 +25,11 @@ const (
 	Rainbow Preset = "rainbow"
 	Police  Preset = "police"
 	Aurora  Preset = "aurora"
-	Ember   Preset = "ember"
+	Fire    Preset = "fire"
 )
 
 // Presets lists the color choices in display order.
-var Presets = []Preset{Themed, Mono, Plain, Rainbow, Police, Aurora, Ember}
+var Presets = []Preset{Themed, Mono, Plain, Rainbow, Police, Aurora, Fire}
 
 // WithPreset selects a palette, replacing any explicit colors.
 func (a Animation) WithPreset(p Preset) Animation {
@@ -54,8 +57,8 @@ func (a Animation) palette(p Palette) []theme.Style {
 		return []theme.Style{theme.Fg256(196), theme.Fg256(33)}
 	case Aurora:
 		return []theme.Style{theme.Fg256(85), theme.Fg256(80), theme.Fg256(75), theme.Fg256(141)}
-	case Ember:
-		return []theme.Style{theme.Fg256(220), theme.Fg256(208), theme.Fg256(202), theme.Fg256(160)}
+	case Fire:
+		return []theme.Style{theme.Fg256(124), theme.Fg256(202), theme.Fg256(208), theme.Fg256(220), theme.Fg256(229)}
 	}
 	if a.marker != "" {
 		return []theme.Style{p.Accent, p.Muted}
@@ -69,6 +72,12 @@ func (a Animation) palette(p Palette) []theme.Style {
 		return []theme.Style{p.Info, p.Accent}
 	case scan:
 		return []theme.Style{p.Warning, p.Muted}
+	case squares:
+		return []theme.Style{p.Info, p.Muted}
+	case slants:
+		return []theme.Style{p.Success, p.Muted}
+	case arrows:
+		return []theme.Style{p.Accent, p.Muted}
 	}
 	return []theme.Style{p.Accent}
 }
@@ -76,6 +85,17 @@ func (a Animation) palette(p Palette) []theme.Style {
 // StyledFrame yields pieces of a frame with their colors. Like Frame,
 // it adds no escape sequences. Labels keep their own style.
 func (a Animation) StyledFrame(elapsed time.Duration, p Palette) iter.Seq2[string, theme.Style] {
+	return a.styledFrame(elapsed, p, false)
+}
+
+// DisplayFrame is StyledFrame for terminal output. It blanks fully faded
+// cells so they disappear even if the terminal rounds the background to a
+// palette color or cannot report it. The width stays the same.
+func (a Animation) DisplayFrame(elapsed time.Duration, p Palette) iter.Seq2[string, theme.Style] {
+	return a.styledFrame(elapsed, p, true)
+}
+
+func (a Animation) styledFrame(elapsed time.Duration, p Palette, display bool) iter.Seq2[string, theme.Style] {
 	return func(yield func(string, theme.Style) bool) {
 		stops := a.palette(p)
 		left, primary, right := a.Parts(elapsed)
@@ -96,51 +116,81 @@ func (a Animation) StyledFrame(elapsed time.Duration, p Palette) iter.Seq2[strin
 			return
 		}
 		frame := left + primary + right
+		var bg motion.RGB
+		if a.fade {
+			bg = motion.Background(a.background)
+		}
 		gs := uniseg.NewGraphemes(frame)
 		start := 0
 		var prev theme.Style
+		var hidden bool
+		emit := func(part string) bool {
+			if display && hidden {
+				part = strings.Repeat(" ", term.VisibleWidth(part))
+			}
+			return yield(part, prev)
+		}
 		for i := 0; gs.Next(); i++ {
 			pos, _ := gs.Positions()
-			style := a.tone(stops, elapsed, i)
-			if pos > start && style != prev {
-				if !yield(frame[start:pos], prev) {
+			style, invisible := a.tone(stops, elapsed, i, bg)
+			if pos > start && (style != prev || invisible != hidden) {
+				if !emit(frame[start:pos]) {
 					return
 				}
 				start = pos
 			}
-			prev = style
+			prev, hidden = style, invisible
 		}
-		yield(frame[start:], prev)
+		emit(frame[start:])
 	}
 }
 
 // tone follows the moving glyph for themed and custom colors. Named
 // palettes travel across the frame, including a one-cell spinner.
-func (a Animation) tone(stops []theme.Style, elapsed time.Duration, i int) theme.Style {
+func (a Animation) tone(stops []theme.Style, elapsed time.Duration, i int, bg motion.RGB) (theme.Style, bool) {
 	w := a.Width()
 	tick := float64(max(0, elapsed)) / float64(a.Interval())
+	var distance float64
+	switch a.pattern {
+	case squares, slants, arrows:
+		_, _, lit := a.window()
+		offset := (i - a.tick(elapsed, w) + w) % w
+		switch {
+		case offset >= lit:
+			distance = 1
+		case a.fade:
+			// The leading edge stays bright as the tail wraps around.
+			distance = float64(lit-1-offset) / float64(lit)
+		}
+	case bounce, scan:
+		head := a.position(elapsed)
+		span := w - 1
+		if a.fade {
+			// Reach the background at the farther edge, or after eight
+			// cells on wide tracks.
+			span = min(8, max(head, w-1-head))
+		}
+		distance = min(1, math.Abs(float64(i-head))/float64(span))
+	case bars:
+		distance = 1 - float64(a.barHeight(elapsed, i))/float64(len(barLevels)-1)
+	case wave:
+		distance = math.Abs(float64((i+a.tick(elapsed, 8))%8)-3.5) / 3.5
+	default:
+		distance = (1 - math.Cos((tick/10+float64(i)/float64(max(1, w)))*2*math.Pi)) / 2
+	}
 	var t float64
 	switch a.preset {
 	case Police:
 		// Red and blue swap sides every four frames.
 		t = tick/4 + float64(2*i/max(1, w))
-	case Rainbow, Aurora, Ember:
+	case Fire:
+		t = motion.Heat(tick/24, float64(i), 0.45) * float64(len(stops)-1)
+		if !a.fade {
+			t = math.Round(t)
+		}
+	case Rainbow, Aurora:
 		t = tick/3 + float64(i*len(stops))/float64(max(6, w))
 	default:
-		var distance float64
-		switch a.pattern {
-		case bounce, scan:
-			distance = math.Abs(float64(i-a.position(elapsed))) / float64(w-1)
-		case bars:
-			distance = math.Abs(float64((i+a.tick(elapsed, 6))%6-3)) / 3
-		case wave:
-			distance = math.Abs(float64((i+a.tick(elapsed, 8))%8)-3.5) / 3.5
-		default:
-			distance = (1 - math.Cos((tick/10+float64(i)/float64(max(1, w)))*2*math.Pi)) / 2
-		}
-		if len(stops) == 1 {
-			return blend(stops[0], stops[0], distance)
-		}
 		t = distance * float64(len(stops)-1)
 		if !a.fade {
 			t = math.Round(t)
@@ -148,35 +198,48 @@ func (a Animation) tone(stops []theme.Style, elapsed time.Duration, i int) theme
 	}
 	index := int(math.Mod(math.Floor(t), float64(len(stops))))
 	if !a.fade {
-		return stops[index]
+		return stops[index], false
 	}
-	return blend(stops[index], stops[(index+1)%len(stops)], t-math.Floor(t))
+	// Ease toward the exact background independently of the palette.
+	fade := distance * (1.5 - 0.5*distance)
+	if a.pattern == scan || a.pattern == bounce {
+		fade = 1 - (1-distance)*(1-distance)*(1-distance)
+	}
+	from, to := stops[index], stops[(index+1)%len(stops)]
+	if from == "" && to == "" {
+		return "", false
+	}
+	return blend(from, to, t-math.Floor(t), fade, bg), fade >= 1
 }
 
-// A single color fades to a dimmer shade of itself. For colors selected
-// by the terminal, use its dim attribute or the nearer palette stop.
-func blend(from, to theme.Style, t float64) theme.Style {
-	if t == 0 {
+// Blend the two colors, then fade toward the terminal background.
+// For terminal-defined colors, use the nearer stop and the dim attribute.
+func blend(from, to theme.Style, t, fade float64, bg motion.RGB) theme.Style {
+	if t == 0 && fade == 0 {
 		return from
+	}
+	if r, g, b, ok := from.BackgroundRGB(); ok {
+		bg = motion.RGB{R: r, G: g, B: b}
+	}
+	if fade >= 1 {
+		return theme.Join(from, theme.RGB(bg.R, bg.G, bg.B))
 	}
 	r, g, b, ok := from.ForegroundRGB()
 	r2, g2, b2, other := to.ForegroundRGB()
 	if !ok || !other {
-		if t < 0.5 {
-			return from
+		if t >= 0.5 {
+			from = to
 		}
-		if from == to {
+		if fade >= 0.4 && from != "" {
 			return theme.Join(from, theme.Dim)
 		}
-		return to
+		return from
 	}
-	if from == to {
-		r2, g2, b2 = r/3, g/3, b/3
+	channel := func(a, b, target uint8) uint8 {
+		value := float64(a)*(1-t) + float64(b)*t
+		return uint8(math.Round(value*(1-fade) + float64(target)*fade))
 	}
-	channel := func(a, b uint8) uint8 {
-		return uint8(math.Round(float64(a)*(1-t) + float64(b)*t))
-	}
-	return theme.Join(from, theme.RGB(channel(r, r2), channel(g, g2), channel(b, b2)))
+	return theme.Join(from, theme.RGB(channel(r, r2, bg.R), channel(g, g2, bg.G), channel(b, b2, bg.B)))
 }
 
 // WithStyles applies optional style overrides. A lone primary color covers

@@ -83,12 +83,15 @@ var faces = map[rune][5]string{
 // visible part of the outline. A solid pixel covers the outline behind it.
 var shadow = []rune(" ╗╚╔╝║═╔")
 
-func banner(text string, width int) []string {
-	var rows [BannerHeight]strings.Builder
+func faceRows(text string, width int, font Font) []string {
+	rows := make([]strings.Builder, font.Height())
 	used := 0
 	for _, r := range text {
 		g, ok := faces[r]
-		used += len(g[0]) + 1
+		if used > 0 || font == Banner {
+			used++
+		}
+		used += len(g[0])
 		if !ok || (width > 0 && used > width) {
 			return nil
 		}
@@ -101,11 +104,16 @@ func banner(text string, width int) []string {
 		for y := range rows {
 			row := &rows[y]
 			for x := 0; x <= len(g[0]); x++ {
-				if pixel(x, y) != 0 {
+				switch {
+				case font == Mini:
+					row.WriteRune(halves[pixel(x, 2*y)|pixel(x, 2*y+1)<<1])
+				case pixel(x, y) != 0:
 					row.WriteRune('█')
-				} else {
+				case font == Banner:
 					mask := pixel(x-1, y) | pixel(x, y-1)<<1 | pixel(x-1, y-1)<<2
 					row.WriteRune(shadow[mask])
+				default:
+					row.WriteByte(' ')
 				}
 			}
 		}
