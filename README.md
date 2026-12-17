@@ -6,7 +6,7 @@
 cli-kit is the plumbing for Go command-line tools: deciding whether a stream
 is a terminal and may be painted, interactive pickers and prompts, tables
 and structured output, live status lines and progress bars, credentials,
-self-updates, shell completion and version information.
+self-updates, shell completion, version information and AI clients.
 
 Every package keeps output plain when it does not go to a terminal, so
 pipes, files and tests see no escape sequences. Packages take their settings
@@ -27,6 +27,7 @@ compiled into your binary.
 
 | Package | What it does |
 |---|---|
+| [`ai`](ai/README.md) | OpenAI-compatible and Anthropic clients, streaming, structured replies, tool calls, media, model routing, retries and offline test providers |
 | [`term`](https://pkg.go.dev/github.com/mittwald/cli-kit/term) | Terminal detection and size, the `--color` mode with `NO_COLOR` and `TERM=dumb`, visible text width, truncation, padding, word wrapping, OSC 8 hyperlinks and when to write them, 24-bit color detection, and untrusted output made safe to show |
 | [`theme`](https://pkg.go.dev/github.com/mittwald/cli-kit/theme) | SGR styles, the scheme names (default, muted, deep, pastel, nexus) that pick colors across packages, styles parsed from user settings ("fg=white:bg=#aa0000:bold"), regular expression matches painted into painted text, rules that paint text in turn, the color roles the other packages paint with, unified diffs painted the way git paints them, painted JSON, and a stable color per name |
 | [`pick`](https://pkg.go.dev/github.com/mittwald/cli-kit/pick) | Interactive list selection with filtering, views and ranges, per-row and in-cell painting, an adjustable look, switches, and line-edited text and secret input |
