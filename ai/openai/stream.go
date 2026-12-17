@@ -1,0 +1,173 @@
+// Package openai exposes the OpenAI Chat Completions wire format for callers
+// that need control of partial replies and transport retries.
+package openai
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+)
+
+// Message roles and finish reasons.
+const (
+	ChatMessageRoleAssistant                   = "assistant"
+	ChatMessageRoleSystem                      = "system"
+	ChatMessageRoleUser                        = "user"
+	ChatMessageRoleTool                        = "tool"
+	FinishReasonLength                         = "length"
+	FinishReasonStop                           = "stop"
+	FinishReasonNull                           = "null"
+	ToolTypeFunction                           = "function"
+	ChatCompletionResponseFormatTypeJSONSchema = "json_schema"
+)
+
+// ChatCompletionRequest preserves field order for request logging and byte budgeting.
+type ChatCompletionRequest struct {
+	Model             string                        `json:"model"`
+	Messages          []ChatCompletionMessage       `json:"messages"`
+	MaxTokens         int                           `json:"max_tokens,omitempty"`
+	Temperature       float32                       `json:"temperature,omitempty"`
+	TopP              float32                       `json:"top_p,omitempty"`
+	Stream            bool                          `json:"stream,omitempty"`
+	PresencePenalty   float32                       `json:"presence_penalty,omitempty"`
+	ResponseFormat    *ChatCompletionResponseFormat `json:"response_format,omitempty"`
+	Tools             []Tool                        `json:"tools,omitempty"`
+	StreamOptions     *StreamOptions                `json:"stream_options,omitempty"`
+	ParallelToolCalls any                           `json:"parallel_tool_calls,omitempty"`
+	ReasoningEffort   string                        `json:"reasoning_effort,omitempty"`
+}
+
+// ChatCompletionMessage is a text or tool history entry.
+type ChatCompletionMessage struct {
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	Name       string     `json:"name,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+	ToolCalls  []ToolCall `json:"tool_calls,omitempty"`
+}
+
+// StreamOptions requests final token counts.
+type StreamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
+// ChatCompletionResponseFormat selects an output mode.
+type ChatCompletionResponseFormat struct {
+	Type       string                                  `json:"type"`
+	JSONSchema *ChatCompletionResponseFormatJSONSchema `json:"json_schema,omitempty"`
+}
+
+// ChatCompletionResponseFormatJSONSchema names the output schema.
+type ChatCompletionResponseFormatJSONSchema struct {
+	Name   string          `json:"name"`
+	Schema json.RawMessage `json:"schema"`
+	Strict bool            `json:"strict"`
+}
+
+// Tool advertises a callable function.
+type Tool struct {
+	Type     string              `json:"type"`
+	Function *FunctionDefinition `json:"function"`
+}
+
+// FunctionDefinition describes arguments using JSON Schema.
+type FunctionDefinition struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Parameters  json.RawMessage `json:"parameters,omitempty"`
+}
+
+// FunctionCall may contain only part of the arguments while streaming.
+type FunctionCall struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// ToolCall identifies an invocation or a streamed fragment of one.
+type ToolCall struct {
+	Index    *int         `json:"index,omitempty"`
+	ID       string       `json:"id"`
+	Type     string       `json:"type"`
+	Function FunctionCall `json:"function"`
+}
+
+// Event carries one streamed chat update.
+type Event struct {
+	Model   string `json:"model"`
+	Choices []struct {
+		Index int `json:"index"`
+		Delta struct {
+			ToolCalls        []ToolCall `json:"tool_calls"`
+			Content          string     `json:"content"`
+			ReasoningContent string     `json:"reasoning_content"`
+			Reasoning        string     `json:"reasoning"`
+		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+	Usage *Usage `json:"usage"`
+	Error *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// Usage carries provider token counts.
+type Usage struct {
+	TotalTokens         int `json:"total_tokens"`
+	PromptTokens        int `json:"prompt_tokens"`
+	CompletionTokens    int `json:"completion_tokens"`
+	PromptTokensDetails struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	CompletionTokensDetails struct {
+		ReasoningTokens int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
+}
+
+// Stream reads a bounded sequence of chat events. Close releases the body.
+type Stream struct {
+	body io.ReadCloser
+	sc   *bufio.Scanner
+	done bool
+}
+
+// NewStream takes ownership of an SSE response body.
+func NewStream(body io.ReadCloser) *Stream {
+	sc := bufio.NewScanner(body)
+	sc.Buffer(make([]byte, 0, 65536), 16<<20)
+	return &Stream{body: body, sc: sc}
+}
+
+// Close releases the response.
+func (s *Stream) Close() error { return s.body.Close() }
+
+// Recv reads the next delta or returns io.EOF after the last event.
+func (s *Stream) Recv() (Event, error) {
+	for !s.done && s.sc.Scan() {
+		line, ok := strings.CutPrefix(s.sc.Text(), "data:")
+		if !ok {
+			continue
+		}
+		data := strings.TrimSpace(line)
+		if data == "" {
+			continue
+		}
+		if data == "[DONE]" {
+			s.done = true
+			break
+		}
+		var ev Event
+		if err := json.Unmarshal([]byte(data), &ev); err != nil {
+			return ev, err
+		}
+		if ev.Error != nil {
+			return ev, errors.New(ev.Error.Message)
+		}
+		return ev, nil
+	}
+	if err := s.sc.Err(); err != nil {
+		return Event{}, err
+	}
+	return Event{}, io.EOF
+}
