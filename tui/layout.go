@@ -1,10 +1,6 @@
 package tui
 
-import (
-	"strconv"
-
-	"github.com/mittwald/cli-kit/theme"
-)
+import "github.com/mittwald/cli-kit/theme"
 
 // sizeKind says how a child of a Box is sized.
 type sizeKind int
@@ -348,71 +344,6 @@ func (p *Pages) Children() []Widget {
 
 // Draw draws the page shown.
 func (p *Pages) Draw(c Canvas) { c.Draw(p.pages[p.current]) }
-
-// Tabs shows pages with a row of their titles above them. Ctrl-Right and
-// Ctrl-Left, or "]" and "[" where no text field has the focus, switch
-// between them, and so do Alt-1 to Alt-9.
-type Tabs struct {
-	*Pages
-	titles map[string]string
-	keymap *Keymap
-}
-
-// NewTabs returns empty tabs.
-func NewTabs() *Tabs {
-	t := &Tabs{Pages: NewPages(), titles: map[string]string{}, keymap: NewKeymap()}
-	t.keymap.Bind("next tab", func() { t.step(1) }, "]", "ctrl+right").InGroup("Tabs")
-	t.keymap.Bind("previous tab", func() { t.step(-1) }, "[", "ctrl+left").InGroup("Tabs")
-	for i := 1; i <= 9; i++ {
-		n := strconv.Itoa(i)
-		t.keymap.Bind("tab "+n, func() {
-			if i <= len(t.names) {
-				t.Show(t.names[i-1])
-			}
-		}, "alt+"+n).Hide().InGroup("Tabs")
-	}
-	return t
-}
-
-// AddTab adds a page with the title its tab shows.
-func (t *Tabs) AddTab(name, title string, w Widget) {
-	t.Add(name, w)
-	t.titles[name] = title
-}
-
-// Keymap returns the keys that switch tabs.
-func (t *Tabs) Keymap() *Keymap { return t.keymap }
-
-func (t *Tabs) step(delta int) {
-	for i, n := range t.names {
-		if n == t.current {
-			j := ((i+delta)%len(t.names) + len(t.names)) % len(t.names)
-			t.Show(t.names[j])
-			return
-		}
-	}
-}
-
-// Draw draws the tab row, a bar with the tab shown as a badge, and the
-// page shown.
-func (t *Tabs) Draw(c Canvas) {
-	th := c.Theme()
-	bar := c.Sub(0, 0, c.Width(), 1).WithStyle(th.Bar)
-	bar.Fill("")
-	x := 0
-	for _, n := range t.names {
-		title := t.titles[n]
-		if title == "" {
-			title = n
-		}
-		style := th.Muted
-		if n == t.current {
-			style = th.Badge
-		}
-		x += bar.Text(x, 0, " "+title+" ", style) + 1
-	}
-	c.Sub(0, 1, c.Width(), c.Height()-1).Draw(t.pages[t.current])
-}
 
 // Spacer is an empty widget that takes room.
 type Spacer struct{}

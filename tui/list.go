@@ -51,12 +51,14 @@ type List[T any] struct {
 	// guide is what the second column sets, nil for none.
 	guide *Guide
 	// gutterW is the width of the gutter SetGutter set, -1 for the default.
-	gutterW int
-	match   func(T) string
-	columns []Column
-	style   func(T) theme.Style
-	marks   map[int]bool
-	keymap  *Keymap
+	gutterW   int
+	match     func(T) string
+	columns   []Column
+	style     func(T) theme.Style
+	marks     map[int]bool
+	keymap    *Keymap
+	rangeMode bool
+	anchor    int // Index among shown rows, -1 until the first endpoint.
 
 	cursor   int
 	top      int
@@ -72,6 +74,9 @@ type List[T any] struct {
 
 	// OnSelect is called with the item Enter was pressed on.
 	OnSelect func(item T)
+	// OnRange receives the two original item indexes when a range is
+	// confirmed. Marked returns the visible items between them.
+	OnRange func(first, last int)
 	// OnCursor is called with the item under the cursor whenever it
 	// changes, such as for a preview.
 	OnCursor func(item T)
@@ -88,6 +93,7 @@ type List[T any] struct {
 // per column. For cells of several styles, pass nil and call SetCells.
 func NewList[T any](cells func(item T) []Span) *List[T] {
 	l := &List[T]{marks: map[int]bool{}, keymap: NewKeymap(), filter: newEditor(false), empty: "Nothing to show", gutterW: -1}
+	l.anchor = -1
 	l.SetCells(func(item T) []Line {
 		spans := cells(item)
 		out := make([]Line, len(spans))
@@ -113,11 +119,14 @@ func NewList[T any](cells func(item T) []Span) *List[T] {
 	k.Bind("half page down", func() { l.Move(max(l.height/2, 1)) }, "ctrl+d").Hide().InGroup("List")
 	k.Bind("first", func() { l.SetCursor(0) }, "g", "home").Hide().InGroup("List")
 	k.Bind("last", func() { l.SetCursor(len(l.shown) - 1) }, "G", "end").Hide().InGroup("List")
-	k.Bind("open", l.choose, "enter").When(func() bool { return l.OnSelect != nil && len(l.shown) > 0 }).InGroup("List")
-	k.Bind("mark", l.toggleMark, "space").When(func() bool { return len(l.shown) > 0 }).InGroup("List")
-	k.Bind("mark all", l.toggleAll, "ctrl+a").When(func() bool { return len(l.shown) > 0 }).Hide().InGroup("List")
+	k.Bind("start range", l.selectRange, "enter", "space").When(func() bool { return l.rangeMode && l.anchor < 0 && len(l.shown) > 0 }).InGroup("List")
+	k.Bind("finish range", l.selectRange, "enter", "space").When(func() bool { return l.anchor >= 0 }).InGroup("List")
+	k.Bind("open", l.choose, "enter").When(func() bool { return !l.rangeMode && l.OnSelect != nil && len(l.shown) > 0 }).InGroup("List")
+	canMark := func() bool { return !l.rangeMode && len(l.shown) > 0 }
+	k.Bind("mark", l.toggleMark, "space").When(canMark).InGroup("List")
+	k.Bind("mark all", l.toggleAll, "ctrl+a").When(canMark).Hide().InGroup("List")
 	k.Bind("filter", l.openFilter, "/").InGroup("List")
-	k.Bind("clear", l.clear, "esc").When(func() bool { return l.Filter() != "" || len(l.marks) > 0 }).InGroup("List")
+	k.Bind("clear", l.clear, "esc").When(func() bool { return l.Filter() != "" || len(l.marks) > 0 || l.anchor >= 0 }).InGroup("List")
 	return l
 }
 
@@ -167,7 +176,14 @@ func (l *List[T]) SetColumns(columns ...Column) *List[T] { l.columns = columns; 
 
 // SetMatch sets the text the filter is matched against, the cells
 // otherwise. A nil fn leaves filtering to OnFilter.
-func (l *List[T]) SetMatch(fn func(item T) string) *List[T] { l.match = fn; l.refilter(); return l }
+func (l *List[T]) SetMatch(fn func(item T) string) *List[T] {
+	if l.rangeMode && l.Filter() != "" {
+		l.ClearMarks()
+	}
+	l.match = fn
+	l.refilter()
+	return l
+}
 
 // SetRowStyle sets a style for whole rows, such as a muted one for closed
 // tickets.
@@ -190,7 +206,7 @@ func (l *List[T]) SetDisabled(disabled bool) *List[T] { l.disabled = disabled; r
 // it can, and the marks go.
 func (l *List[T]) SetItems(items []T) {
 	l.items = items
-	l.marks = map[int]bool{}
+	l.ClearMarks()
 	// The index under the cursor may stay while the item there changed:
 	// the cursor is announced once, whether refilter moved it or not.
 	if !l.refilter() {
@@ -233,8 +249,8 @@ func (l *List[T]) Selected() (T, bool) {
 // is marked: what an action on several items acts on.
 func (l *List[T]) Marked() []T {
 	var out []T
-	for _, i := range l.shown {
-		if l.marks[i] {
+	for row, i := range l.shown {
+		if l.marked(row) {
 			out = append(out, l.items[i])
 		}
 	}
@@ -246,8 +262,70 @@ func (l *List[T]) Marked() []T {
 	return out
 }
 
-// ClearMarks removes every mark.
-func (l *List[T]) ClearMarks() { l.marks = map[int]bool{} }
+// ClearMarks removes every mark and cancels any range in progress.
+func (l *List[T]) ClearMarks() {
+	clear(l.marks)
+	l.anchor = -1
+}
+
+// SetRangeMode switches between individual marks and a contiguous range
+// of visible rows. Press Enter or Space to anchor, move in either direction
+// and press again to confirm. Esc clears the selection.
+func (l *List[T]) SetRangeMode(on bool) *List[T] {
+	if l.rangeMode != on {
+		l.ClearMarks()
+		l.rangeMode = on
+	}
+	return l
+}
+
+func (l *List[T]) marked(row int) bool {
+	if l.anchor >= 0 {
+		return row >= min(l.anchor, l.cursor) && row <= max(l.anchor, l.cursor)
+	}
+	return l.marks[l.shown[row]]
+}
+
+// Range returns the original indexes of the highlighted endpoints in
+// display order, or the cursor twice if no range is marked. An empty
+// list returns (-1, -1).
+func (l *List[T]) Range() (first, last int) {
+	if len(l.shown) == 0 {
+		return -1, -1
+	}
+	if l.anchor >= 0 {
+		return l.shown[min(l.anchor, l.cursor)], l.shown[max(l.anchor, l.cursor)]
+	}
+	first, last = -1, -1
+	for _, index := range l.shown {
+		if l.marks[index] {
+			if first < 0 {
+				first = index
+			}
+			last = index
+		}
+	}
+	if first < 0 {
+		return l.shown[l.cursor], l.shown[l.cursor]
+	}
+	return first, last
+}
+
+func (l *List[T]) selectRange() {
+	if l.anchor < 0 {
+		l.ClearMarks()
+		l.anchor = l.cursor
+		return
+	}
+	first, last := l.Range()
+	for _, i := range l.shown[min(l.anchor, l.cursor) : max(l.anchor, l.cursor)+1] {
+		l.marks[i] = true
+	}
+	l.anchor = -1
+	if l.OnRange != nil {
+		l.OnRange(first, last)
+	}
+}
 
 // Cursor returns the index of the row under the cursor among the rows
 // shown.
@@ -329,6 +407,10 @@ func (l *List[T]) toggleAll() {
 func (l *List[T]) openFilter() { l.filtering = true }
 
 func (l *List[T]) clear() {
+	if l.rangeMode && (l.anchor >= 0 || len(l.marks) > 0) {
+		l.ClearMarks()
+		return
+	}
 	if l.Filter() != "" {
 		l.SetFilter("")
 		return
@@ -337,6 +419,9 @@ func (l *List[T]) clear() {
 }
 
 func (l *List[T]) filterChanged() {
+	if l.rangeMode {
+		l.ClearMarks()
+	}
 	l.refilter()
 	if l.OnFilter != nil {
 		l.OnFilter(l.Filter())
@@ -624,8 +709,11 @@ func onBase(l Line, base theme.Style) Line {
 // Draw draws the header, the rows in view, the scroll bar and the filter
 // line.
 func (l *List[T]) Draw(c Canvas) {
+	l.draw(c, c.Focused(l))
+}
+
+func (l *List[T]) draw(c Canvas, focused bool) {
 	th := c.Theme()
-	focused := c.Focused(l)
 	y0 := 0
 	height := c.Height()
 	showFilter := l.filtering || l.Filter() != ""
@@ -675,7 +763,7 @@ func (l *List[T]) Draw(c Canvas) {
 		if l.style != nil {
 			base = l.style(item)
 		}
-		marked := l.marks[l.shown[i]]
+		marked := l.marked(i)
 		// A row under the cursor or marked runs on a background of its
 		// own across the whole width, the scroll bar included. Its cells
 		// keep the colors they have on any other row, and a cell with a

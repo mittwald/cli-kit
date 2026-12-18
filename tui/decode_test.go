@@ -1,9 +1,30 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 	"unicode/utf8"
 )
+
+func TestExtendedKeyReporting(t *testing.T) {
+	// Keyboard flags belong to the current screen. Change them after
+	// entering the alternate screen and restore them before leaving it.
+	for _, mode := range []struct {
+		on, off string
+	}{
+		{"\x1b[>1u", "\x1b[<u"},
+		{"\x1b[>4;2m", "\x1b[>4m"},
+	} {
+		if !strings.Contains(enterMain, mode.on) || !strings.Contains(leaveMain, mode.off) {
+			t.Errorf("missing keyboard setup or reset for %q on main screen", mode.on)
+		}
+		_, enter, opened := strings.Cut(enterScreen, "\x1b[?1049h")
+		leave, _, closed := strings.Cut(leaveScreen, "\x1b[?1049l")
+		if !opened || !closed || !strings.Contains(enter, mode.on) || !strings.Contains(leave, mode.off) {
+			t.Errorf("missing keyboard setup or reset for %q inside alternate screen", mode.on)
+		}
+	}
+}
 
 func TestDecodeKeys(t *testing.T) {
 	tests := []struct {
@@ -28,6 +49,14 @@ func TestDecodeKeys(t *testing.T) {
 		{"\x1b[1;3D", "alt+left", 6},
 		{"\x1b[1;2A", "shift+up", 6},
 		{"\x1b[Z", "shift+tab", 3},
+		{"\x1b[1;5Z", "ctrl+shift+tab", 6},
+		{"\x1b[9;5u", "ctrl+tab", 6},
+		{"\x1b[9;6u", "ctrl+shift+tab", 6},
+		{"\x1b[27;5;9~", "ctrl+tab", 9},
+		{"\x1b[27;6;9~", "ctrl+shift+tab", 9},
+		{"\x1b[27;5;99~", "ctrl+c", 10},
+		{"\x1b[27;3;49~", "alt+1", 10},
+		{"\x1b[27;2;13~", "shift+enter", 10},
 		{"\x1b[3~", "delete", 4},
 		{"\x1b[5;5~", "ctrl+pgup", 6},
 		{"\x1b[15~", "f5", 5},

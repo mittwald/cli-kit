@@ -1,0 +1,217 @@
+package tui
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func timelineTimes(minutes ...int) []time.Time {
+	day := time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC)
+	var times []time.Time
+	for _, m := range minutes {
+		times = append(times, day.Add(time.Duration(m)*time.Minute))
+	}
+	return times
+}
+
+func TestTimelineClosedDay(t *testing.T) {
+	original := timelineTimes(0, 60, 90, 120)
+	day := NewTimelineInput(original, time.Time{})
+	h := NewHeadless(New(day), 64, 16)
+	if work, rest := day.Totals(); work != 90*time.Minute || rest != 30*time.Minute {
+		t.Fatal(work, rest)
+	}
+	if strings.Contains(h.Screen(), "now") || strings.Contains(h.Screen(), "Missing") || !strings.Contains(h.Screen(), "10:00") {
+		t.Fatal(h.Screen())
+	}
+	var changes int
+	day.OnChange = func(v []time.Time) { changes++; v[0] = time.Time{} }
+	day.SetSelected(3)
+	h.Press("enter", "up")
+	if !day.Editing() || day.Value()[3].Minute() != 1 || original[3].Minute() != 0 {
+		t.Fatal(day.Value(), original)
+	}
+	h.Press("esc")
+	if day.Editing() || !slices.Equal(day.Value(), original) || changes != 2 {
+		t.Fatal(day.Value(), changes)
+	}
+	day.SetSelected(2)
+	h.Press("enter")
+	h.Paste("8:45..10:30")
+	h.Press("enter")
+	if !day.Editing() || day.Err() == nil || !slices.Equal(day.Value(), original) {
+		t.Fatal(day.Err(), day.Value())
+	}
+	h.Press("esc")
+	day.SetSelected(2)
+	day.SetTypeToEdit(true)
+	h.Paste("9:15..10:30")
+	h.Press("enter")
+	if day.Err() != nil || day.Editing() || !slices.Equal(day.Value(), timelineTimes(0, 60, 75, 150)) {
+		t.Fatal(day.Err(), day.Value(), h.Screen())
+	}
+	day.SetRanges(false).SetHorizontal(true)
+	h.Press("end")
+	if !strings.Contains(h.Screen(), "10:30  Out") || strings.Contains(h.Screen(), "Now") {
+		t.Fatal(h.Screen())
+	}
+}
+
+func TestTimelineOpenDay(t *testing.T) {
+	start := timelineTimes(0)[0]
+	day := NewTimelineInput([]time.Time{start}, start).SetHorizontal(true)
+	h := NewHeadless(New(day), 52, 10)
+	if day.Err() != nil || !strings.Contains(h.Screen(), "Running at 08:00") {
+		t.Fatal(day.Err(), h.Screen())
+	}
+	h.Press("enter", "up", "enter")
+	if day.Err() == nil || day.Value()[0] != start {
+		t.Fatal(day.Err(), day.Value())
+	}
+	h.Press("esc")
+	day.SetReference(start.Add(2*time.Hour + 30*time.Second))
+	if work, rest := day.Totals(); work != 2*time.Hour || rest != 0 {
+		t.Fatal(work, rest)
+	}
+	day.SetReference(time.Time{})
+	h.Press("enter", "up", "enter")
+	if work, _ := day.Totals(); work != 0 || day.Value()[0].Minute() != 1 || !strings.Contains(h.Screen(), "Missing out punch") {
+		t.Fatal(day.Value(), h.Screen())
+	}
+}
+
+func TestTimelineReplaceAndValidate(t *testing.T) {
+	start := timelineTimes(0)[0]
+	day := NewTimelineInput(nil, time.Time{})
+	h := NewHeadless(New(day), 64, 12)
+	if day.Selected() != -1 || !strings.Contains(h.Screen(), "No punches") {
+		t.Fatal(h.Screen())
+	}
+	for _, bad := range [][]time.Time{timelineTimes(60, 0), timelineTimes(0, 0), timelineTimes(0, 1500), {start.Add(time.Second)}} {
+		day.SetValue(bad)
+		if day.Err() == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	day.SetValue(timelineTimes(0, 60))
+	h.Press("enter", "down")
+	day.SetValue(timelineTimes(90, 120))
+	h.Press("esc")
+	if day.Err() != nil || day.Editing() || !slices.Equal(day.Value(), timelineTimes(90, 120)) {
+		t.Fatal(day.Err(), day.Value())
+	}
+	day.SetValue(timelineTimes(90))
+	day.SetReference(start)
+	if day.Err() == nil {
+		t.Fatal("accepted reference before last punch")
+	}
+	day.SetReference(start.Add(2 * time.Hour))
+	if day.Err() != nil {
+		t.Fatal(day.Err())
+	}
+}
+
+func TestTimelineNavigation(t *testing.T) {
+	times := timelineTimes(0, 30, 40, 60)
+	day := NewTimeline(times, time.Time{})
+	times[0] = time.Time{}
+	input := NewInput()
+	app := New(VBox(Grow(day), Fit(input)), WithMouse())
+	h := NewHeadless(app, 60, 18)
+	var chosen int
+	day.OnSelect = func(i int) { chosen = i }
+	h.Click(8, 6)
+	h.Press("space")
+	if chosen != 1 || day.Value()[0].IsZero() {
+		t.Fatal(chosen, day.Value())
+	}
+	h.Wheel(0, 0, 1)
+	if day.Selected() != 2 {
+		t.Fatal(day.Selected())
+	}
+	day.SetRanges(true)
+	h.Press("right", "tab")
+	if app.Focused() != input {
+		t.Fatal("cannot tab out of day", day.Selected())
+	}
+	h.Press("shift+tab")
+	day.SetHorizontal(true)
+	h.Resize(60, 18)
+	h.Click(3, 3)
+	if day.Selected() != 0 {
+		t.Fatal(day.Selected(), h.Screen())
+	}
+	day.SetDisabled(true)
+	if app.Focused() != input {
+		t.Fatal("disabled day retained focus")
+	}
+}
+
+func TestTimelineDense(t *testing.T) {
+	var punches []time.Time
+	for i := range 80 {
+		punches = append(punches, timelineTimes(i)[0])
+	}
+	day := NewTimeline(punches, time.Time{}).SetHorizontal(true)
+	h := NewHeadless(New(day), 21, 9)
+	for i := range punches {
+		day.SetSelected(i)
+		h.Resize(21, 9)
+		if !strings.Contains(h.Lines()[2+2*(i%2)], punches[i].Format("15:04")) {
+			t.Fatal(i, h.Screen())
+		}
+	}
+	for _, ranges := range []bool{false, true} {
+		day.SetRanges(ranges)
+		for _, w := range []int{8, 18, 20, 50} {
+			h.Resize(w, 1)
+			if !strings.Contains(h.Screen(), "09:19") {
+				t.Fatal(w, h.Screen())
+			}
+		}
+	}
+}
+
+func TestTimelineDaylightSaving(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	a := time.Date(2026, 3, 8, 1, 30, 0, 0, loc)
+	day := NewTimelineInput([]time.Time{a, a.Add(time.Hour)}, time.Time{})
+	h := NewHeadless(New(day), 64, 10)
+	if work, _ := day.Totals(); work != time.Hour || !strings.Contains(h.Screen(), "03:30") {
+		t.Fatal(work, h.Screen())
+	}
+	h.Press("enter")
+	h.Paste("02:30")
+	h.Press("enter")
+	if day.Err() == nil || day.Value()[0] != a {
+		t.Fatal(day.Err(), day.Value())
+	}
+	h.Press("esc", "enter", "up", "enter")
+	if day.Value()[0] != a.Add(time.Minute) {
+		t.Fatal(day.Value())
+	}
+}
+
+func TestTimelineRepeatedHourUndo(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	// The second 01:30, after clocks have moved back.
+	a := time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC).In(loc)
+	day := NewTimelineInput([]time.Time{a, a.Add(time.Hour)}, time.Time{})
+	h := NewHeadless(New(day), 64, 10)
+	h.Press("enter", "up")
+	if day.Value()[0] != a.Add(time.Minute) {
+		t.Fatal(day.Value())
+	}
+	h.Press("esc")
+	if day.Value()[0] != a {
+		t.Fatal(day.Value())
+	}
+}

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mittwald/cli-kit/term"
 	"github.com/mittwald/cli-kit/theme"
@@ -25,15 +26,23 @@ import (
 // what was typed shows after the cursor; → or End at the end of the text
 // takes it, ctrl+n and ctrl+p go through the others.
 type Input struct {
-	ed          *editor
-	placeholder string
-	secret      bool
-	disabled    bool
-	first       int
-	keymap      *Keymap
-	suggest     func(text string) []string
-	suggestions []string
-	pick        int
+	ed                   *editor
+	placeholder          string
+	secret               bool
+	disabled             bool
+	first                int
+	padding              int
+	keymap               *Keymap
+	suggest              func(text string) []string
+	suggestions          []string
+	pick                 int
+	app                  *App
+	hint                 string
+	presets              []string
+	width, arrow         int
+	popup                bool
+	readOnly, typeToEdit bool
+	original             *editor
 
 	// OnChange is called with the text after every change.
 	OnChange func(text string)
@@ -47,12 +56,22 @@ type Input struct {
 // NewInput returns an empty text field.
 func NewInput() *Input {
 	in := &Input{ed: newEditor(false), keymap: NewKeymap()}
-	in.keymap.Bind("submit", func() { in.OnSubmit(in.Value()) }, "enter").
-		When(func() bool { return in.OnSubmit != nil }).Hide()
+	k := in.keymap
+	k.Bind("presets", in.Open, "f2", "alt+down", "shift+down", "ctrl+down").When(in.hasPresets).InGroup("Input")
+	k.Bind("presets", in.Open, "space").When(func() bool { return in.ReadOnly() && in.hasPresets() }).Hide()
+	k.Bind("edit", in.unlock, "enter").When(in.ReadOnly).InGroup("Input")
+	k.Bind("edit", in.unlock, "e", "i").When(func() bool { return in.ReadOnly() && !in.typeToEdit }).Hide()
+	k.Bind("edit", in.unlock, "f2").When(func() bool { return in.ReadOnly() && !in.hasPresets() }).Hide()
+	moves := func() bool { return in.ReadOnly() && in.app != nil }
+	k.Bind("previous field", func() { in.app.FocusNext(-1) }, "left", "up").When(moves).Hide()
+	k.Bind("next field", func() { in.app.FocusNext(1) }, "right", "down").When(moves).Hide()
+	k.Bind("revert", in.revert, "esc").When(in.Editing).InGroup("Input")
+	k.Bind("save", in.submit, "enter").When(in.Editing).InGroup("Input")
+	k.Bind("submit", in.submit, "enter").When(func() bool { return !in.readOnly && in.OnSubmit != nil }).Hide()
 	in.keymap.Bind("next suggestion", func() { in.cycle(1) }, "ctrl+n").
-		When(func() bool { return len(in.suggestions) > 1 }).InGroup("Text")
+		When(in.canCycle).InGroup("Text")
 	in.keymap.Bind("previous suggestion", func() { in.cycle(-1) }, "ctrl+p").
-		When(func() bool { return len(in.suggestions) > 1 }).Hide().InGroup("Text")
+		When(in.canCycle).Hide().InGroup("Text")
 	return in
 }
 
@@ -65,8 +84,70 @@ func (in *Input) Value() string { return in.ed.String() }
 // SetValue replaces the text and puts the cursor at its end. OnChange is
 // not called.
 func (in *Input) SetValue(s string) {
+	in.original, in.first = nil, 0
 	in.ed.set(oneLine(s))
 	in.check()
+}
+
+// SetHint shows muted text under the field unless a validation error takes its place.
+func (in *Input) SetHint(text string) *Input { in.hint = oneLine(text); return in }
+
+// SetReadOnly locks the field until Enter, e, i or F2 starts editing.
+// Enter saves and Esc restores the old value. Moving focus saves valid
+// edits and discards invalid ones.
+func (in *Input) SetReadOnly(on bool) *Input {
+	if in.readOnly != on {
+		in.readOnly, in.original = on, nil
+	}
+	return in
+}
+
+// SetTypeToEdit lets typing or pasting replace a locked value. With this
+// enabled, e and i start text like any other letter. Enter keeps the value.
+func (in *Input) SetTypeToEdit(on bool) *Input { in.typeToEdit = on; return in }
+
+// ReadOnly reports whether the field is currently locked.
+func (in *Input) ReadOnly() bool { return in.readOnly && in.original == nil }
+
+// Editing reports whether a normally locked field has an edit in progress.
+func (in *Input) Editing() bool { return in.original != nil }
+
+func (in *Input) unlock() {
+	if in.ReadOnly() {
+		// Isolate undo and redo from previous and canceled sessions.
+		in.original = in.ed
+		in.ed = newEditor(false)
+		in.ed.limit = in.original.limit
+		in.ed.restore(in.original.snapshot())
+	}
+}
+
+func (in *Input) revert() {
+	changed := in.Value() != in.original.String()
+	in.original.limit = in.ed.limit
+	in.ed, in.original, in.first = in.original, nil, 0
+	in.refresh()
+	if changed && in.OnChange != nil {
+		in.OnChange(in.Value())
+	}
+}
+
+func (in *Input) submit() {
+	if in.Editing() && in.Err() != nil {
+		return
+	}
+	in.original = nil
+	if in.OnSubmit != nil {
+		in.OnSubmit(in.Value())
+	}
+}
+
+func (in *Input) leaveFocus(Focusable) {
+	if in.Editing() && in.Err() != nil {
+		in.revert()
+		return
+	}
+	in.original = nil
 }
 
 // SetPlaceholder sets the text shown, muted, while the field is empty.
@@ -99,8 +180,8 @@ func (in *Input) Err() error {
 // CanFocus reports whether the field is enabled.
 func (in *Input) CanFocus() bool { return !in.disabled }
 
-// TakesText reports that the field takes typed characters.
-func (in *Input) TakesText() bool { return true }
+// TakesText reports whether typing edits the field.
+func (in *Input) TakesText() bool { return !in.ReadOnly() || in.typeToEdit }
 
 func (in *Input) check() {
 	in.refresh()
@@ -140,6 +221,8 @@ func completes(s, v string) (string, bool) {
 	return "", false
 }
 
+func (in *Input) canCycle() bool { return !in.ReadOnly() && len(in.suggestions) > 1 }
+
 func (in *Input) cycle(delta int) {
 	n := len(in.suggestions)
 	in.pick = ((in.pick+delta)%n + n) % n
@@ -147,7 +230,7 @@ func (in *Input) cycle(delta int) {
 
 // ghost is the rest of the suggestion shown after the text.
 func (in *Input) ghost() string {
-	if len(in.suggestions) == 0 || in.ed.col != len(in.ed.lines[0]) {
+	if in.ReadOnly() || len(in.suggestions) == 0 || in.ed.col != len(in.ed.lines[0]) {
 		return ""
 	}
 	return in.suggestions[in.pick]
@@ -155,6 +238,13 @@ func (in *Input) ghost() string {
 
 // HandleKey edits the text.
 func (in *Input) HandleKey(k Key) bool {
+	if in.ReadOnly() {
+		if !in.typeToEdit || !k.Printable() || k.Rune == ' ' && in.hasPresets() {
+			return false
+		}
+		in.replace(string(k.Rune))
+		return true
+	}
 	if g := in.ghost(); g != "" && (k.Code == KeyRight || k.Code == KeyEnd) && k.Mod == 0 {
 		in.ed.remember("")
 		in.ed.insertText(g)
@@ -170,6 +260,12 @@ func (in *Input) HandleKey(k Key) bool {
 
 // HandlePaste inserts pasted text, its line breaks as spaces.
 func (in *Input) HandlePaste(text string) bool {
+	if in.ReadOnly() {
+		if in.typeToEdit && text != "" {
+			in.replace(text)
+		}
+		return true
+	}
 	in.ed.remember("")
 	if in.ed.insertText(text) {
 		in.changed()
@@ -177,33 +273,65 @@ func (in *Input) HandlePaste(text string) bool {
 	return true
 }
 
+func (in *Input) replace(text string) {
+	in.unlock()
+	in.ed.remember("")
+	in.ed.deleteRange(0, len(in.ed.lines[0]))
+	in.ed.insertText(text)
+	in.first = 0
+	in.changed()
+}
+
 // HandleMouse puts the cursor where the field was clicked.
 func (in *Input) HandleMouse(m Mouse) bool {
-	if m.Button != MouseLeft || m.Action != MousePress {
+	if in.disabled || m.Button != MouseLeft || m.Action != MousePress || m.Y != 0 {
 		return false
+	}
+	if in.arrow > 0 && m.X >= in.arrow {
+		in.Open()
+		return true
+	}
+	if in.ReadOnly() {
+		return true
 	}
 	line := in.ed.lines[0]
 	in.first = min(in.first, len(line))
+	x := max(0, m.X-in.padding)
 	// Typing after a click is an edit of its own for undo.
 	in.ed.lastGroup = ""
 	if in.secret {
 		// Every character shows as one bullet.
-		in.ed.col = in.first + min(max(m.X, 0), len(line)-in.first)
+		in.ed.col = in.first + min(x, len(line)-in.first)
 		return true
 	}
-	in.ed.col = colAt(line[in.first:], m.X) + in.first
+	in.ed.col = colAt(line[in.first:], x) + in.first
 	return true
 }
 
-// Draw draws the field across its width.
+// Draw pads both ends of the field by one cell when space permits.
 func (in *Input) Draw(c Canvas) {
+	in.app, in.width, in.arrow = c.App(), c.Width(), 0
 	th := c.Theme()
 	focused := c.Focused(in)
 	style := th.Field
-	if focused {
+	if focused || in.popup {
 		style = th.FieldFocused
 	}
 	c.FillRow(0, 0, style)
+	if !in.popup && in.hint != "" && c.Height() > 1 && in.Err() == nil {
+		c.Line(0, 1, TruncateLine(Text(in.hint, th.Muted), c.Width()))
+	}
+	if in.hasPresets() && c.Width() >= 7 {
+		in.arrow = c.Width() - 3
+		c.Text(in.arrow, 0, " ▾ ", style)
+		c = c.Sub(0, 0, in.arrow, 1)
+	}
+	focused = focused && !in.ReadOnly()
+	in.padding = 0
+	if c.Width() >= 4 { // Leave room for a character and the cursor.
+		in.padding = 1
+		c = c.Sub(1, 0, c.Width()-2, 1)
+	}
 	line := in.ed.lines[0]
 	in.first = min(in.first, len(line))
 	if len(line) == 0 && in.placeholder != "" {
@@ -221,10 +349,11 @@ func (in *Input) Draw(c Canvas) {
 		}
 	}
 	// Scroll so the cursor stays in view, with a cell for it at the end.
-	room := max(c.Width()-1, 1)
+	room := max(c.Width()-1, 0)
 	col := in.ed.col
-	if col < in.first {
-		in.first = col
+	in.first = min(in.first, col)
+	if in.first > 0 && len(shown) <= room && colWidth(shown, len(shown)) <= room {
+		in.first = 0
 	}
 	// The width before the cursor is measured once and shrinks with every
 	// cluster scrolled out, so a long value does not take quadratic time.
@@ -246,5 +375,63 @@ func (in *Input) Draw(c Canvas) {
 	}
 }
 
-// Size is the width it is given and one line.
-func (in *Input) Size(width, _ int) (int, int) { return width, 1 }
+func (in *Input) inputRows(_, _ int) int { return 1 }
+
+// PreferredWidth includes space for the text, padding, caret and preset arrow.
+func (in *Input) PreferredWidth() int {
+	width := textWidth(in.placeholder)
+	if !in.secret {
+		width = max(width, textWidth(in.Value())+1)
+	}
+	if in.hasPresets() {
+		width += 3
+	}
+	return width + 2
+}
+
+// Size allows one extra row for a hint when there is no validation error.
+func (in *Input) Size(width, height int) (int, int) {
+	if height > 1 && in.hint != "" && in.Err() == nil {
+		return width, 2
+	}
+	return width, 1
+}
+
+// SetPresets adds an optional dropdown of suggested values. Pass no
+// arguments to clear it. Secret fields never show presets.
+func (in *Input) SetPresets(values ...string) *Input {
+	in.presets = make([]string, len(values))
+	for i, value := range values {
+		in.presets[i] = oneLine(value)
+	}
+	return in
+}
+
+func (in *Input) hasPresets() bool { return !in.secret && len(in.presets) != 0 }
+
+// Open shows the preset dropdown. Browsing leaves the text untouched.
+func (in *Input) Open() {
+	if in.app == nil || in.disabled || in.popup || !in.hasPresets() {
+		return
+	}
+	items := make([]MenuItem, len(in.presets))
+	selected, current := -1, in.Value()
+	for i, value := range in.presets {
+		disabled := in.ed.limit > 0 && utf8.RuneCountInString(value) > in.ed.limit ||
+			in.Validate != nil && in.Validate(value) != nil
+		items[i] = MenuItem{Label: value, Disabled: disabled, Action: func() { in.replace(value) }}
+		if !disabled && value == current {
+			selected = i
+		}
+	}
+	m := in.app.newPresetMenu(items, in.width, selected)
+	locked := in.ReadOnly()
+	in.unlock()
+	in.popup = true
+	in.app.Push(m, LayerOptions{Anchor: in, OnClose: func() {
+		in.popup = false
+		if locked {
+			in.original = nil
+		}
+	}})
+}

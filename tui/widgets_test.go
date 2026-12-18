@@ -186,7 +186,7 @@ func TestInputEditsAndSubmits(t *testing.T) {
 	if submitted != "hllo there" {
 		t.Errorf("submitted = %q", submitted)
 	}
-	if x, y := h.Cursor(); x != 1 || y != 0 {
+	if x, y := h.Cursor(); x != 2 || y != 0 {
 		t.Errorf("cursor at %d,%d", x, y)
 	}
 	h.Paste("a\nb")
@@ -200,7 +200,7 @@ func TestInputScrollsAndSuggests(t *testing.T) {
 	in.SetSuggest(func(string) []string { return []string{"kubernetes", "kubectl"} })
 	h := NewHeadless(New(in), 8, 1)
 	h.Type("kub")
-	if got := h.Lines()[0]; got != "kubernet" {
+	if got := h.Lines()[0]; got != " kubern" {
 		t.Errorf("ghost = %q", got)
 	}
 	h.Press("ctrl+n", "end")
@@ -209,8 +209,36 @@ func TestInputScrollsAndSuggests(t *testing.T) {
 	}
 	in.SetValue("a long value here")
 	h.Press("end")
-	if got := h.Lines()[0]; got != "ue here" {
+	if got := h.Lines()[0]; got != "  here" {
 		t.Errorf("scrolled = %q", got)
+	}
+	h.Resize(24, 1)
+	if got := h.Lines()[0]; got != " a long value here" {
+		t.Errorf("expanded = %q", got)
+	}
+}
+
+func TestInputPadding(t *testing.T) {
+	in := NewInput().SetPlaceholder("Project")
+	h := NewHeadless(New(in, WithMouse()), 7, 1)
+	if x, _ := h.Cursor(); x != 1 || h.Screen() != " Proje" {
+		t.Fatalf("placeholder %q, cursor %d", h.Screen(), x)
+	}
+	h.Type("界a")
+	h.Click(3, 0)
+	h.Type("X")
+	if in.Value() != "界Xa" || h.Screen() != " 界Xa" {
+		t.Fatalf("click in padded field: %q", h.Screen())
+	}
+	h.Click(0, 0)
+	if x, _ := h.Cursor(); x != 1 {
+		t.Errorf("cursor after clicking left padding = %d", x)
+	}
+	h.Resize(2, 1)
+	h.Click(0, 0)
+	h.Type("b")
+	if x, _ := h.Cursor(); x != 1 || in.Value() != "b界Xa" {
+		t.Errorf("narrow field %q, cursor %d", in.Value(), x)
 	}
 }
 
@@ -819,7 +847,7 @@ func TestSecretClickCountsBullets(t *testing.T) {
 	in := NewInput().SetSecret(true)
 	in.SetValue("界界abc")
 	h := NewHeadless(New(in, WithMouse()), 20, 1)
-	h.Click(3, 0)
+	h.Click(4, 0)
 	h.Type("X")
 	if in.Value() != "界界aXbc" {
 		t.Errorf("value = %q", in.Value())

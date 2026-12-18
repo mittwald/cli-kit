@@ -1,0 +1,121 @@
+package tui
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestTabsRestoreFocus(t *testing.T) {
+	outside, first, second := NewInput(), NewInput(), NewInput()
+	tabs := NewTabs()
+	tabs.AddTab("edit", "Edit", NewForm().Add("A", first).Add("B", second))
+	tabs.AddTab("review", "Review", NewLabel("Preview", ""))
+	var changes []string
+	tabs.OnChange = func(name string) { changes = append(changes, name) }
+	app := New(VBox(Fit(outside), Grow(NewPanel("Entry", tabs))))
+	h := NewHeadless(app, 40, 10)
+	h.Press("tab", "tab", "tab")
+	h.Type("[draft]")
+	h.Press("ctrl+left")
+	if app.Focused() != second || second.Value() != "[draft]" {
+		t.Fatal("tab shortcuts interfered with text editing")
+	}
+	h.Feed("\x1b[6;5~") // Ctrl-PageDown
+	wantContains(t, h, "Preview")
+	if app.Focused() != tabs || strings.Contains(h.Screen(), "[draft]") {
+		t.Fatal(h.Screen())
+	}
+	h.Press("ctrl+pgup")
+	if app.Focused() != second || !slices.Equal(changes, []string{"review", "edit"}) {
+		t.Fatalf("focus %T, changes %v", app.Focused(), changes)
+	}
+	h.Press("alt+2")
+	second.SetDisabled(true)
+	h.Press("]")
+	if app.Focused() != first {
+		t.Fatal("restored a disabled field")
+	}
+	app.Focus(outside)
+	tabs.Show("review")
+	h.Draw()
+	if app.Focused() != outside {
+		t.Fatal("programmatic change took focus from outside")
+	}
+	h.Click(3, 2)
+	if app.Focused() != first {
+		t.Fatal("click did not activate the form")
+	}
+}
+
+func TestTabsBarFocus(t *testing.T) {
+	first, second, other := NewInput(), NewInput(), NewInput()
+	tabs := NewTabs()
+	tabs.AddTab("a", "One", NewForm().Add("A", first).Add("B", second))
+	tabs.AddTab("b", "Two", other)
+	app := New(tabs)
+	h := NewHeadless(app, 40, 6)
+	check := func(name string, focus Focusable) {
+		t.Helper()
+		if tabs.Current() != name || app.Focused() != focus {
+			t.Fatalf("page %q, focus %p, want %q, %p", tabs.Current(), app.Focused(), name, focus)
+		}
+	}
+	check("a", tabs)
+	bar := h.ANSILines(true)[0]
+	h.Press("tab")
+	check("a", first)
+	if h.ANSILines(true)[0] == bar {
+		t.Fatal("focused bar has no visual distinction")
+	}
+	h.Press("shift+tab")
+	check("a", tabs)
+	h.Press("tab", "tab", "tab")
+	check("a", tabs)
+	h.Press("right")
+	check("b", tabs)
+	h.Press("left", "enter")
+	check("a", second)
+	h.Press("left")
+	check("a", second)
+	h.Feed("\x1b[9;5u")
+	check("b", other)
+	h.Feed("\x1b[27;6;9~")
+	check("a", second)
+}
+
+func TestTabsMouseAndOverflow(t *testing.T) {
+	tabs := NewTabs()
+	tabs.AddTab("first", "日本", NewLabel("one", ""))
+	tabs.AddTab("second", "Two", NewLabel("two", ""))
+	tabs.AddTab("third", "A longer title", NewLabel("three", ""))
+	h := NewHeadless(New(tabs, WithMouse()), 40, 4)
+	h.Click(8, 0)
+	wantContains(t, h, "two")
+	h.Wheel(2, 1, 1)
+	if tabs.Current() != "second" {
+		t.Fatal("scrolling content changed the page")
+	}
+	h.Resize(12, 4)
+	wantContains(t, h, "‹", "Two", "›")
+	h.Click(11, 0)
+	wantContains(t, h, "A longe…", "three")
+	h.Click(0, 0)
+	wantContains(t, h, "two")
+	h.Wheel(1, 0, -1)
+	wantContains(t, h, "日本", "one")
+	h.Resize(40, 4)
+	wantContains(t, h, "日本   Two   A longer title")
+}
+
+func TestTabsFitActivePage(t *testing.T) {
+	tabs := NewTabs()
+	tabs.AddTab("a", "One", NewLabel("first", ""))
+	tabs.AddTab("b", "Two", NewLabel("second\nmore", ""))
+	if w, h := tabs.Size(30, 8); w != 11 || h != 2 {
+		t.Fatalf("size %d × %d", w, h)
+	}
+	h := NewHeadless(New(VBox(Fit(tabs), Fit(NewLabel("below", "")))), 30, 8)
+	h.Press("alt+2")
+	wantContains(t, h, "second\nmore\nbelow")
+}
