@@ -1,0 +1,106 @@
+package pick
+
+import (
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+)
+
+func driveWidget(t *testing.T, p *widgetPrompt, keys string) {
+	t.Helper()
+	p.init(painter{theme: th, color: true})
+	input := &scriptedInput{chunks: [][]byte{[]byte(keys + "next\r")}}
+	if err := drive(p, &renderer{w: io.Discard}, fixedSize(80, 16), 0, input); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := input.read(); string(left) != "next\r" {
+		t.Fatalf("lost typeahead: %q", left)
+	}
+}
+
+func TestInlineTextArea(t *testing.T) {
+	for _, save := range []string{"\x13", "\x1bOQ"} {
+		p, field := newTextAreaPrompt(TextAreaOptions{Value: "Hello", Rows: 3})
+		driveWidget(t, p, "\r世界"+save)
+		if got := field.Value(); got != "Hello\n世界" {
+			t.Fatalf("multiline text %q", got)
+		}
+	}
+}
+
+func TestInlineCalendar(t *testing.T) {
+	day := time.Date(2028, 2, 28, 12, 0, 0, 0, time.UTC)
+	p, cal := newCalendarPrompt(CalendarOptions{Reference: day, View: CalendarTwoMonths}, false)
+	driveWidget(t, p, "\x1bOR\x1b[C\r")
+	if cal.Value().Day() != 29 || cal.View() != CalendarMonth {
+		t.Fatal(cal.Value(), cal.View())
+	}
+	p, cal = newCalendarPrompt(CalendarOptions{Reference: day}, true)
+	driveWidget(t, p, " \x1b[D\x1b[D\r")
+	a, b := cal.Range()
+	if a.Day() != 26 || b.Day() != 28 {
+		t.Fatal(a, b)
+	}
+}
+
+func TestInlineActions(t *testing.T) {
+	p, group := newRadioPrompt(RadioOptions{Options: []string{"a", "b", "c"}})
+	driveWidget(t, p, "\x1b[B\r")
+	if group.Selected() != 1 {
+		t.Fatal(group.Value())
+	}
+	p, group = newRadioPrompt(RadioOptions{Options: []string{"a", "b", "c"}, Horizontal: true, Initial: 2})
+	driveWidget(t, p, "\x1b[D ")
+	if group.Selected() != 1 {
+		t.Fatal(group.Value())
+	}
+	p, row := newButtonsPrompt(ButtonsOptions{Labels: []string{"One", "Two", "Three"}})
+	driveWidget(t, p, "\t\x1b[C\r")
+	if row.index != 2 {
+		t.Fatal(row.index)
+	}
+	for keys, index := range map[string]int{"\r": 1, "Y": 0, "n": 1, "\x1b[D\r": 0} {
+		p, row = newConfirmPrompt(ConfirmOptions{})
+		driveWidget(t, p, keys)
+		if row.index != index {
+			t.Fatal(keys, row.index)
+		}
+	}
+	if _, err := Buttons(nil, nil, ButtonsOptions{}); !errors.Is(err, ErrNoItems) {
+		t.Fatal(err)
+	}
+	if _, err := Radio(nil, nil, RadioOptions{}); !errors.Is(err, ErrNoItems) {
+		t.Fatal(err)
+	}
+}
+
+func TestWidgetPromptFitting(t *testing.T) {
+	text, _ := newTextAreaPrompt(TextAreaOptions{Prompt: "Notes", Value: "one\ntwo"})
+	cal, _ := newCalendarPrompt(CalendarOptions{Prompt: "When", View: CalendarTwoMonths}, false)
+	choices, _ := newRadioPrompt(RadioOptions{Prompt: "Select", Options: []string{"One", "Two", "Three"}})
+	buttons, _ := newButtonsPrompt(ButtonsOptions{Prompt: "Action", Labels: []string{"One", "Two", "Three"}, Initial: 2})
+	for _, p := range []*widgetPrompt{text, cal, choices, buttons} {
+		p.init(painter{theme: th})
+		for w := 1; w < 80; w++ {
+			p.resize(0, 1+w%12)
+			lines := p.render(w)
+			if len(lines) > p.height {
+				t.Fatal(lines)
+			}
+			for _, line := range lines {
+				if width(line) > w {
+					t.Fatalf("%d: %q", w, line)
+				}
+			}
+		}
+		if p.apply(key{kind: keyBack}) != actionBack || p.apply(key{kind: keyInterrupt}) != actionInterrupt {
+			t.Fatal("cancellation lost")
+		}
+	}
+	buttons.resize(0, 1)
+	if line := buttons.render(10)[0]; !strings.Contains(line, "Three") {
+		t.Fatal(line)
+	}
+}

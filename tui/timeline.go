@@ -1,0 +1,400 @@
+package tui
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// Timeline shows one day's alternating in and out punches. Gaps between
+// periods are breaks. An odd final punch is running if a reference clock
+// is supplied, otherwise its end is missing.
+type Timeline struct {
+	punches, original                        []time.Time
+	reference                                time.Time
+	horizontal, ranges, disabled, typeToEdit bool
+	selected                                 int
+	app                                      *App
+	keys                                     *Keymap
+	fields                                   []Widget
+	endpoints                                []*DateTimeInput
+	configErr                                error
+
+	stamps, durations []timelineLabel
+	work, rest        timelineLabel
+	lastEdit          time.Time
+	hits              []timelineHit
+
+	// OnChange receives a copy after each valid edit, including an undo.
+	OnChange func([]time.Time)
+	// OnSelect receives the index of the punch chosen with Enter or Space.
+	OnSelect func(int)
+}
+
+// NewTimeline creates a read-only punch browser. Punches must be ordered
+// whole minutes on one day, in the same location. A zero reference leaves
+// an unmatched start uncounted. The reference is never itself a punch.
+func NewTimeline(punches []time.Time, reference time.Time) *Timeline {
+	s := &Timeline{keys: NewKeymap(), reference: reference.Truncate(time.Minute)}
+	browse := s.CanFocus
+	s.keys.Bind("prev", func() { s.SetSelected(s.selected - 1) }, "up", "left").When(browse).InGroup("Timeline")
+	s.keys.Bind("next", func() { s.SetSelected(s.selected + 1) }, "down", "right").When(browse).InGroup("Timeline")
+	s.keys.Bind("first", func() { s.SetSelected(0) }, "home").When(browse).Hide()
+	s.keys.Bind("last", func() { s.SetSelected(len(s.punches) - 1) }, "end").When(browse).Hide()
+	s.keys.Bind("choose", func() { s.OnSelect(s.selected) }, "enter", "space").When(func() bool { return browse() && s.OnSelect != nil }).InGroup("Timeline")
+	s.SetValue(punches)
+	return s
+}
+
+// NewTimelineInput creates a timeline of editable periods. Each period
+// starts locked. Enter edits or saves, and Esc restores both endpoints.
+func NewTimelineInput(punches []time.Time, reference time.Time) *Timeline {
+	return NewTimeline(punches, reference).SetRanges(true)
+}
+
+// SetValue replaces all punches without calling OnChange. Check Err for
+// invalid input. An empty slice displays an empty day.
+func (s *Timeline) SetValue(punches []time.Time) {
+	focused := s.hasFocus()
+	s.selected = min(max(0, s.Selected()), max(0, len(punches)-1))
+	// A detached endpoint must not commit an older edit into the new day.
+	for _, d := range s.endpoints {
+		d.session.active = false
+	}
+	s.punches = slices.Clone(punches)
+	s.fields, s.endpoints, s.original = nil, nil, nil
+	s.stamps = make([]timelineLabel, len(punches))
+	s.durations = make([]timelineLabel, len(punches))
+	s.lastEdit = time.Time{}
+	s.work, s.rest = timelineLabel{}, timelineLabel{}
+	s.configErr = s.checkDay()
+	if s.configErr == nil && len(punches) > 0 {
+		if s.ranges {
+			s.makeFields()
+		}
+		s.updateLabels(time.Time{})
+	}
+	if focused {
+		s.focusSelected()
+	}
+}
+
+// Value returns a copy of the last valid punch times, including valid
+// edits in progress. Check Err before accepting them.
+func (s *Timeline) Value() []time.Time { return slices.Clone(s.punches) }
+
+func (s *Timeline) checkDay() error {
+	for i, t := range s.punches {
+		if t.Second() != 0 || t.Nanosecond() != 0 {
+			return fmt.Errorf("punch %d: use whole minutes", i+1)
+		}
+		if t.Location() != s.punches[0].Location() || !civilDay(t).Equal(civilDay(s.punches[0])) {
+			return errors.New("punches must share a day and location")
+		}
+		if i > 0 && !timelineBefore(s.punches[i-1], t) {
+			return fmt.Errorf("punch %d must follow %s", i+1, timelineClock(s.punches[i-1]))
+		}
+	}
+	if s.running() {
+		last := s.punches[len(s.punches)-1]
+		now := s.reference.In(last.Location())
+		if !civilDay(last).Equal(civilDay(now)) || now.Before(last) || timelineMinutes(now) < timelineMinutes(last) {
+			return errors.New("reference must be on the same day at or after the last punch")
+		}
+		s.reference = now
+	}
+	return nil
+}
+
+func timelineMinutes(t time.Time) int { return t.Hour()*60 + t.Minute() }
+func timelineBefore(a, b time.Time) bool {
+	return a.Before(b) && timelineMinutes(a) < timelineMinutes(b)
+}
+func (s *Timeline) running() bool { return len(s.punches)%2 == 1 && !s.reference.IsZero() }
+func (s *Timeline) missing() bool { return len(s.punches)%2 == 1 && s.reference.IsZero() }
+
+// SetReference updates the provisional end of a running interval. A zero
+// time marks a missing end. Seconds are discarded.
+func (s *Timeline) SetReference(ref time.Time) *Timeline {
+	s.reference = ref.Truncate(time.Minute)
+	if s.configErr != nil || s.checkDay() != nil {
+		s.SetValue(s.punches)
+		return s
+	}
+	for _, d := range s.endpoints {
+		d.ref = s.clock()
+	}
+	s.updateLabels(time.Time{})
+	return s
+}
+
+func (s *Timeline) clock() time.Time {
+	if !s.reference.IsZero() {
+		return s.reference
+	}
+	return s.punches[len(s.punches)-1]
+}
+
+// Err reports invalid punch data or an invalid field being edited.
+func (s *Timeline) Err() error {
+	if s.configErr != nil {
+		return s.configErr
+	}
+	for _, d := range s.endpoints {
+		if !d.ReadOnly() {
+			if d.span != nil {
+				return d.span.Err()
+			}
+			return d.Err()
+		}
+	}
+	return nil
+}
+
+// SetHorizontal shows an elapsed-time strip when space permits.
+func (s *Timeline) SetHorizontal(on bool) *Timeline { s.horizontal = on; return s }
+
+// Horizontal reports whether the elapsed-time strip was requested.
+func (s *Timeline) Horizontal() bool { return s.horizontal }
+
+// SetRanges switches between the punch browser and editable periods.
+func (s *Timeline) SetRanges(on bool) *Timeline {
+	if s.ranges != on {
+		focused := s.hasFocus()
+		s.selected = max(0, s.Selected())
+		s.ranges = on
+		if on && len(s.fields) == 0 && len(s.punches) > 0 && s.configErr == nil {
+			s.makeFields()
+		}
+		if focused {
+			s.focusSelected()
+		}
+	}
+	return s
+}
+
+// Ranges reports whether the editable periods are shown.
+func (s *Timeline) Ranges() bool { return s.ranges }
+
+// SetTypeToEdit lets typing or pasting start an edit of a locked time.
+func (s *Timeline) SetTypeToEdit(on bool) *Timeline {
+	s.typeToEdit = on
+	for _, d := range s.endpoints {
+		d.SetTypeToEdit(on)
+	}
+	return s
+}
+
+// SetDisabled removes the timeline and its fields from the focus order.
+func (s *Timeline) SetDisabled(on bool) *Timeline {
+	s.disabled = on
+	for _, d := range s.endpoints {
+		d.SetDisabled(on)
+	}
+	return s
+}
+
+// Attach connects focus navigation to the containing application.
+func (s *Timeline) Attach(app *App) {
+	if s.app != app {
+		s.app = app
+		for _, d := range s.endpoints {
+			d.app = app
+		}
+	}
+}
+
+// Children returns the visible range fields.
+func (s *Timeline) Children() []Widget {
+	if s.ranges {
+		return s.fields
+	}
+	return nil
+}
+
+// CanFocus lets the browser take focus. The range editor focuses its fields.
+func (s *Timeline) CanFocus() bool {
+	return !s.disabled && !s.ranges && s.configErr == nil && len(s.punches) > 0
+}
+
+// Keymap returns the browser shortcuts.
+func (s *Timeline) Keymap() *Keymap { return s.keys }
+
+// HandleKey leaves navigation to the keymap.
+func (*Timeline) HandleKey(Key) bool { return false }
+
+func (s *Timeline) hasFocus() bool {
+	return s.app != nil && pathTo(s, s.app.top().focus) != nil && pathTo(s.app.top().w, s) != nil
+}
+
+// Selected returns the focused punch index or -1 on an empty day.
+func (s *Timeline) Selected() int {
+	if len(s.punches) == 0 {
+		return -1
+	}
+	if s.ranges && s.app != nil {
+		for i, field := range s.endpoints {
+			if field == s.app.top().focus {
+				return i
+			}
+		}
+	}
+	return s.selected
+}
+
+// SetSelected moves to a punch, clamped to the available indexes.
+func (s *Timeline) SetSelected(i int) {
+	s.selected = min(max(i, 0), max(0, len(s.punches)-1))
+	if s.app != nil && s.app.Focused() != nil && s.hasFocus() {
+		s.focusSelected()
+	}
+}
+
+func (s *Timeline) focusSelected() {
+	if s.disabled || s.configErr != nil || len(s.punches) == 0 {
+		return
+	}
+	if s.ranges {
+		s.app.Focus(s.endpoints[s.selected])
+	} else {
+		s.app.Focus(s)
+	}
+}
+
+// Editing reports whether a time range or unmatched start is unlocked.
+func (s *Timeline) Editing() bool {
+	for _, d := range s.endpoints {
+		if !d.ReadOnly() {
+			return true
+		}
+	}
+	return false
+}
+
+// Resolve edits in the original date and location. Preserve the exact
+// instant of an unchanged punch during a repeated hour.
+func (s *Timeline) resolve(i int, clock time.Time) (time.Time, error) {
+	if clock.Second() != 0 {
+		return time.Time{}, errors.New("use whole minutes")
+	}
+	base := s.original[i]
+	// Prefer the original UTC offset when a clock occurs twice. Resolve
+	// against a stable base so undo restores the same instant, too.
+	delta := timelineMinutes(clock) - timelineMinutes(base)
+	if delta == 0 {
+		return base, nil
+	}
+	candidate := base.Add(time.Duration(delta) * time.Minute)
+	if civilDay(candidate).Equal(civilDay(base)) && timelineMinutes(candidate) == timelineMinutes(clock) {
+		return candidate, nil
+	}
+	return combineDay(base, clock, base.Location())
+}
+
+func (s *Timeline) validate(i int, clocks ...time.Time) error {
+	a, err := s.resolve(i, clocks[0])
+	if err != nil {
+		return err
+	}
+	if i > 0 && !timelineBefore(s.punches[i-1], a) {
+		return fmt.Errorf("start after %s", timelineClock(s.punches[i-1]))
+	}
+	if len(clocks) == 1 {
+		if s.running() && (a.After(s.reference) || timelineMinutes(a) > timelineMinutes(s.reference)) {
+			return fmt.Errorf("start no later than %s", timelineClock(s.reference))
+		}
+		return nil
+	}
+	b, err := s.resolve(i+1, clocks[1])
+	if err != nil {
+		return err
+	}
+	if !timelineBefore(a, b) {
+		return errors.New("end must follow start")
+	}
+	if i+2 < len(s.punches) && !timelineBefore(b, s.punches[i+2]) {
+		return fmt.Errorf("end before %s", timelineClock(s.punches[i+2]))
+	}
+	return nil
+}
+
+func (s *Timeline) makeFields() {
+	s.original = slices.Clone(s.punches)
+	for i := 0; i < len(s.punches); i += 2 {
+		if i+1 == len(s.punches) {
+			start := NewDateTimeInput(TimeOnly, s.clock()).SetReadOnly(true)
+			start.SetValue(s.punches[i])
+			start.Validate = func(t time.Time) error { return s.validate(i, t) }
+			start.OnChange = func(t time.Time) { s.edit(i, t) }
+			s.fields = append(s.fields, start)
+			s.endpoints = append(s.endpoints, start)
+			break
+		}
+		pair := NewDateTimeRangeInput(TimeOnly, s.clock()).SetReadOnly(true)
+		pair.SetValue(s.punches[i], s.punches[i+1])
+		pair.Validate = func(a, b time.Time) error { return s.validate(i, a, b) }
+		pair.OnChange = func(a, b time.Time) { s.edit(i, a, b) }
+		s.fields = append(s.fields, pair)
+		s.endpoints = append(s.endpoints, pair.start, pair.end)
+	}
+	for _, d := range s.endpoints {
+		d.app = s.app
+		d.SetDisabled(s.disabled).SetTypeToEdit(s.typeToEdit)
+	}
+}
+
+func (s *Timeline) edit(i int, clocks ...time.Time) {
+	changed := false
+	for j, t := range clocks {
+		updated, _ := s.resolve(i+j, t) // Already checked by Validate.
+		if !s.punches[i+j].Equal(updated) {
+			s.punches[i+j] = updated
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	s.lastEdit = time.Now()
+	s.updateLabels(s.lastEdit)
+	if s.OnChange != nil {
+		s.OnChange(s.Value())
+	}
+}
+
+func (s *Timeline) duration(i int) int {
+	if i+1 < len(s.punches) {
+		return int(s.punches[i+1].Sub(s.punches[i]) / time.Minute)
+	}
+	if s.running() {
+		return int(s.reference.Sub(s.punches[i]) / time.Minute)
+	}
+	return 0
+}
+
+// Totals returns elapsed presence and break durations. Missing out
+// punches contribute no time. Invalid initial data has zero totals.
+func (s *Timeline) Totals() (work, rest time.Duration) {
+	if s.configErr == nil {
+		for i := range s.punches {
+			d := time.Duration(s.duration(i)) * time.Minute
+			if i%2 == 0 {
+				work += d
+			} else {
+				rest += d
+			}
+		}
+	}
+	return work, rest
+}
+
+func (s *Timeline) updateLabels(at time.Time) {
+	for i, t := range s.punches {
+		s.stamps[i].set(timelineClock(t), at)
+		s.durations[i].set(timelineDuration(s.duration(i)), at)
+	}
+	work, rest := s.Totals()
+	s.work.set(timelineDuration(int(work/time.Minute)), at)
+	s.rest.set(timelineDuration(int(rest/time.Minute)), at)
+}

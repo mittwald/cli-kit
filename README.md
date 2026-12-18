@@ -133,6 +133,114 @@ package documentation. Text handed to a prompt is shown as plain text, so a
 name from elsewhere cannot carry an escape sequence to the terminal, and the
 terminal is restored when the prompt ends, also by a signal.
 
+### Input reference
+
+Use `tui` for widgets in a full-screen application and `pick` for a prompt
+at the terminal cursor. Constructors in the middle column belong to `tui`.
+
+| Input | TUI | Inline |
+|---|---|---|
+| Single-line text | `NewInput()` | `pick.Input` |
+| Password | `NewInput().SetSecret(true)` | `pick.Input` with `Secret` |
+| Multiline text | `NewTextArea()` | `pick.TextArea` |
+| Number | `NewNumberInput` | `pick.Number` |
+| Age or duration | `NewAgeInput` | `pick.Age` |
+| Date, time, or both | `NewDateTimeInput` | `pick.DateTime` |
+| Date, time, or combined range | `NewDateTimeRangeInput` | `pick.DateTimeRange` |
+| Punch browser | `NewTimeline` | `pick.SelectPunch` |
+| Editable work periods | `NewTimelineInput` | `pick.Timeline` |
+| Calendar | `NewCalendar` | `pick.Calendar` |
+| Calendar range | `NewCalendar` with `SetRange` | `pick.CalendarRange` |
+| Checkbox | `NewCheckbox` | `pick.Checklist` with one box |
+| Switch | `NewSwitch` | `pick.Toggles` |
+| Radio group | `NewRadioGroup` | `pick.Radio` |
+| Checklist | `NewCheckList` | `pick.Checklist` |
+| Dropdown | `NewSelect` | `pick.Select` |
+| List or table | `NewList` | `pick.Select` |
+| Choose or type | `NewSelectOrType` | `pick.SelectOrType` |
+| Choose several or type | `NewSelectManyOrType` | `pick.SelectManyOrType` |
+| Contiguous rows | `NewList` with `SetRangeMode(true)` | `pick.SelectRange` with `Range: true` |
+| Action buttons | `NewButton` | `pick.Buttons` |
+| Yes/no confirmation | `app.Confirm` | `pick.Confirm` |
+
+Run `make demo ARGS=inputs` to try the TUI selectors. Type to filter,
+then select a matching option or the **+** row to use your own text.
+For multiple choices, **Space** marks a row and **Ctrl+U** clears the
+search without dropping marks. Use `Values()` for all chosen labels or
+`Chosen()` for original indexes and custom strings separately.
+
+On the **Days** page, press **Enter** or **Space** to anchor a range.
+Move in either direction and press again to confirm. `Range()` returns
+the original endpoint indexes. `Marked()` returns the visible items
+between them, including both endpoints. **Esc** clears the range.
+
+Run `make demo ARGS="inputs --inline"` to try a radio group, a day,
+a date range, multiline notes, action buttons and a confirmation.
+In multiline text, **Enter** adds a line and **Ctrl+S** or **F2** saves.
+`pick.Confirm` defaults to No. **Esc** returns `pick.ErrBack` so the
+caller can distinguish cancellation from a negative answer.
+
+### Text fields
+
+The **Project** field in `make demo ARGS=tabs` starts locked. Type or paste
+to replace its value, or press **Enter** to edit the existing text.
+**Enter** saves and locks the field again. **Esc** restores the original
+text, including after a preset selection. Leaving the field saves a valid
+edit and discards an invalid one.
+
+```go
+project := tui.NewInput().SetReadOnly(true).SetTypeToEdit(true).
+    SetHint("Type a name or choose one with F2").
+    SetPresets("Atlas", "Beacon", "Orion")
+project.SetValue("Atlas")
+
+name, err := pick.Input(os.Stdin, os.Stderr, pick.InputOptions{
+    Prompt: "Project", Value: "Atlas", ReadOnly: true, TypeToEdit: true,
+    Hint: "Choose or type a name", Presets: []string{"Atlas", "Beacon", "Orion"},
+})
+```
+
+With direct typing off, **e** and **i** also unlock the field. With it
+on, both letters start a replacement. **F2**, **Alt+Down**, **Shift+Down**
+and **Ctrl+Down** open presets. **Space** opens them while locked and
+inserts a space while editing. Presets are optional and hidden on secret
+fields. The inline prompt keeps its single-line layout by default.
+
+### Tabbed panels
+
+Run `make demo ARGS=tabs` to edit a time entry on **Details** and
+**Schedule**. **Review** shows the values and the total time worked.
+Press **F7** for the previous page, **F8** for the next and **F4** to
+cycle themes. The demo binds these page shortcuts for terminals such as
+Ptyxis that may intercept other tab keys.
+
+Each tab has a stable name, a visible title and a widget. Use a form or
+a box to group several fields and labels on one page.
+
+```go
+tabs := tui.NewTabs()
+tabs.AddTab("general", "General", tui.NewForm().Add("Name", tui.NewInput()))
+tabs.AddTab("limits", "Limits", tui.NewForm().Add("Hours", tui.NewNumberInput(8)))
+tabs.AddTab("help", "Help", tui.NewLabel("Hours per working day", ""))
+tabs.Keymap().Bind("previous tab", tabs.Previous, "f7")
+tabs.Keymap().Bind("next tab", tabs.Next, "f8")
+app := tui.New(tui.NewPanel("Settings", tabs), tui.WithMouse())
+```
+
+**Tab** and **Shift+Tab** move through the tab bar and visible fields.
+With the bar focused, use **Left** and **Right** to browse pages, then
+**Enter** or **Down** to return to the page's last focused field.
+You can also click a title or scroll over the bar.
+
+**Ctrl+Tab** and **Ctrl+Shift+Tab** switch pages from a field. The TUI
+requests extended key reporting while it runs. If your terminal intercepts
+those keys or sends plain Tab, try **Ctrl+PageDown** and **Ctrl+PageUp**
+or jump directly with **Alt+1** through **Alt+9**. In tmux, check that
+the server option `extended-keys` is set to `on` and that the outer
+terminal passes the shortcut through.
+Each page keeps its values. Use `tabs.Show("limits")` to switch from code
+and `tabs.Current()` to read the active name.
+
 ### Number and age fields
 
 Run `make demo ARGS=number` to size a group of instances and see the
@@ -403,6 +511,58 @@ read them after validation. For a calendar alone, call
 `ics.ReadHolidays(reader)` or your own `[]time.Time` to
 `field.SetHolidays(dates...)`, `cal.SetHolidays(dates...)` or the
 `Holidays` option on either inline prompt.
+
+### Timelines
+
+Use `tui.NewTimeline` to browse punches or `tui.NewTimelineInput` to edit
+the same day as work periods. Both take alternating in and out times in
+strictly increasing order, at whole minutes on one day in one location.
+
+```go
+day := time.Date(2026, 12, 14, 0, 0, 0, 0, time.Local)
+punches := []time.Time{
+    day.Add(8 * time.Hour), day.Add(12 * time.Hour),
+    day.Add(13 * time.Hour),
+}
+editor := tui.NewTimelineInput(punches, day.Add(15*time.Hour)).SetHorizontal(true)
+work, breaks := editor.Totals() // 6h of work, 1h of breaks
+```
+
+The reference time counts an unmatched final punch as running. Pass
+`time.Time{}` to show a missing end and leave that period out of the
+total. `SetReference` updates the clock. A completed day ignores it.
+`Totals` measures elapsed time across daylight-saving changes.
+
+`SetRanges` switches views. In the browser, `OnSelect` receives the
+zero-based punch index on Enter or Space. In the editor, `OnChange`
+receives a copy after each valid change, including undo. Check `Err()`
+before accepting `Value()`. To add or remove punches, replace the day
+with `SetValue`. Use `SetTypeToEdit(true)` to allow direct typing and
+pasting while locked. Paste a pair such as `8:30..12:00` into a start
+field to change both endpoints together.
+
+Run `make demo ARGS=timeline` to explore a sample day. The vertical view
+gives every punch equal space. Press **V** for a horizontal strip where
+longer intervals take more space. The arrows select a punch and show
+the exact times even when labels are too close to fit. **F4** cycles
+through themes. Start with a specific theme by running
+`make demo ARGS="timeline --theme pastel"`.
+
+Press **R** to switch between read-only punches and editable ranges.
+Use **Enter** to edit, **Tab** to move between endpoints, **Enter** to
+keep the change or **Esc** to undo it. Breaks follow the gaps between
+periods. **M** switches the final interval between running and missing
+its end punch. Only a running interval counts toward the sample clock
+at 15:20. Edits stay in memory until you quit with **Q**.
+
+To open the range editor with the strip already visible, run
+`make demo ARGS="timeline --horizontal --ranges"`.
+
+For inline use, pass `pick.TimelineOptions{Punches: punches, Reference: now}`
+to `pick.SelectPunch` for an index or `pick.Timeline` for a new slice of
+edited times. Try `make demo ARGS="timeline --inline"` or add `--ranges`
+to edit. **F3** changes the layout. **Ctrl-S** or **F10** accepts the
+whole day. **Esc** undoes an active edit or cancels the prompt.
 
 ### Spinners and large headings
 

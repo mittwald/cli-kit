@@ -214,6 +214,10 @@ func decodeCSI(buf []byte, more bool) (any, int) {
 	}
 	switch final {
 	case '~':
+		// xterm modifyOtherKeys puts the code point after the modifier.
+		if len(fields) == 3 && fields[0] == "27" {
+			return decodeCodepoint(fields[2], mod), consumed
+		}
 		n, err := strconv.Atoi(fields[0])
 		if err != nil {
 			return nil, consumed
@@ -223,11 +227,11 @@ func decodeCSI(buf []byte, more bool) (any, int) {
 		}
 		return nil, consumed
 	case 'Z':
-		return Key{Code: KeyTab, Mod: ModShift}, consumed
+		return Key{Code: KeyTab, Mod: mod | ModShift}, consumed
 	case 'u':
 		// The fixterms and kitty encoding: the code point and the
 		// modifiers.
-		return decodeCSIu(fields, mod), consumed
+		return decodeCodepoint(fields[0], mod), consumed
 	}
 	if code, ok := letterKeys[final]; ok && !strings.ContainsAny(params, "<>?=") {
 		return Key{Code: code, Mod: mod}, consumed
@@ -257,9 +261,9 @@ func modifiers(field string) Mod {
 	return mod
 }
 
-// decodeCSIu decodes the fields of CSI code ; modifiers u.
-func decodeCSIu(fields []string, mod Mod) any {
-	first, _, _ := strings.Cut(fields[0], ":")
+// decodeCodepoint decodes a key reported by CSI u or modifyOtherKeys.
+func decodeCodepoint(field string, mod Mod) any {
+	first, _, _ := strings.Cut(field, ":")
 	code, err := strconv.Atoi(first)
 	if err != nil || code < 0 || code > unicode.MaxRune {
 		return nil
