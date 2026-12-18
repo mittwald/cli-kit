@@ -12,7 +12,9 @@
 //   - live: a block of lines redrawn in place
 //   - spinners: an animation gallery, or one spinner below the cursor
 //   - bigtext: an interactive font and effect gallery, or one large heading
-//   - timeline: sketch a sample day as punches or editable time ranges
+//   - timeline: explore a sample day as punches or editable time ranges
+//   - tabs: edit and review a time entry across named tabs
+//   - inputs: custom choices, row ranges and inline prompts
 //   - datetime: date and time fields and ranges with calendar dropdowns (needs a terminal)
 //   - tui: a full-screen ticket tool on made-up tickets: a filtered table,
 //     dialogs, a thread, a reply editor and the key legend (needs a
@@ -70,6 +72,8 @@ func run() int {
 		newSpinnersCommand(),
 		newBigTextCommand(),
 		newTimelineCommand(),
+		newTabsCommand(),
+		newInputsCommand(),
 		newTableCommand(),
 		newThemeCommand(),
 		newNoticeCommand(),

@@ -1,0 +1,128 @@
+package tui
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestInputReadOnly(t *testing.T) {
+	in := NewInput().SetReadOnly(true).SetHint("Project\nname")
+	in.SetValue("Atlas")
+	other := NewInput().SetReadOnly(true)
+	app := New(NewForm().Add("A", in).Add("B", other))
+	h := NewHeadless(app, 40, 6)
+	wantContains(t, h, "Project name")
+	if x, _ := h.Cursor(); x != -1 {
+		t.Fatal("locked field showed a cursor")
+	}
+	h.Type("abc")
+	h.Paste("paste")
+	h.Press("delete", "ctrl+u", "down")
+	if app.Focused() != other || in.Value() != "Atlas" {
+		t.Fatal(h.Screen())
+	}
+	h.Press("left")
+	for _, key := range []string{"e", "i", "enter", "f2"} {
+		h.Press(key)
+		h.Type(" A")
+		if !in.Editing() || in.Value() != "Atlas A" {
+			t.Fatal(key, h.Screen())
+		}
+		h.Press("esc")
+		if !in.ReadOnly() || in.Value() != "Atlas" {
+			t.Fatal(key, h.Screen())
+		}
+	}
+
+	var submitted, changed string
+	in.OnSubmit = func(v string) { submitted = v }
+	in.OnChange = func(v string) { changed = v }
+	in.SetTypeToEdit(true)
+	h.Type("email input")
+	h.Press("enter")
+	if !in.ReadOnly() || submitted != "email input" || changed != submitted {
+		t.Fatal(h.Screen())
+	}
+	h.Type("input")
+	if in.Value() != "input" {
+		t.Fatal(in.Value())
+	}
+	h.Press("esc")
+	if changed != submitted {
+		t.Fatal("cancel failed to notify original value")
+	}
+	h.Paste("界\nteam")
+	h.Press("tab")
+	if !in.ReadOnly() || in.Value() != "界 team" || app.Focused() != other {
+		t.Fatal(h.Screen())
+	}
+	in.Validate = func(s string) error {
+		if s == "x" {
+			return errors.New("too short")
+		}
+		return nil
+	}
+	h.Press("shift+tab", "x", "enter")
+	if in.ReadOnly() || !strings.Contains(h.Screen(), "too short") || strings.Contains(h.Screen(), "Project name") {
+		t.Fatal(h.Screen())
+	}
+	h.Press("tab")
+	if !in.ReadOnly() || in.Value() != "界 team" {
+		t.Fatal("invalid edit survived blur")
+	}
+}
+
+func TestInputPresets(t *testing.T) {
+	in := NewInput().SetReadOnly(true).SetTypeToEdit(true).SetLimit(6).
+		SetPresets("Atlas", "too long", "bad", "Orion").SetHint("Pick a name")
+	in.SetValue("Atlas")
+	in.Validate = func(s string) error {
+		if s == "bad" {
+			return errors.New("reserved")
+		}
+		return nil
+	}
+	app := New(VBox(Fit(in), Fit(NewLabel("below", ""))), WithMouse())
+	h := NewHeadless(app, 32, 9)
+	for _, key := range []string{"f2", "shift+down", "alt+down", "ctrl+down", "space"} {
+		h.Press(key, "down")
+		if in.ReadOnly() || app.Layers() != 1 || in.Value() != "Atlas" || !strings.Contains(h.Lines()[1], "Atlas") {
+			t.Fatal(key, h.Screen())
+		}
+		h.Press("esc")
+		if !in.ReadOnly() || app.Layers() != 0 || !strings.Contains(h.Lines()[2], "below") {
+			t.Fatal(key, h.Screen())
+		}
+	}
+	h.Click(30, 0)
+	h.Press("down", "enter")
+	if in.ReadOnly() || in.Value() != "Orion" {
+		t.Fatal(h.Screen())
+	}
+	h.Press("esc")
+	if !in.ReadOnly() || in.Value() != "Atlas" {
+		t.Fatal(h.Screen())
+	}
+	h.Type("a b")
+	h.Press("f2", "esc")
+	if in.ReadOnly() || in.Value() != "a b" {
+		t.Fatal(h.Screen())
+	}
+	h.Press("f2")
+	h.Click(2, 4)
+	h.Press("enter")
+	if !in.ReadOnly() || in.Value() != "Orion" {
+		t.Fatal(h.Screen())
+	}
+	in.SetSecret(true)
+	h.Press("f2")
+	if app.Layers() != 0 || strings.Contains(h.Screen(), "Orion") || strings.Contains(h.Screen(), "▾") {
+		t.Fatal(h.Screen())
+	}
+	in.SetSecret(false).SetReadOnly(false).SetPresets().SetHint("")
+	h.Press("f2")
+	if app.Layers() != 0 || strings.Contains(h.Screen(), "▾") || !strings.Contains(h.Lines()[1], "below") {
+		t.Fatal(h.Screen())
+	}
+}

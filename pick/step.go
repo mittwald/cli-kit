@@ -24,6 +24,7 @@ type stepPrompt[F stepEditor] struct {
 	hint                            string
 	height, presets                 int
 	submitted, readOnly, typeToEdit bool
+	text, secret                    bool
 }
 
 func newStepPrompt[F stepEditor](field F, paint painter, scheme theme.Scheme, prompt, subject, hint string, presets int, typeToEdit bool) *stepPrompt[F] {
@@ -61,13 +62,24 @@ func (p *stepPrompt[F]) legend(w int) string {
 		return fitHint("↑↓ preset · enter choose · esc close", "↑↓ · enter · esc", w)
 	case p.field.ReadOnly():
 		edit := "enter/e/i edit"
-		if p.typeToEdit {
+		if p.typeToEdit && p.text {
+			edit = "type or enter"
+		} else if p.typeToEdit {
 			edit = "type or enter/e/i"
 		}
 		if p.presets > 0 {
 			edit += " · F2 presets"
 		}
 		return cut(edit+" · esc cancel", w)
+	case p.text:
+		keys := "enter save · esc cancel"
+		if p.readOnly {
+			keys = "enter save · esc undo"
+		}
+		if p.presets > 0 {
+			keys = "F2 presets · " + keys
+		}
+		return cut(keys, w)
 	case p.readOnly:
 		return fitHint("↑↓ step · enter save · esc undo", "enter · esc undo", w)
 	case p.presets > 0:
@@ -93,13 +105,20 @@ func (p *stepPrompt[F]) render(cols int) []string {
 		}
 	}
 	p.screen.Resize(w, rows)
-	lines = append(lines, p.screen.ANSILines(p.paint.color)...)
+	fieldLines := p.screen.ANSILines(p.paint.color)
+	if p.secret {
+		// Inline secret entry reveals neither the text nor its length.
+		fieldLines[0] = ""
+	}
+	lines = append(lines, fieldLines...)
 	if p.app.Layers() == 0 && len(lines) < p.height {
 		hint, style := p.hint, p.paint.theme.Muted
 		if err := p.field.Err(); err != nil {
 			hint, style = plainLine(err.Error()), p.paint.theme.Error
 		}
-		lines = append(lines, p.paint.paint(style, cut(hint, w)))
+		if hint != "" {
+			lines = append(lines, p.paint.paint(style, cut(hint, w)))
+		}
 	}
 	if len(lines) < p.height {
 		if len(lines)+1 < p.height {

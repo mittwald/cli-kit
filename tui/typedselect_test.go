@@ -1,0 +1,105 @@
+package tui
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestSelectOrType(t *testing.T) {
+	s := NewSelectOrType([]string{"Atlas", "Orion"})
+	h := NewHeadless(New(s), 32, 6)
+	var chosen string
+	s.OnSelect = func(_ []int, _ []string) { chosen = s.Value() }
+	h.Type("Ori")
+	h.Press("enter")
+	if index, text := s.Selected(); index != 1 || text != "" || chosen != "Orion" {
+		t.Fatal(h.Screen())
+	}
+	h.Press("down", "enter")
+	if index, text := s.Selected(); index != -1 || text != "Ori" || chosen != "Ori" {
+		t.Fatal(h.Screen())
+	}
+	h.Press("esc")
+	h.Paste("Blue sky")
+	h.Press("enter")
+	if chosen != "Blue sky" {
+		t.Fatal(h.Screen())
+	}
+	s.AllowTyped = func(value string) bool { return !strings.Contains(value, "?") }
+	h.Type("?")
+	h.Press("enter")
+	if len(s.Values()) != 0 || chosen != "Blue sky" {
+		t.Fatal("invalid choice accepted")
+	}
+	s.SetFilter("Atlas")
+	h.Draw()
+	if strings.Contains(h.Screen(), "+ Atlas") {
+		t.Fatal("duplicate custom option")
+	}
+}
+
+func TestSelectManyOrType(t *testing.T) {
+	s := NewSelectManyOrType([]string{"Atlas", "Orion", "Luna"})
+	h := NewHeadless(New(s, WithMouse()), 40, 8)
+	h.Click(2, 1)
+	h.Type("Moon")
+	h.Press("space", "ctrl+u")
+	h.Type("Atlas")
+	h.Press("space", "ctrl+u")
+	h.Paste("Blue sky")
+	h.Press("space", "esc")
+	if !slices.Equal(s.Values(), []string{"Atlas", "Orion", "Moon", "Blue sky"}) {
+		t.Fatalf("%q\n%s", s.Values(), h.Screen())
+	}
+	h.Click(2, 3)
+	indexes, typed := s.Chosen()
+	if !slices.Equal(indexes, []int{0, 1}) || !slices.Equal(typed, []string{"Blue sky"}) {
+		t.Fatal(indexes, typed)
+	}
+	h.Press("esc")
+	if !slices.Equal(s.Values(), []string{"Moon"}) {
+		t.Fatal("expected cursor fallback", s.Values())
+	}
+}
+
+func TestListRange(t *testing.T) {
+	l := NewList(func(row string) []Span { return []Span{{Text: row}} }).SetRangeMode(true)
+	l.SetItems([]string{"blue A", "red", "blue B", "blue C", "blue D"})
+	l.SetFilter("blue")
+	h := NewHeadless(New(l), 40, 6)
+	var start, end int
+	l.OnRange = func(i, j int) { start, end = i, j }
+	h.Press("down", "down", "enter", "up", "up")
+	if !slices.Equal(l.Marked(), []string{"blue A", "blue B", "blue C"}) {
+		t.Fatal("reverse range preview", l.Marked())
+	}
+	h.Press("enter", "end")
+	if a, b := l.Range(); a != 0 || b != 3 || a != start || b != end {
+		t.Fatal("range changed after confirmation", a, b, start, end)
+	}
+	h.Press("space", "up", "esc")
+	if a, b := l.Range(); a != 3 || b != 3 || l.Filter() != "blue" {
+		t.Fatal("Esc should only cancel range", a, b)
+	}
+	h.Press("space", "up")
+	l.SetFilter("red")
+	if a, b := l.Range(); a != 1 || b != 1 {
+		t.Fatal("stale range after refilter", a, b)
+	}
+	l.SetMatch(nil)
+	h.Press("end", "space")
+	l.SetMatch(func(row string) string { return row })
+	if a, b := l.Range(); a != 1 || b != 1 {
+		t.Fatal("stale range after matching changed", a, b)
+	}
+	l.SetItems(nil)
+	if a, b := l.Range(); a != -1 || b != -1 {
+		t.Fatal("empty range", a, b)
+	}
+	l.SetRangeMode(false).SetItems([]string{"red", "red fox"})
+	h.Press("space")
+	if !slices.Equal(l.Marked(), []string{"red"}) {
+		t.Fatal("ordinary marks", l.Marked())
+	}
+}

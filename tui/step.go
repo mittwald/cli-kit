@@ -437,6 +437,18 @@ func (m *presetMenu) Size(w, h int) (int, int) {
 	return min(w, m.width), min(max(1, h), len(m.items), 8)
 }
 
+func (a *App) newPresetMenu(items []MenuItem, width, selected int) *presetMenu {
+	for _, item := range items {
+		width = max(width, textWidth(item.Label)+2)
+	}
+	m := &presetMenu{menu: a.newMenu(items), width: width}
+	if selected >= 0 {
+		m.cursor = selected
+	}
+	m.keymap.Bind("close", a.Pop, "f2")
+	return m
+}
+
 // Open shows the preset dropdown. Moving through it leaves the value
 // untouched until Enter or a click chooses an item.
 func (n *stepInput[T, F]) Open() {
@@ -445,13 +457,12 @@ func (n *stepInput[T, F]) Open() {
 	}
 	current, err := n.owner.parse()
 	items := make([]MenuItem, len(n.presets))
-	selected, width := -1, n.width
+	selected := -1
 	for i, v := range n.presets {
 		label := n.owner.exact(v)
 		if n.unit != "" {
 			label += " " + n.unit
 		}
-		width = max(width, textWidth(label)+2)
 		items[i] = MenuItem{Label: label, Disabled: n.validate(v) != nil, Action: func() {
 			n.unlock()
 			n.change(v)
@@ -460,12 +471,8 @@ func (n *stepInput[T, F]) Open() {
 			selected = i
 		}
 	}
-	m := &presetMenu{menu: n.app.newMenu(items), width: width}
+	m := n.app.newPresetMenu(items, n.width, selected)
 	m.styleLabel = n.styleText
-	if selected >= 0 {
-		m.cursor = selected
-	}
-	m.keymap.Bind("close", n.app.Pop, "f2")
 	locked := n.ReadOnly()
 	n.unlock()
 	n.popup = true

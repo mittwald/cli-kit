@@ -11,8 +11,8 @@ import (
 	"github.com/mittwald/cli-kit/tui"
 )
 
-func TestTimelineSketch(t *testing.T) {
-	h := tui.NewHeadless(newTimelineApp(false, false), 80, 24)
+func TestTimelineDemo(t *testing.T) {
+	h := tui.NewHeadless(newTimelineApp(false, false, theme.SchemeNexus), 80, 24)
 	check := func(labels ...string) {
 		t.Helper()
 		for _, label := range labels {
@@ -38,7 +38,7 @@ func TestTimelineSketch(t *testing.T) {
 }
 
 func TestTimelineRangeValidation(t *testing.T) {
-	h := tui.NewHeadless(newTimelineApp(true, true), 80, 24)
+	h := tui.NewHeadless(newTimelineApp(true, true, theme.SchemeNexus), 80, 24)
 	h.Press("enter")
 	h.Paste("8:30..9:40")
 	h.Press("enter")
@@ -58,7 +58,7 @@ func TestTimelineRangeValidation(t *testing.T) {
 }
 
 func TestTimelineNarrow(t *testing.T) {
-	h := tui.NewHeadless(newTimelineApp(true, false), 36, 12)
+	h := tui.NewHeadless(newTimelineApp(true, false, theme.SchemeNexus), 36, 12)
 	for range 6 {
 		h.Press("right")
 	}
@@ -77,7 +77,7 @@ func TestTimelineNarrow(t *testing.T) {
 
 func TestTimelineVerticalSpacing(t *testing.T) {
 	for _, ranges := range []bool{false, true} {
-		h := tui.NewHeadless(newTimelineApp(false, ranges), 80, 36)
+		h := tui.NewHeadless(newTimelineApp(false, ranges, theme.SchemeNexus), 80, 36)
 		for _, width := range []int{80, 36} {
 			h.Resize(width, 36)
 			lines := h.Lines()
@@ -113,7 +113,7 @@ func TestTimelineVerticalSpacing(t *testing.T) {
 
 func TestTimelineSelectionColor(t *testing.T) {
 	for _, ranges := range []bool{false, true} {
-		app := newTimelineApp(false, ranges)
+		app := newTimelineApp(false, ranges, theme.SchemeNexus)
 		th := app.Theme()
 		th.Accent = theme.Fg256(208)
 		tui.WithTheme(th)(app)
@@ -132,7 +132,7 @@ func TestTimelineSelectionColor(t *testing.T) {
 }
 
 func TestTimelineTimePadding(t *testing.T) {
-	app := newTimelineApp(false, false)
+	app := newTimelineApp(false, false, theme.SchemeNexus)
 	th := app.Theme()
 	th.FieldFocused = theme.Join(theme.Bg256(54), theme.Fg256(255))
 	tui.WithTheme(th)(app)
@@ -157,7 +157,7 @@ func TestTimelineTimePadding(t *testing.T) {
 
 func TestTimelineEditPulse(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		app := newTimelineApp(true, true)
+		app := newTimelineApp(true, true, theme.SchemeNexus)
 		th := tui.Schemes[theme.SchemeNexus].Dark
 		th.Accent = theme.RGB(255, 215, 0)
 		tui.WithTheme(th)(app)
@@ -200,4 +200,25 @@ func TestTimelineEditPulse(t *testing.T) {
 			t.Fatal("navigation restarted the pulse")
 		}
 	})
+}
+
+func TestTimelineThemes(t *testing.T) {
+	app := newTimelineApp(true, true, theme.SchemePastel)
+	h := tui.NewHeadless(app, 80, 24)
+	h.Press("right", "enter", "up")
+	focus := app.Focused()
+	for i := 0; i <= len(theme.Schemes); i++ {
+		want := theme.Schemes[(slices.Index(theme.Schemes, theme.SchemePastel)+i)%len(theme.Schemes)]
+		if app.Theme() != tui.ThemeOf(want) || !strings.Contains(h.Lines()[0], string(want)) {
+			t.Fatalf("expected theme %s, got %s", want, h.Lines()[0])
+		}
+		if app.Focused() != focus || !strings.Contains(h.Screen(), "09:12") {
+			t.Fatal("theme switch interrupted edit")
+		}
+		h.Press("f4")
+	}
+	h.Press("esc")
+	if !strings.Contains(h.Screen(), "09:11") {
+		t.Fatal("could not revert after theme change")
+	}
 }
