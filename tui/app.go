@@ -261,14 +261,9 @@ func (a *App) Root() Widget { return a.root.w }
 // SetRoot shows w instead of the root widget, with the focus on its first
 // focusable widget.
 func (a *App) SetRoot(w Widget) {
+	a.setFocus(a.root, nil)
 	a.root.w = w
 	attach(a, w)
-	// The widget that had the focus learns it lost it, then the new tree
-	// gets its first focusable widget.
-	if a.top() == a.root {
-		notifyFocus(a.root.focus, false)
-	}
-	a.root.focus = nil
 	a.ensureFocus(a.root)
 }
 
@@ -415,20 +410,13 @@ func (a *App) Pop() {
 		return
 	}
 	l := a.top()
-	notifyFocus(l.focus, false)
-	a.layers = a.layers[:len(a.layers)-1]
-	below := a.top()
-	kept := below.focus
-	if !contains(focusables(below.w), kept) {
-		// The widget was told it lost the focus when the layer was pushed.
-		below.focus = nil
-	}
+	a.setFocus(l, nil)
+	// Resolve any lost focus while the layer is still covered. This ends
+	// discarded edits without sending a second blur to the old field.
+	below := a.layers[len(a.layers)-2]
 	a.ensureFocus(below)
-	// ensureFocus told a new widget it has the focus; one that kept it is
-	// told here.
-	if same(kept, below.focus) {
-		notifyFocus(below.focus, true)
-	}
+	a.layers = a.layers[:len(a.layers)-1]
+	notifyFocus(below.focus, true)
 	if l.opts.OnClose != nil {
 		l.opts.OnClose()
 	}
@@ -459,6 +447,15 @@ func (a *App) Focused() Focusable {
 // Focus gives the focus to w, which must be part of the topmost layer.
 func (a *App) Focus(w Focusable) {
 	a.setFocus(a.top(), w)
+}
+
+// Programmatic dropdowns need the same focus and return path as F2.
+func (a *App) focusAnchor(w Focusable) bool {
+	if !w.CanFocus() || pathTo(a.top().w, w) == nil {
+		return false
+	}
+	a.Focus(w)
+	return same(a.Focused(), w)
 }
 
 func (a *App) setFocus(l *layer, w Focusable) {
@@ -558,13 +555,14 @@ func (a *App) ActiveBindings() []*Binding {
 	path := a.focusPath()
 	focused := path[len(path)-1]
 	text := takesText(focused)
+	reserved, _ := focused.(interface{ reservesKey(string) bool })
 	seen := map[string]bool{}
 	var out []*Binding
-	add := func(km *Keymap) {
+	add := func(km *Keymap, own bool) {
 		for _, b := range km.Bindings() {
 			var keys []string
 			for _, k := range b.Keys {
-				if !seen[k] && (!text || !printableKey(k)) {
+				if !seen[k] && (!text || !printableKey(k) || own && reserved != nil && reserved.reservesKey(k)) {
 					keys = append(keys, k)
 				}
 			}
@@ -583,17 +581,17 @@ func (a *App) ActiveBindings() []*Binding {
 			out = append(out, b)
 		}
 	}
-	for _, w := range slices.Backward(path) {
+	for i, w := range slices.Backward(path) {
 		if b, ok := w.(Bindings); ok {
-			add(b.Keymap())
+			add(b.Keymap(), i == len(path)-1)
 		}
 	}
 	if len(a.layers) == 1 {
-		add(a.keymap)
+		add(a.keymap, false)
 	} else {
 		for _, b := range a.keymap.Bindings() {
 			if b.Keys[0] == "ctrl+c" {
-				add(&Keymap{bindings: []*Binding{b}})
+				add(&Keymap{bindings: []*Binding{b}}, false)
 			}
 		}
 	}

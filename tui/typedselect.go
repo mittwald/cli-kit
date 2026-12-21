@@ -71,6 +71,8 @@ func (s *TypedSelect) CanFocus() bool { return s.list.CanFocus() }
 // TakesText lets the search take typed characters before app shortcuts.
 func (*TypedSelect) TakesText() bool { return true }
 
+func (s *TypedSelect) reservesKey(key string) bool { return s.many && key == "space" }
+
 // Filter returns the current search text.
 func (s *TypedSelect) Filter() string { return s.list.Filter() }
 
@@ -176,14 +178,13 @@ func (s *TypedSelect) Values() []string {
 
 // HandleKey edits the search line.
 func (s *TypedSelect) HandleKey(k Key) bool {
-	switch k.String() {
-	case "ctrl+u":
+	name := k.String()
+	if s.reservesKey(name) {
+		return false
+	}
+	if name == "ctrl+u" {
 		s.SetFilter("")
 		return true
-	case "space":
-		if s.many {
-			return false
-		}
 	}
 	took, changed := s.list.filter.handle(k)
 	if changed {

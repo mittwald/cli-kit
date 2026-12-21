@@ -433,3 +433,23 @@ func TestTimelineHideRangesUnderPopup(t *testing.T) {
 		}
 	}
 }
+
+func TestTimelineRelativeEditKeepsOriginalClock(t *testing.T) {
+	times := timelineTimes(0, 30, 60)
+	day := NewTimelineInput(times[:1], time.Time{})
+	h := NewHeadless(New(day), 64, 10)
+	var updates []time.Time
+	day.OnChange = func(v []time.Time) { updates = append(updates, v[0]) }
+	for _, want := range times[1:] {
+		h.Press("enter")
+		h.Paste("+30m")
+		day.SetReference(time.Time{}).SetReference(time.Time{})
+		h.Press("enter")
+		if day.Err() != nil || day.Value()[0] != want {
+			t.Fatalf("want %v, got %v, updates %v", want, day.Value(), updates)
+		}
+	}
+	if !slices.Equal(updates, times[1:]) {
+		t.Fatal(updates)
+	}
+}

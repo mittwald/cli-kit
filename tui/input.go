@@ -431,7 +431,7 @@ func (in *Input) hasPresets() bool { return !in.secret && len(in.presets) != 0 }
 
 // Open shows the preset dropdown. Browsing leaves the text untouched.
 func (in *Input) Open() {
-	if in.app == nil || in.disabled || in.popup || !in.hasPresets() {
+	if in.app == nil || in.popup || !in.hasPresets() || !in.app.focusAnchor(in) {
 		return
 	}
 	items := make([]MenuItem, len(in.presets))

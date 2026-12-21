@@ -23,8 +23,8 @@ type DateTimeInput struct {
 	mode         DateTimeMode
 	format       DateFormat
 	ref, value   time.Time
-	onDay        bool   // Timeline clocks show just the time but retain their date and offset.
-	part         string // Selected Go layout token, independent of display order.
+	timelineRef  func() time.Time // Timeline clocks retain their date and offset.
+	part         string           // Selected Go layout token, independent of display order.
 	preferred    int
 	edit         *editor
 	preview      time.Time
@@ -155,15 +155,22 @@ func (d *DateTimeInput) SetValue(t time.Time) {
 	d.refreshEnd()
 }
 
+func (d *DateTimeInput) reference() time.Time {
+	if d.timelineRef != nil {
+		return d.timelineRef()
+	}
+	return d.ref
+}
+
 func (d *DateTimeInput) normalize(t time.Time) time.Time {
-	if d.onDay {
+	if d.timelineRef != nil {
 		return t
 	}
 	return normalizeTime(t, d.mode)
 }
 
 func (d *DateTimeInput) parse(text string, ref, base time.Time, rangeEnd bool) (time.Time, error) {
-	if d.onDay {
+	if d.timelineRef != nil {
 		return parseTimelineClock(text, ref, base)
 	}
 	return d.format.parseDateTime(text, d.mode, ref, base, rangeEnd)
@@ -206,7 +213,7 @@ func (d *DateTimeInput) Err() error {
 // Forms ask for validation several times per frame. Parse only when
 // the text or the reference for a relative end changes.
 func (d *DateTimeInput) refreshPreview(text string) {
-	ref, base := d.ref, d.value
+	ref, base := d.reference(), d.value
 	rangeEnd := d.span != nil && d == d.span.end
 	if rangeEnd {
 		var err error
@@ -283,7 +290,7 @@ func (d *DateTimeInput) submit() {
 // Open drops a calendar below the field. Escape leaves even a partial
 // edit untouched. Choosing a day keeps the clock time.
 func (d *DateTimeInput) Open() {
-	if d.app == nil || d.disabled || d.mode == TimeOnly {
+	if d.app == nil || d.mode == TimeOnly || d.popup != nil || !d.app.focusAnchor(d) {
 		return
 	}
 	locked := d.ReadOnly()
@@ -306,9 +313,19 @@ func (d *DateTimeInput) Open() {
 	} else if d.OnCalendarOpen != nil {
 		d.OnCalendarOpen(cal)
 	}
-	if locked && cal.OnSelect != nil {
+	if cal.OnSelect != nil {
 		selectDay := cal.OnSelect
 		cal.OnSelect = func(day time.Time) {
+			// A tab switch can leave the calendar over a different page.
+			a := d.app
+			if a.top().w != cal || len(a.layers) < 2 {
+				return
+			}
+			owner := a.layers[len(a.layers)-2]
+			if owner.focus != d || !d.CanFocus() || pathTo(owner.w, d) == nil {
+				a.Pop()
+				return
+			}
 			locked = false
 			selectDay(day)
 		}
@@ -423,7 +440,7 @@ func (d *DateTimeInput) adjust(n int) {
 			unit = time.Second
 		}
 		t = t.Add(time.Duration(n) * unit)
-		if d.onDay && !civilDay(t).Equal(civilDay(d.value)) {
+		if d.timelineRef != nil && !civilDay(t).Equal(civilDay(d.value)) {
 			return
 		}
 		if d.mode == TimeOnly || validYear(t) {

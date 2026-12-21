@@ -1041,3 +1041,68 @@ func TestBackground(t *testing.T) {
 		}
 	}
 }
+
+func TestDiscardedFocusEndsInputEdit(t *testing.T) {
+	for _, mode := range []string{"disabled", "root", "covered root", "popup"} {
+		t.Run(mode, func(t *testing.T) {
+			field := NewInput().SetReadOnly(true)
+			field.SetValue("before")
+			field.Validate = func(s string) error {
+				if s != "before" {
+					return errors.New("invalid")
+				}
+				return nil
+			}
+			app := New(field)
+			if mode == "popup" {
+				app.SetRoot(NewInput())
+				app.Push(field, LayerOptions{})
+			}
+			h := NewHeadless(app, 40, 6)
+			h.Press("enter")
+			h.Type("x")
+			if field.Err() == nil {
+				t.Fatal("expected invalid edit")
+			}
+			if mode == "disabled" || mode == "covered root" {
+				app.Push(NewInput(), LayerOptions{})
+				if !field.Editing() {
+					t.Fatal("covering the field ended the edit")
+				}
+			}
+			switch mode {
+			case "disabled":
+				field.SetDisabled(true)
+			case "root", "covered root":
+				app.SetRoot(NewInput())
+			}
+			app.Pop()
+			if !field.ReadOnly() || field.Err() != nil || field.Value() != "before" {
+				t.Fatal(field.Value(), field.Err(), field.Editing())
+			}
+		})
+	}
+}
+
+func TestOpenUnfocusedPresets(t *testing.T) {
+	first := NewInput()
+	text := NewInput().SetReadOnly(true).SetPresets("Atlas", "Orion")
+	number := NewNumberInput(1).SetPresets(1, 2)
+	age := NewAgeInput(time.Hour).SetPresets(time.Hour, 2*time.Hour)
+	app := New(VBox(Fit(first), Fit(text), Fit(number), Fit(age)))
+	h := NewHeadless(app, 60, 12)
+	for _, field := range []interface {
+		Focusable
+		Open()
+	}{text, number, age} {
+		app.Focus(first)
+		field.Open()
+		h.Press("down", "enter")
+		if app.Focused() != field {
+			t.Errorf("focus did not return to %T", field)
+		}
+	}
+	if text.Value() != "Orion" || number.Value() != 2 || age.Value() != 2*time.Hour {
+		t.Fatal(text.Value(), number.Value(), age.Value())
+	}
+}

@@ -124,9 +124,6 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 	if s.running() {
 		s.reference = s.reference.In(s.punches[0].Location())
 	}
-	for _, d := range s.endpoints {
-		d.ref = s.clock()
-	}
 	// Reparse live text and retry an adjustment that was beyond the old
 	// reference. Both endpoints share a session, and changing the start
 	// also refreshes the end, so notify the active period only once.
@@ -155,7 +152,19 @@ func (s *Timeline) clock() time.Time {
 	if !s.reference.IsZero() {
 		return s.reference
 	}
-	return s.punches[len(s.punches)-1]
+	// Live previews update punches. Keep relative expressions anchored
+	// to the last punch as it was when the edit began.
+	last := len(s.punches) - 1
+	if last < len(s.endpoints) {
+		d := s.endpoints[last]
+		if d.session.active {
+			if d.span != nil {
+				return d.session.last
+			}
+			return d.session.first
+		}
+	}
+	return s.punches[last]
 }
 
 // Err reports invalid punch data or an invalid field being edited.
@@ -377,7 +386,7 @@ func (s *Timeline) makeFields() {
 	for i := 0; i < len(s.punches); i += 2 {
 		if i+1 == len(s.punches) {
 			start := NewDateTimeInput(TimeOnly, s.clock()).SetReadOnly(true)
-			start.onDay = true
+			start.timelineRef = s.clock
 			start.SetValue(s.punches[i])
 			start.Validate = func(t time.Time) error {
 				// Undo must propagate the original value even if a changed
@@ -393,7 +402,7 @@ func (s *Timeline) makeFields() {
 			break
 		}
 		pair := NewDateTimeRangeInput(TimeOnly, s.clock()).SetReadOnly(true)
-		pair.start.onDay, pair.end.onDay = true, true
+		pair.start.timelineRef, pair.end.timelineRef = s.clock, s.clock
 		pair.SetValue(s.punches[i], s.punches[i+1])
 		pair.Validate = func(a, b time.Time) error { return s.validate(i, a, b) }
 		pair.OnChange = func(a, b time.Time) { s.edit(i, a, b) }

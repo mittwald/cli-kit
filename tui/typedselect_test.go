@@ -203,3 +203,15 @@ func TestTypedSelectEnterBubbles(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectManyMarkBinding(t *testing.T) {
+	s := NewSelectManyOrType([]string{"Atlas"})
+	parent := NewKeyed(VBox(Grow(s), Fit(NewLegend())))
+	parent.Keymap().Bind("parent action", func() {}, "space", "m")
+	h := NewHeadless(New(parent), 90, 24)
+	wantContains(t, h, "space mark")
+	wantLacks(t, h, "parent action")
+	h.Press("f1")
+	wantContains(t, h, "Keys", "mark")
+	wantLacks(t, h, "parent action")
+}

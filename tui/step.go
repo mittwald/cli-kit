@@ -12,7 +12,7 @@ import (
 // The numeric and duration fields share editing, focus, stepping and
 // presets. Keep arithmetic in the field's own type.
 type stepField[T float64 | time.Duration] interface {
-	Widget
+	Focusable
 	ConfigErr() error
 	parse() (T, error)
 	format(T) string
@@ -454,7 +454,7 @@ func (a *App) newPresetMenu(items []MenuItem, width, selected int) *presetMenu {
 // Open shows the preset dropdown. Moving through it leaves the value
 // untouched until Enter or a click chooses an item.
 func (n *stepInput[T, F]) Open() {
-	if n.app == nil || n.disabled || n.popup || len(n.presets) == 0 {
+	if n.app == nil || n.popup || len(n.presets) == 0 || !n.app.focusAnchor(n.owner) {
 		return
 	}
 	current, err := n.owner.parse()

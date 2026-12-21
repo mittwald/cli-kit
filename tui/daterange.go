@@ -220,7 +220,7 @@ func (r *DateTimeRangeInput) split(text string) bool {
 	if !ok {
 		return false
 	}
-	t, err := r.start.parse(left, r.start.ref, r.start.value, false)
+	t, err := r.start.parse(left, r.start.reference(), r.start.value, false)
 	if err != nil {
 		return false
 	}
@@ -231,7 +231,7 @@ func (r *DateTimeRangeInput) split(text string) bool {
 	}
 	r.start.SetValue(t)
 	// An endpoint on a timeline already has its own date and UTC offset.
-	if !r.end.onDay {
+	if r.end.timelineRef == nil {
 		r.end.SetValue(t)
 	} else {
 		r.end.SetValue(r.end.value)
@@ -256,7 +256,7 @@ func (r *DateTimeRangeInput) endReference(text string) (time.Time, time.Time, er
 	if m := datedClock.FindStringSubmatch(s); m != nil {
 		day = m[1]
 	}
-	ref, base := r.end.ref, r.end.value
+	ref, base := r.end.reference(), r.end.value
 	if nameIndex(weekdays[:], strings.TrimSuffix(day, ".")) >= 0 {
 		return start, base, err
 	}
