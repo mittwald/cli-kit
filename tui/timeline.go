@@ -185,6 +185,15 @@ func (s *Timeline) SetRanges(on bool) *Timeline {
 	if s.ranges != on {
 		focused := s.hasFocus()
 		s.selected = max(0, s.Selected())
+		if !on {
+			// The field may be covered by a popup, so changing the top
+			// layer's focus alone cannot finish its edit.
+			for _, d := range s.endpoints {
+				if !d.ReadOnly() {
+					d.leaveFocus(nil)
+				}
+			}
+		}
 		s.ranges = on
 		if on && len(s.fields) == 0 && len(s.punches) > 0 && s.configErr == nil {
 			s.makeFields()

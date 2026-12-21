@@ -477,6 +477,16 @@ func (a *App) setFocus(l *layer, w Focusable) {
 		notifyFocus(l.focus, false)
 	}
 	l.focus = w
+	// A key can expose a new page and focus a child before the next
+	// frame. Initialize its focus path before dispatching more input.
+	for _, node := range pathTo(l.w, w) {
+		if at, ok := node.(Attached); ok {
+			at.Attach(a)
+		}
+		if parent, ok := node.(interface{ rememberFocus(Focusable) }); ok {
+			parent.rememberFocus(w)
+		}
+	}
 	if active {
 		notifyFocus(w, true)
 	}

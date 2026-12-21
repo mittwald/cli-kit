@@ -36,6 +36,11 @@ func newStepPrompt[F stepEditor](field F, paint painter, scheme theme.Scheme, pr
 
 func (p *stepPrompt[F]) resize(_, height int) { p.height = max(1, height) }
 
+func (p *stepPrompt[F]) canPaste() bool {
+	_, ok := p.app.Focused().(tui.Paster)
+	return ok
+}
+
 func (p *stepPrompt[F]) apply(k key) action {
 	switch k.kind {
 	case keyInterrupt:

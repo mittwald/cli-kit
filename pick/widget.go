@@ -55,6 +55,11 @@ func (p *widgetPrompt) interval() time.Duration {
 	return 0
 }
 
+func (p *widgetPrompt) canPaste() bool {
+	_, ok := p.app.Focused().(tui.Paster)
+	return ok
+}
+
 func (p *widgetPrompt) apply(k key) action {
 	switch k.kind {
 	case keyInterrupt:

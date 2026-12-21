@@ -237,6 +237,11 @@ func (p *datePrompt[T]) interval() time.Duration {
 	return 0
 }
 
+func (p *datePrompt[T]) canPaste() bool {
+	_, ok := p.app.Focused().(tui.Paster)
+	return ok
+}
+
 func (p *datePrompt[T]) apply(k key) action {
 	switch k.kind {
 	case keyInterrupt:

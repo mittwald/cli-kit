@@ -116,3 +116,34 @@ func TestInlineCalendarKeepRange(t *testing.T) {
 		}
 	}
 }
+
+func TestInlineBracketedPaste(t *testing.T) {
+	for _, multi := range []bool{false, true} {
+		var state screenState
+		var value func() string
+		var changes []string
+		changed := func(v string) { changes = append(changes, v) }
+		save, want := "\r", "one two three"
+		if multi {
+			p, field := newTextAreaPrompt(TextAreaOptions{})
+			p.init(painter{theme: th})
+			field.OnChange = changed
+			state, value = p, field.Value
+			save, want = "\x13", "one\ntwo three"
+		} else {
+			p := newTextPrompt(InputOptions{Hint: "text"}, painter{theme: th})
+			p.field.OnChange = changed
+			state, value = p, p.field.Value
+		}
+		input := &scriptedInput{noGrace: true, chunks: [][]byte{[]byte("\x1b[200~one\r"), []byte("\ntwo\tthr"), []byte("ee\x1b[20"), []byte("1~" + save + "next\r")}}
+		if err := drive(state, &renderer{w: io.Discard}, fixedSize(80, 16), 0, input); err != nil {
+			t.Fatal(err)
+		}
+		if got := value(); got != want || len(changes) != 1 || changes[0] != want {
+			t.Errorf("multiline %v: got %q, changes %q, want %q", multi, got, changes, want)
+		}
+		if left, _ := input.read(); string(left) != "next\r" {
+			t.Fatal("lost typeahead", string(left))
+		}
+	}
+}

@@ -408,3 +408,28 @@ func TestTimelineSelectBeforeRangeMode(t *testing.T) {
 		t.Fatal("preselection changed the normal focus order")
 	}
 }
+
+func TestTimelineHideRangesUnderPopup(t *testing.T) {
+	for _, text := range []string{"08:15", "invalid"} {
+		day := NewTimelineInput(timelineTimes(0, 60), time.Time{})
+		app := New(day)
+		h := NewHeadless(app, 60, 8)
+		h.Press("enter")
+		h.Paste(text)
+		popup := NewInput()
+		app.Push(popup, LayerOptions{})
+		day.SetRanges(false)
+		if app.Focused() != popup || day.Editing() || day.Err() != nil {
+			t.Errorf("%s: editing %v, error %v", text, day.Editing(), day.Err())
+		}
+		app.Pop()
+		day.SetRanges(true)
+		want := 0
+		if text != "invalid" {
+			want = 15
+		}
+		if day.Editing() || day.Err() != nil || day.Value()[0].Minute() != want {
+			t.Fatal(text, day.Value(), day.Err())
+		}
+	}
+}

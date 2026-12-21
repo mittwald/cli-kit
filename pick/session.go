@@ -1,6 +1,7 @@
 package pick
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -59,6 +60,16 @@ type screenState interface {
 	render(width int) []string
 	resize(maxVisible, height int)
 }
+
+// Widget-backed editors let the TUI decode a bracketed paste as one
+// edit. A popup over an editor need not accept pasted text.
+type pasteState interface{ canPaste() bool }
+
+const (
+	pasteStart = "\x1b[200~"
+	pasteEnd   = "\x1b[201~"
+	pasteLimit = 1 << 20 // Match the TUI's maximum paste size.
+)
 
 // cursorState is a block that leaves the terminal's own cursor visible and
 // says which column of its last line the cursor belongs in, 1-based.
@@ -216,12 +227,18 @@ func (s *session) close() {
 }
 
 func (s *session) drive(state screenState, maxVisible int) error {
+	if editor, ok := state.(pasteState); ok && editor.canPaste() {
+		if err := s.screen.enablePaste(); err != nil {
+			return err
+		}
+	}
 	return drive(state, s.screen, s.size, maxVisible, s.source)
 }
 
 // drive draws the block and feeds it keys until one ends it.
 func drive(state screenState, screen *renderer, size func() (int, int), maxVisible int, source input) error {
-	var pending []byte
+	var pending, paste []byte
+	editor, _ := state.(pasteState)
 	var loads loadQueue
 	for {
 		loads.finish()
@@ -262,6 +279,26 @@ func drive(state screenState, screen *renderer, size func() (int, int), maxVisib
 		}
 		pending = append(pending, chunk...)
 		for len(pending) > 0 {
+			if paste != nil {
+				// A paste may pause between reads, even within the end
+				// marker. Keep enough bytes to recognize that split.
+				end := bytes.Index(pending, []byte(pasteEnd))
+				n := end
+				if end < 0 {
+					n = max(0, len(pending)-len(pasteEnd)+1)
+				}
+				paste = append(paste, pending[:min(n, pasteLimit+len(pasteStart)-len(paste))]...)
+				if end < 0 {
+					pending = pending[n:]
+					break
+				}
+				pending = pending[end+len(pasteEnd):]
+				if editor.canPaste() {
+					state.apply(key{kind: keyOther, sequence: string(paste) + pasteEnd})
+				}
+				paste = nil
+				continue
+			}
 			k, consumed := decode(pending, true)
 			if consumed == 0 {
 				// An incomplete sequence: a split escape sequence or the Esc
@@ -282,6 +319,10 @@ func drive(state screenState, screen *renderer, size func() (int, int), maxVisib
 				k.sequence = string(pending[:consumed])
 			}
 			pending = pending[consumed:]
+			if editor != nil && k.sequence == pasteStart {
+				paste = []byte(pasteStart)
+				continue
+			}
 			switch state.apply(k) {
 			case actionSelect:
 				// What was typed past the answer is for the next prompt.
@@ -549,7 +590,8 @@ type renderer struct {
 	// where draw left it after the last character.
 	column int
 	// ended says the block was erased for good; nothing is drawn after.
-	ended bool
+	ended     bool
+	bracketed bool
 	// abandoned says the block was given up while a write to a stalled
 	// terminal still held mu: nothing is drawn after, and the block is not
 	// erased either once the lock is free. It is set without the lock.
@@ -559,6 +601,18 @@ type renderer struct {
 // abandon gives the block up without waiting for a draw in progress: from
 // now on nothing is drawn and nothing erased.
 func (r *renderer) abandon() { r.abandoned.Store(true) }
+
+// Keep terminal mode changes serialized with cleanup on signals.
+func (r *renderer) enablePaste() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ended || r.abandoned.Load() {
+		return ErrInterrupted
+	}
+	r.bracketed = true
+	_, err := io.WriteString(r.w, "\x1b[?2004h")
+	return err
+}
 
 func (r *renderer) draw(lines []string) error {
 	r.mu.Lock()
@@ -609,6 +663,10 @@ func (r *renderer) end() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ended = true
+	if r.bracketed {
+		r.bracketed = false
+		_, _ = io.WriteString(r.w, "\x1b[?2004l")
+	}
 	if r.abandoned.Load() {
 		r.lines, r.drawn = nil, false
 		return nil

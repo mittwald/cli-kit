@@ -137,3 +137,23 @@ func TestLockedInputExactFit(t *testing.T) {
 		wantContains(t, h, text)
 	}
 }
+
+func TestInputRecoversSuffixAfterResize(t *testing.T) {
+	for _, tc := range []struct {
+		text, suffix string
+		width        int
+	}{
+		{"0123456789", "56789", 8},
+		{"prefix界e\u0301", "界e\u0301", 6},
+	} {
+		field := NewInput()
+		field.SetValue(tc.text)
+		h := NewHeadless(New(field), 20, 1)
+		h.Resize(1, 1)
+		h.Resize(tc.width, 1)
+		wantContains(t, h, tc.suffix)
+		if x, y := h.Cursor(); x != tc.width-2 || y != 0 {
+			t.Fatal(x, y, h.Screen())
+		}
+	}
+}

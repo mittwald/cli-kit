@@ -308,9 +308,12 @@ func (in *Input) HandleMouse(m Mouse) bool {
 	return true
 }
 
+// Attach connects keyboard navigation and presets before the first draw.
+func (in *Input) Attach(a *App) { in.app = a }
+
 // Draw pads both ends of the field by one cell when space permits.
 func (in *Input) Draw(c Canvas) {
-	in.app, in.width, in.arrow = c.App(), c.Width(), 0
+	in.width, in.arrow = c.Width(), 0
 	th := c.Theme()
 	focused := c.Focused(in)
 	style := th.Field
@@ -355,13 +358,27 @@ func (in *Input) Draw(c Canvas) {
 	}
 	col := in.ed.col
 	in.first = min(in.first, col)
-	if in.first > 0 && len(shown) <= room && colWidth(shown, len(shown)) <= room {
-		in.first = 0
-	}
-	// The width before the cursor is measured once and shrinks with every
-	// cluster scrolled out, so a long value does not take quadratic time.
-	for dist := colWidth(shown[in.first:], col-in.first); dist > room; in.first++ {
+	// Keep the caret visible. When more space opens up, reclaim whole
+	// clusters on the left without shifting text that still fills the row.
+	dist := colWidth(shown[in.first:], col-in.first)
+	for ; dist > room; in.first++ {
 		dist -= clusterWidth(shown[in.first])
+	}
+	if in.first > 0 && dist < room {
+		used := dist
+		for _, cl := range shown[col:] {
+			used += clusterWidth(cl)
+			if used >= room {
+				break
+			}
+		}
+		for in.first > 0 && used < room {
+			used += clusterWidth(shown[in.first-1])
+			if used > room {
+				break
+			}
+			in.first--
+		}
 	}
 	x := 0
 	for _, cl := range shown[in.first:] {

@@ -108,9 +108,6 @@ func (t *Tabs) show(name string, activate bool) {
 	a.ensureFocus(owner)
 	prev := owner.focus
 	inside := pathTo(t, prev) != nil
-	if inside && prev != t {
-		t.last[t.current] = prev
-	}
 	t.Pages.Show(name)
 	// Respect a focus change made by OnChange.
 	if (!inside && !activate) || t.current != name || !same(owner.focus, prev) || !slices.Contains(a.layers, owner) {
@@ -161,12 +158,15 @@ func (t *Tabs) Size(width, height int) (int, int) {
 	return min(width, max(w, t.barWidth())), min(height, h+1)
 }
 
-// Draw draws the tab bar and the current page.
-func (t *Tabs) Draw(c Canvas) {
-	// Tab and mouse navigation can move focus to the bar before Show runs.
-	if f, ok := c.f.focus.(Focusable); ok && f != t && c.HasFocus(t) {
+// Remember each page's last field even when several keys arrive between frames.
+func (t *Tabs) rememberFocus(f Focusable) {
+	if f != t {
 		t.last[t.current] = f
 	}
+}
+
+// Draw draws the tab bar and the current page.
+func (t *Tabs) Draw(c Canvas) {
 	bar := c.Sub(0, 0, c.Width(), 1).WithStyle(c.Theme().Bar)
 	bar.Fill("")
 	t.hits = t.hits[:0]

@@ -22,7 +22,7 @@ type Form struct {
 	fields  []formField
 	buttons []*Button
 	keymap  *Keymap
-	// app is the application the form was last drawn in, which moves the
+	// app is the application the form belongs to, which moves the
 	// focus for the arrow keys.
 	app *App
 
@@ -138,9 +138,11 @@ func fieldHeight(fd formField, width, height int) (field, total int) {
 	return field, total
 }
 
+// Attach connects the Form to the application before keyboard input.
+func (f *Form) Attach(a *App) { f.app = a }
+
 // Draw draws the fields, their labels, errors and hints, and the buttons.
 func (f *Form) Draw(c Canvas) {
-	f.app = c.App()
 	// A switch may have a new label since it was added.
 	f.alignSwitches()
 	th := c.Theme()
@@ -469,7 +471,12 @@ func (m *menu) pick(i int) {
 	if i < 0 || i >= len(m.items) || m.items[i].Disabled || m.items[i].Separator {
 		return
 	}
+	anchor := m.app.top().opts.Anchor
 	m.app.Pop()
+	// A page switch can detach a preset menu while it is open.
+	if anchor != nil && !same(m.app.Focused(), anchor) {
+		return
+	}
 	if m.items[i].Action != nil {
 		m.items[i].Action()
 	}

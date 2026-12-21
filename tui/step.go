@@ -352,10 +352,12 @@ func (n *stepInput[T, F]) PreferredWidth() int {
 	return w
 }
 
+// Attach connects the stepInput to the application before keyboard input.
+func (n *stepInput[T, F]) Attach(a *App) { n.app = a }
+
 // Draw keeps the unit outside the editable area and drops the step
 // buttons first when space is tight.
 func (n *stepInput[T, F]) Draw(c Canvas) {
-	n.app = c.App()
 	th, focused := c.Theme(), c.Focused(n.owner)
 	style := th.Field
 	if focused || n.popup {

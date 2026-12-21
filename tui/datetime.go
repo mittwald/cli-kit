@@ -595,9 +595,12 @@ func datePartStyle(th Theme) theme.Style {
 	return theme.Join(th.FieldFocused, mark, theme.Bold)
 }
 
+// Attach connects the DateTimeInput to the application before keyboard input.
+func (d *DateTimeInput) Attach(a *App) { d.app = a }
+
 // Draw draws the selected part or the text being edited and its preview.
 func (d *DateTimeInput) Draw(c Canvas) {
-	d.app, d.width = c.App(), c.Width()
+	d.width = c.Width()
 	th := c.Theme()
 	if d.popup == nil {
 		for i, line := range d.hintLines(d.width, c.Height(), th) {

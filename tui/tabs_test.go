@@ -180,3 +180,59 @@ func TestTabsSwitchUnderPopup(t *testing.T) {
 		})
 	}
 }
+
+func TestTabsRememberFocusWithoutDraw(t *testing.T) {
+	first, second := NewInput(), NewInput()
+	tabs := NewTabs()
+	tabs.AddTab("a", "One", VBox(Fit(first), Fit(second)))
+	app := New(tabs)
+	h := NewHeadless(app, 40, 6)
+	h.Feed("\t\t\t\r")
+	if app.Focused() != second {
+		t.Fatal("batched keys lost second field")
+	}
+	app.Focus(first)
+	app.Focus(tabs)
+	h.Press("enter")
+	if app.Focused() != first {
+		t.Fatal("programmatic focus lost first field")
+	}
+}
+
+func TestTabsAttachBeforeNextKey(t *testing.T) {
+	first := NewInput().SetReadOnly(true)
+	second := NewInput().SetReadOnly(true).SetPresets("Atlas", "Orion")
+	tabs := NewTabs()
+	tabs.AddTab("a", "One", NewInput())
+	tabs.AddTab("b", "Two", VBox(Fit(first), Fit(second)))
+	app := New(tabs)
+	h := NewHeadless(app, 40, 6)
+	h.Feed("\x1b2\x1b[B\x1bOQ")
+	if app.Layers() != 1 {
+		t.Fatal("unseen fields ignored navigation or F2", h.Screen())
+	}
+	h.Press("down", "enter")
+	if second.Value() != "Orion" || app.Focused() != second {
+		t.Fatal(second.Value(), h.Screen())
+	}
+}
+
+func TestTabsDetachedPreset(t *testing.T) {
+	field := NewInput().SetReadOnly(true).SetPresets("Atlas", "Orion")
+	field.SetValue("before")
+	tabs := NewTabs()
+	tabs.AddTab("a", "One", field)
+	tabs.AddTab("b", "Two", NewInput())
+	app := New(tabs)
+	h := NewHeadless(app, 40, 8)
+	h.Press("tab", "f2")
+	if app.Layers() != 1 {
+		t.Fatal("missing preset dropdown")
+	}
+	tabs.Show("b")
+	h.Press("enter")
+	tabs.Show("a")
+	if app.Layers() != 0 || field.Value() != "before" || !field.ReadOnly() {
+		t.Fatal(field.Value(), field.Editing(), h.Screen())
+	}
+}
