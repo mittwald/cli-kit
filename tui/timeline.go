@@ -92,14 +92,14 @@ func (s *Timeline) checkDay() error {
 		if t.Location() != s.punches[0].Location() || !civilDay(t).Equal(civilDay(s.punches[0])) {
 			return errors.New("punches must share a day and location")
 		}
-		if i > 0 && !timelineBefore(s.punches[i-1], t) {
+		if i > 0 && !s.punches[i-1].Before(t) {
 			return fmt.Errorf("punch %d must follow %s", i+1, timelineClock(s.punches[i-1]))
 		}
 	}
 	if s.running() {
 		last := s.punches[len(s.punches)-1]
 		now := s.reference.In(last.Location())
-		if !civilDay(last).Equal(civilDay(now)) || now.Before(last) || timelineMinutes(now) < timelineMinutes(last) {
+		if !civilDay(last).Equal(civilDay(now)) || now.Before(last) {
 			return errors.New("reference must be on the same day at or after the last punch")
 		}
 		s.reference = now
@@ -108,11 +108,8 @@ func (s *Timeline) checkDay() error {
 }
 
 func timelineMinutes(t time.Time) int { return t.Hour()*60 + t.Minute() }
-func timelineBefore(a, b time.Time) bool {
-	return a.Before(b) && timelineMinutes(a) < timelineMinutes(b)
-}
-func (s *Timeline) running() bool { return len(s.punches)%2 == 1 && !s.reference.IsZero() }
-func (s *Timeline) missing() bool { return len(s.punches)%2 == 1 && s.reference.IsZero() }
+func (s *Timeline) running() bool     { return len(s.punches)%2 == 1 && !s.reference.IsZero() }
+func (s *Timeline) missing() bool     { return len(s.punches)%2 == 1 && s.reference.IsZero() }
 
 // SetReference updates the provisional end of a running interval. A zero
 // time marks a missing end. Seconds are discarded.
@@ -124,6 +121,15 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 	}
 	for _, d := range s.endpoints {
 		d.ref = s.clock()
+	}
+	// Reparse live text and retry an adjustment that was beyond the old
+	// reference. Both endpoints share a session, and changing the start
+	// also refreshes the end, so notify the active period only once.
+	for _, d := range s.endpoints {
+		if !d.ReadOnly() {
+			d.changed()
+			break
+		}
 	}
 	s.updateLabels(time.Time{})
 	return s
@@ -297,11 +303,11 @@ func (s *Timeline) validate(i int, clocks ...time.Time) error {
 	if err != nil {
 		return err
 	}
-	if i > 0 && !timelineBefore(s.punches[i-1], a) {
+	if i > 0 && !s.punches[i-1].Before(a) {
 		return fmt.Errorf("start after %s", timelineClock(s.punches[i-1]))
 	}
 	if len(clocks) == 1 {
-		if s.running() && (a.After(s.reference) || timelineMinutes(a) > timelineMinutes(s.reference)) {
+		if s.running() && a.After(s.reference) {
 			return fmt.Errorf("start no later than %s", timelineClock(s.reference))
 		}
 		return nil
@@ -310,10 +316,10 @@ func (s *Timeline) validate(i int, clocks ...time.Time) error {
 	if err != nil {
 		return err
 	}
-	if !timelineBefore(a, b) {
+	if !a.Before(b) {
 		return errors.New("end must follow start")
 	}
-	if i+2 < len(s.punches) && !timelineBefore(b, s.punches[i+2]) {
+	if i+2 < len(s.punches) && !b.Before(s.punches[i+2]) {
 		return fmt.Errorf("end before %s", timelineClock(s.punches[i+2]))
 	}
 	return nil
@@ -333,7 +339,9 @@ func (s *Timeline) makeFields() {
 		}
 		pair := NewDateTimeRangeInput(TimeOnly, s.clock()).SetReadOnly(true)
 		pair.SetValue(s.punches[i], s.punches[i+1])
-		pair.Validate = func(a, b time.Time) error { return s.validate(i, a, b) }
+		// During a clock rollback the earlier instant may show a later
+		// clock time. Compare only after resolving each original offset.
+		pair.validateOrder = func(a, b time.Time) error { return s.validate(i, a, b) }
 		pair.OnChange = func(a, b time.Time) { s.edit(i, a, b) }
 		s.fields = append(s.fields, pair)
 		s.endpoints = append(s.endpoints, pair.start, pair.end)

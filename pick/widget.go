@@ -179,6 +179,9 @@ func newCalendarPrompt(opts CalendarOptions, span bool) (*widgetPrompt, *tui.Cal
 			opts.End = opts.Value
 		}
 		cal.SetRange(opts.Value, opts.End)
+		// While browsing, the calendar leaves Enter unbound. Accept the
+		// existing range even if the cursor has moved off it.
+		p.app.Keymap().Bind("accept", func() { p.submitted = true }, "enter")
 		p.legend, p.short = "space anchor · F3 view · enter accept · esc cancel", "space anchor · enter · esc"
 	} else {
 		cal.SetValue(opts.Value)

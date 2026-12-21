@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTabsRestoreFocus(t *testing.T) {
@@ -118,4 +119,25 @@ func TestTabsFitActivePage(t *testing.T) {
 	h := NewHeadless(New(VBox(Fit(tabs), Fit(NewLabel("below", "")))), 30, 8)
 	h.Press("alt+2")
 	wantContains(t, h, "second\nmore\nbelow")
+}
+
+func TestTabsClickLockedField(t *testing.T) {
+	field := NewDateTimeInput(TimeOnly, time.Time{}).SetReadOnly(true)
+	tabs := NewTabs()
+	tabs.AddTab("a", "One", field)
+	tabs.AddTab("b", "Two", NewLabel("label", ""))
+	app := New(tabs, WithMouse())
+	h := NewHeadless(app, 40, 5)
+	h.Click(3, 1)
+	if app.Focused() != field {
+		t.Fatalf("clicked field, focus %T", app.Focused())
+	}
+	h.Click(3, 3)
+	if app.Focused() != field {
+		t.Fatal("blank page click moved focus to title")
+	}
+	h.Click(7, 0)
+	if tabs.Current() != "b" || app.Focused() != tabs {
+		t.Fatal("title click did not activate tab")
+	}
 }

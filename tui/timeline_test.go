@@ -215,3 +215,69 @@ func TestTimelineRepeatedHourUndo(t *testing.T) {
 		t.Fatal(day.Value())
 	}
 }
+
+func TestTimelineReferenceRevalidatesEdit(t *testing.T) {
+	for _, mode := range []string{"typed", "adjusted", "relative"} {
+		t.Run(mode, func(t *testing.T) {
+			times := timelineTimes(0, 60, 61, 120)
+			day := NewTimelineInput(times[:1], times[1])
+			h := NewHeadless(New(day), 64, 10)
+			h.Press("enter")
+			want := times[2]
+			switch mode {
+			case "typed":
+				h.Paste("09:01")
+			case "adjusted":
+				h.Press("left", "up", "right", "up")
+			case "relative":
+				h.Paste("now")
+				want = times[3]
+			}
+			if mode != "relative" && day.Err() == nil {
+				t.Fatal("future punch accepted")
+			}
+			var updates []time.Time
+			day.OnChange = func(v []time.Time) { updates = append(updates, v[0]) }
+			day.SetReference(times[3])
+			h.Press("enter")
+			work, _ := day.Totals()
+			if day.Err() != nil || day.Editing() || day.Value()[0] != want || work != times[3].Sub(want) || !slices.Equal(updates, []time.Time{want}) {
+				t.Fatalf("value %v, work %v, updates %v, error %v\n%s", day.Value(), work, updates, day.Err(), h.Screen())
+			}
+		})
+	}
+}
+
+func TestTimelineRollbackOrder(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	a := time.Date(2026, 11, 1, 5, 45, 0, 0, time.UTC).In(loc)
+	b := a.Add(30 * time.Minute) // 01:45 EDT to 01:15 EST.
+	for _, running := range []bool{false, true} {
+		punches := []time.Time{a, b}
+		if running {
+			punches = punches[:1]
+		}
+		day := NewTimelineInput(punches, b)
+		if work, _ := day.Totals(); day.Err() != nil || work != 30*time.Minute {
+			t.Errorf("running %v: work %v, error %v", running, work, day.Err())
+			continue
+		}
+		h := NewHeadless(New(day), 64, 10)
+		h.Press("enter", "up", "enter")
+		if work, _ := day.Totals(); day.Err() != nil || day.Editing() || work != 29*time.Minute || day.Value()[0] != a.Add(time.Minute) {
+			t.Fatal(day.Value(), day.Err(), h.Screen())
+		}
+		if !running {
+			h.Press("right", "enter", "up", "enter")
+			if work, _ := day.Totals(); day.Err() != nil || work != 30*time.Minute || day.Value()[1] != b.Add(time.Minute) {
+				t.Fatal(day.Value(), day.Err(), h.Screen())
+			}
+		}
+	}
+	if NewTimeline([]time.Time{b, a}, time.Time{}).Err() == nil {
+		t.Fatal("accepted reversed instants")
+	}
+}

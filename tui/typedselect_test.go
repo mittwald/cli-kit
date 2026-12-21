@@ -103,3 +103,52 @@ func TestListRange(t *testing.T) {
 		t.Fatal("ordinary marks", l.Marked())
 	}
 }
+
+func TestTypedSelectClearWholeFilter(t *testing.T) {
+	s := NewSelectManyOrType([]string{"Atlas", "Orion"})
+	h := NewHeadless(New(s), 40, 8)
+	h.Press("down", "space")
+	h.Type("test")
+	h.Press("space", "left", "ctrl+u")
+	if s.Filter() != "" || !slices.Equal(s.Values(), []string{"Orion", "test"}) {
+		t.Fatal(s.Filter(), s.Values())
+	}
+}
+
+func TestListRangeRefilterCells(t *testing.T) {
+	l := NewList(func(row string) []Span { return []Span{{Text: "blue " + row}} }).SetRangeMode(true)
+	l.SetItems([]string{"A", "B"})
+	l.SetFilter("blue")
+	h := NewHeadless(New(l), 40, 6)
+	h.Press("down", "space")
+	l.SetCells(func(row string) []Line {
+		if row == "A" {
+			row = "blue A"
+		}
+		return []Line{Text(row, "")}
+	})
+	if a, b := l.Range(); a != 0 || b != 0 {
+		t.Fatal(a, b)
+	}
+	confirmed := false
+	l.OnRange = func(int, int) { confirmed = true }
+	h.Press("space")
+	if confirmed {
+		t.Fatal("removing the anchored row left a range in progress")
+	}
+	// Removing A must move B's anchor to its new visible index.
+	h.Press("esc")
+	l.AppendItems("C")
+	l.SetCells(func(row string) []Line { return []Line{Text("blue "+row, "")} })
+	h.Press("down", "space")
+	l.SetCells(func(row string) []Line {
+		if row != "A" {
+			row = "blue " + row
+		}
+		return []Line{Text(row, "")}
+	})
+	h.Press("down", "space")
+	if !confirmed || !slices.Equal(l.Marked(), []string{"B", "C"}) {
+		t.Fatal("lost the surviving anchor", l.Marked())
+	}
+}

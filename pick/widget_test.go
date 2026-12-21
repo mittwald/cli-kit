@@ -104,3 +104,15 @@ func TestWidgetPromptFitting(t *testing.T) {
 		t.Fatal(line)
 	}
 }
+
+func TestInlineCalendarKeepRange(t *testing.T) {
+	a := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	b := a.AddDate(0, 0, 7)
+	for _, keys := range []string{"\r", "\x1b[C\r"} {
+		p, cal := newCalendarPrompt(CalendarOptions{Reference: a, Value: a, End: b}, true)
+		driveWidget(t, p, keys)
+		if start, end := cal.Range(); start != a || end != b {
+			t.Fatal(start, end)
+		}
+	}
+}

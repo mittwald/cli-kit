@@ -16,6 +16,7 @@ type DateTimeRangeInput struct {
 	updating      bool
 	showDayCounts bool
 	hints         dateHints
+	validateOrder func(start, end time.Time) error // For clocks with known dates and offsets.
 
 	// OnChange receives valid edits, including live previews.
 	OnChange func(start, end time.Time)
@@ -84,7 +85,11 @@ func (r *DateTimeRangeInput) Err() error {
 	if r.start.mode == DateOnly {
 		a, b = civilDay(a), civilDay(b)
 	}
-	if b.Before(a) {
+	if r.validateOrder != nil {
+		if err := r.validateOrder(start, end); err != nil {
+			return err
+		}
+	} else if b.Before(a) {
 		return errors.New("end must be on or after start")
 	}
 	if r.Validate != nil {

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -432,6 +433,12 @@ func (l *List[T]) filterChanged() {
 // on the item it was on where it is still shown.
 // It reports whether it announced a new cursor item to OnCursor.
 func (l *List[T]) refilter() (notified bool) {
+	// Like the cursor, a range anchor follows its item across changes
+	// to the visible rows. If that item disappears, cancel the range.
+	anchorItem := -1
+	if l.anchor >= 0 {
+		anchorItem = l.shown[l.anchor]
+	}
 	at := -1
 	if l.cursor < len(l.shown) {
 		at = l.shown[l.cursor]
@@ -464,12 +471,13 @@ func (l *List[T]) refilter() (notified bool) {
 		}
 		l.shown = append(l.shown, i)
 	}
-	l.cursor = min(l.cursor, max(len(l.shown)-1, 0))
-	for i, j := range l.shown {
-		if j == at {
-			l.cursor = i
-			break
-		}
+	if anchorItem >= 0 {
+		l.anchor = slices.Index(l.shown, anchorItem)
+	}
+	if i := slices.Index(l.shown, at); i >= 0 {
+		l.cursor = i
+	} else {
+		l.cursor = min(l.cursor, max(len(l.shown)-1, 0))
 	}
 	return false
 }

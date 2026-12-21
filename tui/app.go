@@ -688,14 +688,19 @@ func (a *App) handleMouse(m Mouse) {
 		if pathTo(top, r.w) == nil {
 			continue
 		}
+		rel := m
+		rel.X, rel.Y = m.X-r.x, m.Y-r.y
+		// A focusable container may only own part of its rectangle.
+		// Check before moving focus, even if a child declined the click.
+		if hit, ok := r.w.(interface{ mouseHit(x, y int) bool }); ok && !hit.mouseHit(rel.X, rel.Y) {
+			continue
+		}
 		if m.Action == MousePress && m.Button == MouseLeft {
 			if f, ok := r.w.(Focusable); ok && f.CanFocus() {
 				a.setFocus(a.top(), f)
 			}
 		}
 		if c, ok := r.w.(Clicker); ok {
-			rel := m
-			rel.X, rel.Y = m.X-r.x, m.Y-r.y
 			if c.HandleMouse(rel) {
 				return
 			}

@@ -178,8 +178,14 @@ func (s *TypedSelect) Values() []string {
 
 // HandleKey edits the search line.
 func (s *TypedSelect) HandleKey(k Key) bool {
-	if s.many && k.String() == "space" {
-		return false
+	switch k.String() {
+	case "ctrl+u":
+		s.SetFilter("")
+		return true
+	case "space":
+		if s.many {
+			return false
+		}
 	}
 	took, changed := s.list.filter.handle(k)
 	if changed {

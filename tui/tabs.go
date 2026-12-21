@@ -211,9 +211,11 @@ func (t *Tabs) drawBar(bar Canvas) {
 	}
 }
 
+func (*Tabs) mouseHit(_, y int) bool { return y == 0 }
+
 // HandleMouse selects tabs by click or wheel on the title row.
 func (t *Tabs) HandleMouse(m Mouse) bool {
-	if m.Y != 0 || m.Action != MousePress {
+	if !t.mouseHit(m.X, m.Y) || m.Action != MousePress {
 		return false
 	}
 	switch m.Button {
