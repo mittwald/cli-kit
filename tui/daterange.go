@@ -16,7 +16,6 @@ type DateTimeRangeInput struct {
 	updating      bool
 	showDayCounts bool
 	hints         dateHints
-	validateOrder func(start, end time.Time) error // For clocks with known dates and offsets.
 
 	// OnChange receives valid edits, including live previews.
 	OnChange func(start, end time.Time)
@@ -85,11 +84,7 @@ func (r *DateTimeRangeInput) Err() error {
 	if r.start.mode == DateOnly {
 		a, b = civilDay(a), civilDay(b)
 	}
-	if r.validateOrder != nil {
-		if err := r.validateOrder(start, end); err != nil {
-			return err
-		}
-	} else if b.Before(a) {
+	if b.Before(a) {
 		return errors.New("end must be on or after start")
 	}
 	if r.Validate != nil {
@@ -225,7 +220,7 @@ func (r *DateTimeRangeInput) split(text string) bool {
 	if !ok {
 		return false
 	}
-	t, err := r.start.format.parseDateTime(left, r.start.mode, r.start.ref, r.start.value, false)
+	t, err := r.start.parse(left, r.start.ref, r.start.value, false)
 	if err != nil {
 		return false
 	}
@@ -235,7 +230,12 @@ func (r *DateTimeRangeInput) split(text string) bool {
 		r.original = &datePair{r.start.value, r.end.value}
 	}
 	r.start.SetValue(t)
-	r.end.SetValue(t)
+	// An endpoint on a timeline already has its own date and UTC offset.
+	if !r.end.onDay {
+		r.end.SetValue(t)
+	} else {
+		r.end.SetValue(r.end.value)
+	}
 	if r.start.app != nil {
 		r.start.app.Focus(r.end)
 	}

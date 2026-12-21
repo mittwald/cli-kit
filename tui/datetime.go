@@ -23,6 +23,7 @@ type DateTimeInput struct {
 	mode         DateTimeMode
 	format       DateFormat
 	ref, value   time.Time
+	onDay        bool   // Timeline clocks show just the time but retain their date and offset.
 	part         string // Selected Go layout token, independent of display order.
 	preferred    int
 	edit         *editor
@@ -145,13 +146,27 @@ func (d *DateTimeInput) SetValue(t time.Time) {
 	if d.mode == DateTime {
 		t = t.In(d.ref.Location())
 	}
-	d.value = normalizeTime(t, d.mode)
+	d.value = d.normalize(t)
 	d.edit, d.first, d.preferred = nil, 0, t.Day()
 	d.part = dayPart
 	if d.mode == TimeOnly {
 		d.part = minutePart
 	}
 	d.refreshEnd()
+}
+
+func (d *DateTimeInput) normalize(t time.Time) time.Time {
+	if d.onDay {
+		return t
+	}
+	return normalizeTime(t, d.mode)
+}
+
+func (d *DateTimeInput) parse(text string, ref, base time.Time, rangeEnd bool) (time.Time, error) {
+	if d.onDay {
+		return parseTimelineClock(text, ref, base)
+	}
+	return d.format.parseDateTime(text, d.mode, ref, base, rangeEnd)
 }
 
 func (d *DateTimeInput) parsed() (time.Time, error) {
@@ -201,7 +216,7 @@ func (d *DateTimeInput) refreshPreview(text string) {
 			return
 		}
 	}
-	d.preview, d.parseErr = d.format.parseDateTime(text, d.mode, ref, base, rangeEnd)
+	d.preview, d.parseErr = d.parse(text, ref, base, rangeEnd)
 }
 
 func (d *DateTimeInput) refreshEnd() {
@@ -408,8 +423,11 @@ func (d *DateTimeInput) adjust(n int) {
 			unit = time.Second
 		}
 		t = t.Add(time.Duration(n) * unit)
+		if d.onDay && !civilDay(t).Equal(civilDay(d.value)) {
+			return
+		}
 		if d.mode == TimeOnly || validYear(t) {
-			d.value, d.edit, d.preferred = normalizeTime(t, d.mode), nil, t.Day()
+			d.value, d.edit, d.preferred = d.normalize(t), nil, t.Day()
 			d.changed()
 		}
 	}

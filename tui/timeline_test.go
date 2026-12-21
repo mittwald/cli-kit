@@ -281,3 +281,115 @@ func TestTimelineRollbackOrder(t *testing.T) {
 		t.Fatal("accepted reversed instants")
 	}
 }
+
+func TestTimelineCancelAfterReferenceMovesBack(t *testing.T) {
+	times := timelineTimes(0, 60, 120, 180)
+	day := NewTimelineInput(times[2:3], times[3])
+	h := NewHeadless(New(day), 64, 9)
+	h.Press("enter")
+	h.Paste("08:00")
+	day.SetReference(times[1])
+	if day.Err() != nil || day.Value()[0] != times[0] {
+		t.Fatal(day.Value(), day.Err())
+	}
+	h.Press("esc")
+	if day.Value()[0] != times[2] || day.Err() == nil || day.Editing() {
+		t.Fatal(day.Value(), day.Err(), h.Screen())
+	}
+	if work, _ := day.Totals(); work != 0 {
+		t.Fatal(work)
+	}
+	day.SetReference(times[3])
+	h.Draw()
+	if day.Err() != nil || !strings.Contains(h.Screen(), "10:00") {
+		t.Fatal(day.Err(), h.Screen())
+	}
+}
+
+func TestTimelineRollbackRelative(t *testing.T) {
+	loc, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	a := time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC).In(loc)
+	ref := a.Add(90 * time.Minute)
+	for _, tc := range []struct {
+		text string
+		work time.Duration
+	}{{"now", 0}, {"jetzt", 0}, {"-15m", 15 * time.Minute}, {"-60m", time.Hour}} {
+		t.Run(tc.text, func(t *testing.T) {
+			day := NewTimelineInput([]time.Time{a}, ref)
+			h := NewHeadless(New(day), 60, 10)
+			h.Press("enter")
+			h.Paste(tc.text)
+			h.Press("tab", "enter")
+			want := ref.Add(-tc.work)
+			if work, _ := day.Totals(); day.Err() != nil || day.Editing() || day.Value()[0] != want || work != tc.work {
+				t.Fatal(day.Value(), day.Err(), work, h.Screen())
+			}
+			h.Press("enter", "down", "esc")
+			if day.Value()[0] != want {
+				t.Fatal("undo changed the instant", day.Value())
+			}
+		})
+	}
+	day := NewTimelineInput([]time.Time{a, ref}, ref)
+	h := NewHeadless(New(day), 60, 10)
+	h.Press("enter")
+	h.Paste("01:45..+30m")
+	h.Press("enter")
+	if work, _ := day.Totals(); day.Err() != nil || day.Editing() || work != 30*time.Minute || day.Value()[1] != a.Add(75*time.Minute) {
+		t.Fatal(day.Value(), day.Err(), work, h.Screen())
+	}
+}
+
+func TestTimelineInitialSelection(t *testing.T) {
+	for _, sibling := range []bool{false, true} {
+		day := NewTimelineInput(timelineTimes(0, 60, 90), time.Time{})
+		day.SetSelected(1)
+		var root Widget = day
+		before := NewInput()
+		if sibling {
+			root = VBox(Fit(before), Grow(day))
+		}
+		app := New(root)
+		h := NewHeadless(app, 60, 12)
+		if sibling {
+			if app.Focused() != before {
+				t.Fatal("stole sibling focus")
+			}
+			h.Press("tab")
+		}
+		if day.Selected() != 1 || app.Focused() != day.endpoints[1] {
+			t.Fatal(day.Selected(), h.Screen())
+		}
+		h.Press("left")
+		if day.Selected() != 0 {
+			t.Fatal("cannot return to first punch")
+		}
+	}
+}
+
+func TestTimelineReferenceRetreatsDuringPreview(t *testing.T) {
+	times := timelineTimes(0, 60, 120)
+	day := NewTimelineInput(times[:1], times[2])
+	h := NewHeadless(New(day), 64, 9)
+	h.Press("enter")
+	h.Paste("now")
+	var updates []time.Time
+	day.OnChange = func(v []time.Time) { updates = append(updates, v[0]) }
+	day.SetReference(times[1])
+	if day.Err() != nil || !slices.Equal(updates, times[1:2]) {
+		t.Fatal(day.Err(), updates)
+	}
+	h.Press("esc", "enter")
+	h.Paste("08:50")
+	day.SetReference(times[0])
+	if day.Err() == nil || day.Value()[0] != times[0] || !day.Editing() {
+		t.Fatal(day.Err(), day.Value())
+	}
+	h.Press("esc")
+	if day.Err() != nil || day.Editing() || day.Value()[0] != times[0] {
+		t.Fatal(day.Err(), day.Value())
+	}
+}

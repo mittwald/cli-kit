@@ -152,3 +152,29 @@ func TestListRangeRefilterCells(t *testing.T) {
 		t.Fatal("lost the surviving anchor", l.Marked())
 	}
 }
+
+func TestListConfirmedRangeRefilterCells(t *testing.T) {
+	l := NewList(func(row string) []Span {
+		if row != "B" {
+			row = "blue " + row
+		}
+		return []Span{{Text: row}}
+	}).SetRangeMode(true)
+	l.SetItems([]string{"A", "B", "C"})
+	l.SetFilter("blue")
+	h := NewHeadless(New(l), 40, 6)
+	h.Press("space", "down", "space")
+	l.SetCells(func(row string) []Line { return []Line{Text("blue "+row, "")} })
+	if a, b := l.Range(); a != 0 || b != 2 || !slices.Equal(l.Marked(), []string{"A", "B", "C"}) {
+		t.Fatal(a, b, l.Marked())
+	}
+	l.SetCells(func(row string) []Line {
+		if row != "A" {
+			row = "blue " + row
+		}
+		return []Line{Text(row, "")}
+	})
+	if a, b := l.Range(); a != 2 || b != 2 || !slices.Equal(l.Marked(), []string{"C"}) {
+		t.Fatal(a, b, l.Marked())
+	}
+}

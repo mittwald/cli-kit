@@ -11,10 +11,11 @@ import (
 // periods are breaks. An odd final punch is running if a reference clock
 // is supplied, otherwise its end is missing.
 type Timeline struct {
-	punches, original                        []time.Time
+	punches                                  []time.Time
 	reference                                time.Time
 	horizontal, ranges, disabled, typeToEdit bool
 	selected                                 int
+	pendingFocus                             bool
 	app                                      *App
 	keys                                     *Keymap
 	fields                                   []Widget
@@ -63,7 +64,7 @@ func (s *Timeline) SetValue(punches []time.Time) {
 		d.session.active = false
 	}
 	s.punches = slices.Clone(punches)
-	s.fields, s.endpoints, s.original = nil, nil, nil
+	s.fields, s.endpoints = nil, nil
 	s.stamps = make([]timelineLabel, len(punches))
 	s.durations = make([]timelineLabel, len(punches))
 	s.lastEdit = time.Time{}
@@ -112,12 +113,16 @@ func (s *Timeline) running() bool     { return len(s.punches)%2 == 1 && !s.refer
 func (s *Timeline) missing() bool     { return len(s.punches)%2 == 1 && s.reference.IsZero() }
 
 // SetReference updates the provisional end of a running interval. A zero
-// time marks a missing end. Seconds are discarded.
+// time marks a missing end. Seconds are discarded. If undo restores a
+// punch later than the new reference, Err reports the conflict.
 func (s *Timeline) SetReference(ref time.Time) *Timeline {
 	s.reference = ref.Truncate(time.Minute)
-	if s.configErr != nil || s.checkDay() != nil {
+	if s.configErr != nil {
 		s.SetValue(s.punches)
 		return s
+	}
+	if s.running() {
+		s.reference = s.reference.In(s.punches[0].Location())
 	}
 	for _, d := range s.endpoints {
 		d.ref = s.clock()
@@ -129,6 +134,17 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 		if !d.ReadOnly() {
 			d.changed()
 			break
+		}
+	}
+	if s.checkDay() != nil {
+		// If the preview no longer fits, keep the edit open against the
+		// original start when possible. Esc can then undo the preview.
+		if last := len(s.endpoints) - 1; last >= 0 && !s.endpoints[last].ReadOnly() {
+			s.edit(last, s.endpoints[last].session.first)
+		}
+		if s.checkDay() != nil {
+			s.SetValue(s.punches)
+			return s
 		}
 	}
 	s.updateLabels(time.Time{})
@@ -213,7 +229,7 @@ func (s *Timeline) Attach(app *App) {
 
 // Children returns the visible range fields.
 func (s *Timeline) Children() []Widget {
-	if s.ranges {
+	if s.ranges && s.configErr == nil {
 		return s.fields
 	}
 	return nil
@@ -222,6 +238,19 @@ func (s *Timeline) Children() []Widget {
 // CanFocus lets the browser take focus. The range editor focuses its fields.
 func (s *Timeline) CanFocus() bool {
 	return !s.disabled && !s.ranges && s.configErr == nil && len(s.punches) > 0
+}
+
+// Enter at a requested punch once, then use ordinary endpoint order.
+// Explicit mouse focus on a different endpoint takes precedence.
+func (s *Timeline) initialFocus() Focusable {
+	if !s.pendingFocus || !s.ranges || s.disabled || s.configErr != nil || len(s.endpoints) == 0 {
+		return nil
+	}
+	if s.hasFocus() {
+		s.pendingFocus = false
+		return nil
+	}
+	return s.endpoints[s.selected]
 }
 
 // Keymap returns the browser shortcuts.
@@ -252,12 +281,15 @@ func (s *Timeline) Selected() int {
 // SetSelected moves to a punch, clamped to the available indexes.
 func (s *Timeline) SetSelected(i int) {
 	s.selected = min(max(i, 0), max(0, len(s.punches)-1))
-	if s.app != nil && s.app.Focused() != nil && s.hasFocus() {
+	if s.hasFocus() {
 		s.focusSelected()
+	} else {
+		s.pendingFocus = s.ranges && s.selected > 0
 	}
 }
 
 func (s *Timeline) focusSelected() {
+	s.pendingFocus = false
 	if s.disabled || s.configErr != nil || len(s.punches) == 0 {
 		return
 	}
@@ -278,15 +310,26 @@ func (s *Timeline) Editing() bool {
 	return false
 }
 
-// Resolve edits in the original date and location. Preserve the exact
-// instant of an unchanged punch during a repeated hour.
-func (s *Timeline) resolve(i int, clock time.Time) (time.Time, error) {
+// A relative expression names an instant, even when two instants have
+// the same wall clock. Only literal clocks need offset disambiguation.
+func parseTimelineClock(text string, ref, base time.Time) (time.Time, error) {
+	s := dateText(text)
+	if delta, ok := clockDelta(s); ok {
+		t := ref.In(base.Location()).Add(delta)
+		if !civilDay(t).Equal(civilDay(base)) {
+			return time.Time{}, errors.New("time must stay on the same day")
+		}
+		return t, nil
+	}
+	clock, ok := parseClock(s)
+	if !ok {
+		return time.Time{}, errors.New("use a time, e.g. 9:05, 1430 or 3pm")
+	}
 	if clock.Second() != 0 {
 		return time.Time{}, errors.New("use whole minutes")
 	}
-	base := s.original[i]
 	// Prefer the original UTC offset when a clock occurs twice. Resolve
-	// against a stable base so undo restores the same instant, too.
+	// against the value before the text edit, independent of previews.
 	delta := timelineMinutes(clock) - timelineMinutes(base)
 	if delta == 0 {
 		return base, nil
@@ -299,23 +342,17 @@ func (s *Timeline) resolve(i int, clock time.Time) (time.Time, error) {
 }
 
 func (s *Timeline) validate(i int, clocks ...time.Time) error {
-	a, err := s.resolve(i, clocks[0])
-	if err != nil {
-		return err
-	}
+	a := clocks[0]
 	if i > 0 && !s.punches[i-1].Before(a) {
 		return fmt.Errorf("start after %s", timelineClock(s.punches[i-1]))
 	}
 	if len(clocks) == 1 {
-		if s.running() && a.After(s.reference) {
+		if s.running() && (!civilDay(a).Equal(civilDay(s.reference)) || a.After(s.reference)) {
 			return fmt.Errorf("start no later than %s", timelineClock(s.reference))
 		}
 		return nil
 	}
-	b, err := s.resolve(i+1, clocks[1])
-	if err != nil {
-		return err
-	}
+	b := clocks[1]
 	if !a.Before(b) {
 		return errors.New("end must follow start")
 	}
@@ -326,22 +363,28 @@ func (s *Timeline) validate(i int, clocks ...time.Time) error {
 }
 
 func (s *Timeline) makeFields() {
-	s.original = slices.Clone(s.punches)
 	for i := 0; i < len(s.punches); i += 2 {
 		if i+1 == len(s.punches) {
 			start := NewDateTimeInput(TimeOnly, s.clock()).SetReadOnly(true)
+			start.onDay = true
 			start.SetValue(s.punches[i])
-			start.Validate = func(t time.Time) error { return s.validate(i, t) }
+			start.Validate = func(t time.Time) error {
+				// Undo must propagate the original value even if a changed
+				// reference makes it invalid. Recheck the day on restoration.
+				if start.ReadOnly() {
+					return nil
+				}
+				return s.validate(i, t)
+			}
 			start.OnChange = func(t time.Time) { s.edit(i, t) }
 			s.fields = append(s.fields, start)
 			s.endpoints = append(s.endpoints, start)
 			break
 		}
 		pair := NewDateTimeRangeInput(TimeOnly, s.clock()).SetReadOnly(true)
+		pair.start.onDay, pair.end.onDay = true, true
 		pair.SetValue(s.punches[i], s.punches[i+1])
-		// During a clock rollback the earlier instant may show a later
-		// clock time. Compare only after resolving each original offset.
-		pair.validateOrder = func(a, b time.Time) error { return s.validate(i, a, b) }
+		pair.Validate = func(a, b time.Time) error { return s.validate(i, a, b) }
 		pair.OnChange = func(a, b time.Time) { s.edit(i, a, b) }
 		s.fields = append(s.fields, pair)
 		s.endpoints = append(s.endpoints, pair.start, pair.end)
@@ -355,17 +398,21 @@ func (s *Timeline) makeFields() {
 func (s *Timeline) edit(i int, clocks ...time.Time) {
 	changed := false
 	for j, t := range clocks {
-		updated, _ := s.resolve(i+j, t) // Already checked by Validate.
-		if !s.punches[i+j].Equal(updated) {
-			s.punches[i+j] = updated
+		if !s.punches[i+j].Equal(t) {
+			s.punches[i+j] = t
 			changed = true
 		}
 	}
 	if !changed {
 		return
 	}
-	s.lastEdit = time.Now()
-	s.updateLabels(s.lastEdit)
+	if len(clocks) == 1 {
+		s.configErr = s.checkDay()
+	}
+	if s.configErr == nil {
+		s.lastEdit = time.Now()
+		s.updateLabels(s.lastEdit)
+	}
 	if s.OnChange != nil {
 		s.OnChange(s.Value())
 	}

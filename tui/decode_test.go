@@ -69,6 +69,16 @@ func TestDecodeKeys(t *testing.T) {
 		{"\x1b[97;2u", "A", 7},
 		{"\x1b[122;6u", "ctrl+shift+z", 8},
 		{"\x1b[13;2u", "shift+enter", 7},
+		{"\x1b[57414u", "enter", 8},
+		{"\x1b[57414;2u", "shift+enter", 10},
+		{"\x1b[57399u", "0", 8},
+		{"\x1b[57408u", "9", 8},
+		{"\x1b[57409u", ".", 8},
+		{"\x1b[57413u", "+", 8},
+		{"\x1b[57416u", ",", 8},
+		{"\x1b[57417;5u", "ctrl+left", 10},
+		{"\x1b[57422u", "pgdown", 8},
+		{"\x1b[57426u", "delete", 8},
 		{"ä", "ä", 2},
 	}
 	for _, tt := range tests {

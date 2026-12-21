@@ -348,8 +348,11 @@ func (in *Input) Draw(c Canvas) {
 			shown[i] = "•"
 		}
 	}
-	// Scroll so the cursor stays in view, with a cell for it at the end.
-	room := max(c.Width()-1, 0)
+	// Reserve the last cell only when drawing a caret.
+	room := c.Width()
+	if focused {
+		room = max(room-1, 0)
+	}
 	col := in.ed.col
 	in.first = min(in.first, col)
 	if in.first > 0 && len(shown) <= room && colWidth(shown, len(shown)) <= room {

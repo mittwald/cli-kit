@@ -126,3 +126,14 @@ func TestInputPresets(t *testing.T) {
 		t.Fatal(h.Screen())
 	}
 }
+
+func TestLockedInputExactFit(t *testing.T) {
+	for _, text := range []string{"界", "123456"} {
+		field := NewInput().SetReadOnly(true)
+		field.SetValue(text)
+		h := NewHeadless(New(field), textWidth(text)+2, 1)
+		wantContains(t, h, text)
+		h.Press("enter", "esc")
+		wantContains(t, h, text)
+	}
+}

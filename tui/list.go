@@ -439,6 +439,11 @@ func (l *List[T]) refilter() (notified bool) {
 	if l.anchor >= 0 {
 		anchorItem = l.shown[l.anchor]
 	}
+	// Confirmed ranges span every visible row between their two items.
+	first, last := -1, -1
+	if l.rangeMode && len(l.marks) > 0 {
+		first, last = l.Range()
+	}
 	at := -1
 	if l.cursor < len(l.shown) {
 		at = l.shown[l.cursor]
@@ -473,6 +478,15 @@ func (l *List[T]) refilter() (notified bool) {
 	}
 	if anchorItem >= 0 {
 		l.anchor = slices.Index(l.shown, anchorItem)
+	}
+	if first >= 0 {
+		clear(l.marks)
+		from, to := slices.Index(l.shown, first), slices.Index(l.shown, last)
+		if from >= 0 && to >= from {
+			for _, i := range l.shown[from : to+1] {
+				l.marks[i] = true
+			}
+		}
 	}
 	if i := slices.Index(l.shown, at); i >= 0 {
 		l.cursor = i

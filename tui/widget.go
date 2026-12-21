@@ -125,6 +125,14 @@ func focusables(root Widget) []Focusable {
 	var out []Focusable
 	var walk func(w Widget)
 	walk = func(w Widget) {
+		// A composite editor can request one specific entry point until
+		// it gains focus, without changing its children or mouse targets.
+		if c, ok := w.(interface{ initialFocus() Focusable }); ok {
+			if f := c.initialFocus(); f != nil {
+				out = append(out, f)
+				return
+			}
+		}
 		if f, ok := w.(Focusable); ok && f.CanFocus() {
 			out = append(out, f)
 		}

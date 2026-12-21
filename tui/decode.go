@@ -261,6 +261,13 @@ func modifiers(field string) Mod {
 	return mod
 }
 
+// Keypad keys from the Kitty keyboard protocol's functional key table.
+var keypadKeys = map[int]KeyCode{
+	57414: KeyEnter, 57417: KeyLeft, 57418: KeyRight, 57419: KeyUp, 57420: KeyDown,
+	57421: KeyPageUp, 57422: KeyPageDown, 57423: KeyHome, 57424: KeyEnd,
+	57425: KeyInsert, 57426: KeyDelete,
+}
+
 // decodeCodepoint decodes a key reported by CSI u or modifyOtherKeys.
 func decodeCodepoint(field string, mod Mod) any {
 	first, _, _ := strings.Cut(field, ":")
@@ -277,6 +284,19 @@ func decodeCodepoint(field string, mod Mod) any {
 		return Key{Code: KeyEscape, Mod: mod}
 	case 127, 8:
 		return Key{Code: KeyBackspace, Mod: mod}
+	case 57415:
+		return Key{Code: KeyRune, Rune: '=', Mod: mod}
+	case 57416:
+		return Key{Code: KeyRune, Rune: ',', Mod: mod}
+	}
+	// Kitty reports the numeric keypad in the Unicode private-use area.
+	// Map its printable and navigation keys before filtering non-text.
+	const keypad = "0123456789./*-+"
+	if code >= 57399 && code < 57399+len(keypad) {
+		return Key{Code: KeyRune, Rune: rune(keypad[code-57399]), Mod: mod}
+	}
+	if key, ok := keypadKeys[code]; ok {
+		return Key{Code: key, Mod: mod}
 	}
 	r := rune(code)
 	if !unicode.IsPrint(r) {
