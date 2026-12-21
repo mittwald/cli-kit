@@ -478,3 +478,16 @@ func TestExpandedTextSecret(t *testing.T) {
 		t.Fatal("Esc should first undo, then cancel")
 	}
 }
+
+func TestExpandedTextPresetNormalization(t *testing.T) {
+	for _, raw := range []string{"Atlas\rBeacon", "Atlas\tBeacon"} {
+		presets := []string{raw}
+		p := newTextPrompt(InputOptions{Value: raw, Presets: presets}, painter{theme: th})
+		want := p.field.Value()
+		p.field.SetValue("before")
+		p.screen.Press("f2", "enter")
+		if got := p.field.Value(); got != want || presets[0] != raw {
+			t.Errorf("preset %q: selected %q, want %q, caller slice %q", raw, got, want, presets)
+		}
+	}
+}

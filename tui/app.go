@@ -465,15 +465,15 @@ func (a *App) setFocus(l *layer, w Focusable) {
 	if same(l.focus, w) {
 		return
 	}
+	// A change within a layer ends the previous edit even under a popup.
+	// Pushing the popup alone leaves the underlying focus intact.
+	if prev, ok := l.focus.(interface{ leaveFocus(Focusable) }); ok {
+		prev.leaveFocus(w)
+	}
 	// Only the focus of the topmost layer is felt; a layer below learns it
 	// has the focus once it is the topmost again.
 	active := l == a.top()
 	if active {
-		// Moving within a layer can finish a field edit. Temporarily
-		// covering the field with a popup must leave that edit intact.
-		if prev, ok := l.focus.(interface{ leaveFocus(Focusable) }); ok {
-			prev.leaveFocus(w)
-		}
 		notifyFocus(l.focus, false)
 	}
 	l.focus = w

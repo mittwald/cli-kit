@@ -44,11 +44,9 @@ func NewSelectOrType(options []string) *TypedSelect {
 	s.keys.Bind("page up", func() { l.Move(-l.page()) }, "pgup").Hide()
 	s.keys.Bind("page down", func() { l.Move(l.page()) }, "pgdown").Hide()
 	s.keys.Bind("clear", s.clear, "esc").When(func() bool { return l.Filter() != "" || len(l.marks) > 0 }).InGroup("Choice")
-	s.keys.Bind("choose", func() {
-		if s.OnSelect != nil {
-			s.OnSelect(s.Chosen())
-		}
-	}, "enter").When(func() bool { return len(l.shown) > 0 || len(l.marks) > 0 }).InGroup("Choice")
+	s.keys.Bind("choose", func() { s.OnSelect(s.Chosen()) }, "enter").When(func() bool {
+		return s.OnSelect != nil && (len(l.shown) > 0 || len(l.marks) > 0)
+	}).InGroup("Choice")
 	return s
 }
 

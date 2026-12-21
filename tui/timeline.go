@@ -191,6 +191,8 @@ func (s *Timeline) SetRanges(on bool) *Timeline {
 		}
 		if focused {
 			s.focusSelected()
+		} else {
+			s.pendingFocus = on && s.selected > 0
 		}
 	}
 	return s

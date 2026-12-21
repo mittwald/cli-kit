@@ -89,29 +89,41 @@ func (t *Tabs) show(name string, activate bool) {
 	if _, ok := t.pages[name]; !ok {
 		return
 	}
+	// A programmatic page change can happen under a popup. Move focus
+	// within the layer containing these tabs, leaving the popup alone.
 	a := t.app
-	if a == nil || pathTo(a.top().w, t) == nil {
+	var owner *layer
+	if a != nil {
+		for _, l := range slices.Backward(a.layers) {
+			if pathTo(l.w, t) != nil {
+				owner = l
+				break
+			}
+		}
+	}
+	if owner == nil || owner != a.top() && name == t.current {
 		t.Pages.Show(name)
 		return
 	}
-	prev := a.Focused()
+	a.ensureFocus(owner)
+	prev := owner.focus
 	inside := pathTo(t, prev) != nil
 	if inside && prev != t {
 		t.last[t.current] = prev
 	}
 	t.Pages.Show(name)
 	// Respect a focus change made by OnChange.
-	if (!inside && !activate) || t.current != name || !same(a.top().focus, prev) {
+	if (!inside && !activate) || t.current != name || !same(owner.focus, prev) || !slices.Contains(a.layers, owner) {
 		return
 	}
 	fields := focusables(t.pages[name])
 	switch {
 	case len(fields) == 0:
-		a.Focus(t)
+		a.setFocus(owner, t)
 	case contains(fields, t.last[name]):
-		a.Focus(t.last[name])
+		a.setFocus(owner, t.last[name])
 	default:
-		a.Focus(fields[0])
+		a.setFocus(owner, fields[0])
 	}
 }
 

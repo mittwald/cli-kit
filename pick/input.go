@@ -83,7 +83,7 @@ func newTextPrompt(opts InputOptions, paint painter) *stepPrompt[*tui.Input] {
 	if opts.Secret {
 		opts.Presets = nil
 	}
-	field := tui.NewInput().SetSecret(opts.Secret).SetHint(opts.Hint).SetPresets(opts.Presets...).
+	field := tui.NewInput().SetSecret(opts.Secret).SetHint(opts.Hint).SetPresets(plainLines(opts.Presets)...).
 		SetReadOnly(opts.ReadOnly).SetTypeToEdit(opts.TypeToEdit)
 	field.SetValue(plainLine(opts.Value))
 	p := newStepPrompt(field, paint, opts.Scheme, opts.Prompt, opts.Subject, "", len(opts.Presets), opts.TypeToEdit)

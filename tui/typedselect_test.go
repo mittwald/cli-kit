@@ -178,3 +178,28 @@ func TestListConfirmedRangeRefilterCells(t *testing.T) {
 		t.Fatal(a, b, l.Marked())
 	}
 }
+
+func TestTypedSelectEnterBubbles(t *testing.T) {
+	for _, s := range []*TypedSelect{NewSelectOrType([]string{"Atlas"}), NewSelectManyOrType([]string{"Atlas"})} {
+		app := New(s)
+		h := NewHeadless(app, 32, 6)
+		var accepted []string
+		app.Keymap().Bind("accept", func() { accepted = s.Values() }, "enter")
+		if s.many {
+			h.Press("space")
+			s.AllowTyped = func(string) bool { return false }
+			h.Type("missing")
+		}
+		h.Press("enter")
+		if !slices.Equal(accepted, []string{"Atlas"}) {
+			t.Fatal(accepted, h.Screen())
+		}
+		accepted = nil
+		chosen := false
+		s.OnSelect = func([]int, []string) { chosen = true }
+		h.Press("enter")
+		if !chosen || accepted != nil {
+			t.Fatal("selection callback did not take precedence")
+		}
+	}
+}

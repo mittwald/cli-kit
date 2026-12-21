@@ -393,3 +393,18 @@ func TestTimelineReferenceRetreatsDuringPreview(t *testing.T) {
 		t.Fatal(day.Err(), day.Value())
 	}
 }
+
+func TestTimelineSelectBeforeRangeMode(t *testing.T) {
+	day := NewTimeline(timelineTimes(0, 30, 60, 90), time.Time{})
+	day.SetSelected(2)
+	day.SetRanges(true)
+	app := New(day)
+	h := NewHeadless(app, 60, 12)
+	if day.Selected() != 2 || app.Focused() != day.endpoints[2] {
+		t.Fatal(day.Selected(), h.Screen())
+	}
+	h.Press("left")
+	if day.Selected() != 1 {
+		t.Fatal("preselection changed the normal focus order")
+	}
+}

@@ -141,3 +141,42 @@ func TestTabsClickLockedField(t *testing.T) {
 		t.Fatal("title click did not activate tab")
 	}
 }
+
+func TestTabsSwitchUnderPopup(t *testing.T) {
+	for _, text := range []string{"09:15", "invalid"} {
+		t.Run(text, func(t *testing.T) {
+			original := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+			field := NewDateTimeInput(TimeOnly, original).SetReadOnly(true)
+			other, popup := NewInput(), NewInput()
+			tabs := NewTabs()
+			tabs.AddTab("a", "One", field)
+			tabs.AddTab("b", "Two", other)
+			app := New(tabs)
+			h := NewHeadless(app, 60, 10)
+			h.Press("tab", "enter")
+			h.Paste(text)
+			app.Push(popup, LayerOptions{})
+			tabs.Show("a")
+			if field.ReadOnly() {
+				t.Fatal("covering the same page ended the edit")
+			}
+			tabs.Show("b")
+			if app.Focused() != popup || !field.ReadOnly() {
+				t.Fatalf("popup focus %T, field locked %v", app.Focused(), field.ReadOnly())
+			}
+			h.Type("top")
+			app.Pop()
+			if popup.Value() != "top" || app.Focused() != other {
+				t.Fatal("lost popup input or underlying focus")
+			}
+			tabs.Show("a")
+			want := text
+			if text == "invalid" {
+				want = "08:00"
+			}
+			if app.Focused() != field || !field.ReadOnly() || field.Err() != nil || field.Value().Format("15:04") != want {
+				t.Fatal(field.Value(), field.Err())
+			}
+		})
+	}
+}
