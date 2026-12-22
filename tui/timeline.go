@@ -61,7 +61,9 @@ func (s *Timeline) SetValue(punches []time.Time) {
 	s.selected = min(max(0, s.Selected()), max(0, len(punches)-1))
 	// A detached endpoint must not commit an older edit into the new day.
 	for _, d := range s.endpoints {
-		d.session.active = false
+		if d.session != nil {
+			d.session.active = false
+		}
 	}
 	s.punches = slices.Clone(punches)
 	s.fields, s.endpoints = nil, nil
@@ -130,19 +132,18 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 		s.reference = s.reference.In(s.punches[0].Location())
 	}
 	// Reparse live text and retry an adjustment that was beyond the old
-	// reference. Both endpoints share a session, and changing the start
-	// also refreshes the end, so notify the active period only once.
-	for _, d := range s.endpoints {
-		if !d.ReadOnly() {
+	// reference. Changing the start also refreshes the end. Callers can
+	// unlock multiple periods through Children, so visit each one once.
+	for i := 0; i < len(s.endpoints); i += 2 {
+		if d := s.endpoints[i]; !d.ReadOnly() {
 			d.changed()
-			break
 		}
 	}
 	if s.checkDay() != nil {
 		// If the preview no longer fits, keep the edit open against the
 		// original start when possible. Esc can then undo the preview.
 		if last := len(s.endpoints) - 1; last >= 0 && !s.endpoints[last].ReadOnly() {
-			s.edit(last, s.endpoints[last].session.first)
+			s.edit(last, s.endpoints[last].originalPunch())
 		}
 		if s.checkDay() != nil {
 			s.SetValue(s.punches)
@@ -153,6 +154,18 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 	return s
 }
 
+// A permanently editable endpoint keeps its stored value during text
+// previews. A locked field also snapshots adjustments for undo.
+func (d *DateTimeInput) originalPunch() time.Time {
+	if d.session == nil || !d.session.active {
+		return d.value
+	}
+	if d.span != nil && d == d.span.end {
+		return d.session.last
+	}
+	return d.session.first
+}
+
 func (s *Timeline) clock() time.Time {
 	if s.running() {
 		return s.reference
@@ -161,13 +174,7 @@ func (s *Timeline) clock() time.Time {
 	// to the last punch as it was when the edit began.
 	last := len(s.punches) - 1
 	if last < len(s.endpoints) {
-		d := s.endpoints[last]
-		if d.session.active {
-			if d.span != nil {
-				return d.session.last
-			}
-			return d.session.first
-		}
+		return s.endpoints[last].originalPunch()
 	}
 	return s.punches[last]
 }
@@ -177,12 +184,16 @@ func (s *Timeline) Err() error {
 	if s.configErr != nil {
 		return s.configErr
 	}
-	for _, d := range s.endpoints {
-		if !d.ReadOnly() {
-			if d.span != nil {
-				return d.span.Err()
-			}
+	for i := 0; i < len(s.endpoints); i += 2 {
+		d := s.endpoints[i]
+		if d.ReadOnly() {
+			continue
+		}
+		if d.span == nil {
 			return d.Err()
+		}
+		if err := d.span.Err(); err != nil {
+			return err
 		}
 	}
 	return nil

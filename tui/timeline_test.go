@@ -509,3 +509,25 @@ func TestCompletedTimelineIgnoresReference(t *testing.T) {
 		}
 	}
 }
+
+func TestTimelineWithoutEditSessions(t *testing.T) {
+	times := timelineTimes(0, 30, 60, 90)
+	day := NewTimelineInput([]time.Time{times[0], times[2]}, time.Time{})
+	h := NewHeadless(New(day), 60, 12)
+	day.Children()[0].(*DateTimeRangeInput).SetReadOnly(false)
+	h.Paste("-30m")
+	if day.Err() != nil || day.Value()[0] != times[1] {
+		t.Fatal(day.Value(), day.Err())
+	}
+	day.SetValue(times[2:3])
+	day.SetReference(times[3])
+	day.Children()[0].(*DateTimeInput).SetReadOnly(false)
+	day.SetReference(times[1])
+	if day.Err() == nil || day.Value()[0] != times[2] {
+		t.Fatal("invalid reference should preserve punch", day.Value(), day.Err())
+	}
+	day.SetReference(times[3])
+	if day.Err() != nil || day.Value()[0] != times[2] {
+		t.Fatal(day.Value(), day.Err())
+	}
+}

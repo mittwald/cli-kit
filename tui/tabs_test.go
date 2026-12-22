@@ -278,3 +278,31 @@ func TestTabsDetachedCalendar(t *testing.T) {
 		})
 	}
 }
+
+func TestTabsObserverSeesRestoredFocus(t *testing.T) {
+	outside, first, second, last := NewInput(), NewInput(), NewInput(), NewInput()
+	tabs := NewTabs()
+	tabs.AddTab("a", "One", first)
+	tabs.AddTab("b", "Two", VBox(Fit(second), Fit(last)))
+	app := New(VBox(Fit(outside), Grow(tabs)))
+	h := NewHeadless(app, 40, 8)
+	app.Focus(first)
+	tabs.Show("b")
+	app.Focus(last)
+	tabs.Show("a")
+	var observed []Focusable
+	tabs.OnChange = func(name string) {
+		observed = append(observed, app.Focused())
+		if name == "a" {
+			app.Focus(outside)
+		}
+	}
+	h.Feed("\x1b2X")
+	if last.Value() != "X" || outside.Value() != "" {
+		t.Errorf("typed into wrong field: %s", h.Screen())
+	}
+	tabs.Show("a")
+	if !slices.Equal(observed, []Focusable{last, first}) || app.Focused() != outside {
+		t.Fatal("observer saw stale focus or its explicit choice was lost")
+	}
+}

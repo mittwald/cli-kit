@@ -294,3 +294,59 @@ func TestExtendedShiftBackspace(t *testing.T) {
 		}
 	}
 }
+
+func TestPresetFocusCallback(t *testing.T) {
+	for _, mode := range []string{"secret", "cleared"} {
+		t.Run(mode, func(t *testing.T) {
+			target := NewInput().SetReadOnly(true).SetPresets("private label")
+			first := &popupFocusHook{NewInput(), func() {
+				if mode == "secret" {
+					target.SetSecret(true)
+				} else {
+					target.SetPresets()
+				}
+			}}
+			app := New(VBox(Fit(first), Fit(target)))
+			h := NewHeadless(app, 40, 8)
+			target.Open()
+			h.Draw()
+			wantLacks(t, h, "private label")
+			if app.Layers() != 0 || !target.ReadOnly() || app.Focused() != target {
+				t.Fatal("unexpected menu or edit after blur", h.Screen())
+			}
+		})
+	}
+}
+
+func TestExtendedEditorShortcuts(t *testing.T) {
+	for _, seq := range []string{"\x1b[13;2u", "\x1b[27;2;13~"} {
+		area := NewTextArea()
+		app := New(area)
+		h := NewHeadless(app, 40, 6)
+		h.Feed("one" + seq + "two")
+		if area.Value() != "one\ntwo" {
+			t.Errorf("%q left %q", seq, area.Value())
+		}
+		var bound bool
+		app.Keymap().Bind("submit", func() { bound = true }, "shift+enter")
+		h.Feed(seq)
+		if !bound || area.Value() != "one\ntwo" {
+			t.Error("explicit Shift+Enter lost", area.Value())
+		}
+	}
+	for _, seq := range []string{"\x1b[127;5u", "\x1b[27;5;127~"} {
+		in := NewInput()
+		app := New(in)
+		h := NewHeadless(app, 40, 6)
+		h.Feed("abc" + seq)
+		if in.Value() != "ab" {
+			t.Errorf("%q left %q", seq, in.Value())
+		}
+		var bound bool
+		app.Keymap().Bind("clear", func() { bound = true }, "ctrl+backspace")
+		h.Feed(seq)
+		if !bound || in.Value() != "ab" {
+			t.Error("explicit Ctrl+Backspace lost", in.Value())
+		}
+	}
+}

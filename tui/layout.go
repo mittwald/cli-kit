@@ -315,12 +315,20 @@ func (p *Pages) Add(name string, w Widget) {
 }
 
 // Show shows the page of name.
-func (p *Pages) Show(name string) {
-	if _, ok := p.pages[name]; !ok || name == p.current {
+func (p *Pages) Show(name string) { p.show(name, nil) }
+
+// A tab can enter its current page without changing it. Restore focus
+// before notifying observers so they see the final page and focus.
+func (p *Pages) show(name string, focus func()) {
+	if _, ok := p.pages[name]; !ok {
 		return
 	}
+	changed := name != p.current
 	p.current = name
-	if p.OnChange != nil {
+	if focus != nil {
+		focus()
+	}
+	if changed && p.current == name && p.OnChange != nil {
 		p.OnChange(name)
 	}
 }

@@ -14,9 +14,11 @@ type TypedSelect struct {
 	list          *List[string]
 	given         int
 	many, offered bool
+	candidate     string
 	keys          *Keymap
 
-	// AllowTyped optionally restricts which new values appear.
+	// AllowTyped optionally restricts custom values. Changing eligibility
+	// removes disallowed offers and marks, leaving built-in options intact.
 	AllowTyped func(string) bool
 	// OnSelect receives the result of Chosen on Enter.
 	OnSelect func(indexes []int, typed []string)
@@ -44,7 +46,11 @@ func NewSelectOrType(options []string) *TypedSelect {
 	s.keys.Bind("page up", func() { l.Move(-l.page()) }, "pgup").Hide()
 	s.keys.Bind("page down", func() { l.Move(l.page()) }, "pgdown").Hide()
 	s.keys.Bind("clear", s.clear, "esc").When(func() bool { return l.Filter() != "" || len(l.marks) > 0 }).InGroup("Choice")
-	s.keys.Bind("choose", func() { s.OnSelect(s.Chosen()) }, "enter").When(func() bool {
+	s.keys.Bind("choose", func() {
+		if indexes, typed := s.Chosen(); len(indexes)+len(typed) > 0 {
+			s.OnSelect(indexes, typed)
+		}
+	}, "enter").When(func() bool {
 		return s.OnSelect != nil && (len(l.shown) > 0 || len(l.marks) > 0)
 	}).InGroup("Choice")
 	return s
@@ -88,14 +94,75 @@ func (s *TypedSelect) refresh() {
 		l.items = l.items[:len(l.items)-1]
 		s.offered = false
 	}
-	l.refilter()
-	text := strings.TrimSpace(l.Filter())
-	if text != "" && !slices.Contains(l.items, text) && (s.AllowTyped == nil || s.AllowTyped(text)) {
-		s.offered = true
-		l.shown = append(l.shown, len(l.items))
-		l.items = append(l.items, text)
+	s.candidate = strings.TrimSpace(l.Filter())
+	if slices.Contains(l.items[:s.given], s.candidate) {
+		s.candidate = ""
 	}
+	s.updateChoices()
+	l.refilter()
 	l.cursor, l.top = 0, 0
+}
+
+// AllowTyped may depend on another field. Only rebuild the visible rows
+// when eligibility changes. Return false if the cursor's choice vanished,
+// so a pending key cannot select a different row in its place.
+func (s *TypedSelect) revalidate() bool {
+	l := s.list
+	current, selected := l.Selected()
+	if !s.updateChoices() {
+		return true
+	}
+	l.refilter()
+	if value, ok := l.Selected(); !selected || ok && value == current {
+		return true
+	}
+	// Removing a custom choice can change the indexes of later rows.
+	row := slices.Index(l.shown, slices.Index(l.items, current))
+	if row < 0 {
+		return false
+	}
+	l.cursor = row
+	return true
+}
+
+// updateChoices reports whether the filter needs to run again.
+func (s *TypedSelect) updateChoices() bool {
+	l := s.list
+	end := len(l.items)
+	if s.offered {
+		end--
+	}
+	offer := s.candidate != ""
+	// Compact custom choices in creation order, taking their marks along.
+	n := s.given
+	for i := s.given; i < end; i++ {
+		value := l.items[i]
+		if s.AllowTyped != nil && !s.AllowTyped(value) {
+			delete(l.marks, i)
+			continue
+		}
+		if value == s.candidate {
+			offer = false
+		}
+		if n != i {
+			l.items[n] = value
+			if l.marks[i] {
+				l.marks[n] = true
+				delete(l.marks, i)
+			}
+		}
+		n++
+	}
+	offer = offer && (s.AllowTyped == nil || s.AllowTyped(s.candidate))
+	if n == end && offer == s.offered {
+		return false
+	}
+	l.items = l.items[:n]
+	s.offered = offer
+	if offer {
+		l.items = append(l.items, s.candidate)
+	}
+	return true
 }
 
 func (s *TypedSelect) clear() {
@@ -108,7 +175,7 @@ func (s *TypedSelect) clear() {
 
 func (s *TypedSelect) mark() {
 	l := s.list
-	if len(l.shown) == 0 {
+	if !s.revalidate() || len(l.shown) == 0 {
 		return
 	}
 	index := l.shown[l.cursor]
@@ -125,6 +192,11 @@ func (s *TypedSelect) mark() {
 // Selected returns the original option index or -1 and the custom text.
 // With no visible option it returns (-1, "").
 func (s *TypedSelect) Selected() (int, string) {
+	s.revalidate()
+	return s.selected()
+}
+
+func (s *TypedSelect) selected() (int, string) {
 	l := s.list
 	if len(l.shown) == 0 {
 		return -1, ""
@@ -139,9 +211,10 @@ func (s *TypedSelect) Selected() (int, string) {
 // Chosen returns marked indexes in option order and custom values in
 // creation order. With no marks it returns the row under the cursor.
 func (s *TypedSelect) Chosen() (indexes []int, typed []string) {
+	s.revalidate()
 	l := s.list
 	if len(l.marks) == 0 {
-		if i, text := s.Selected(); i >= 0 {
+		if i, text := s.selected(); i >= 0 {
 			return []int{i}, nil
 		} else if text != "" {
 			return nil, []string{text}
@@ -162,6 +235,7 @@ func (s *TypedSelect) Chosen() (indexes []int, typed []string) {
 
 // Value returns the text under the cursor.
 func (s *TypedSelect) Value() string {
+	s.revalidate()
 	value, _ := s.list.Selected()
 	return value
 }
@@ -179,6 +253,9 @@ func (s *TypedSelect) Values() []string {
 // HandleKey edits the search line.
 func (s *TypedSelect) HandleKey(k Key) bool {
 	name := k.String()
+	if name == "enter" && !s.revalidate() && len(s.list.marks) == 0 {
+		return true
+	}
 	if s.reservesKey(name) {
 		return false
 	}
@@ -217,9 +294,13 @@ func (s *TypedSelect) HandleMouse(m Mouse) bool {
 }
 
 // Draw shows the options and search line.
-func (s *TypedSelect) Draw(c Canvas) { s.list.draw(c, c.Focused(s)) }
+func (s *TypedSelect) Draw(c Canvas) {
+	s.revalidate()
+	s.list.draw(c, c.Focused(s))
+}
 
 // Size allows up to eight choices and a search line.
 func (s *TypedSelect) Size(width, height int) (int, int) {
+	s.revalidate()
 	return width, min(height, max(1, min(8, len(s.list.items)))+1)
 }

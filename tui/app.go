@@ -655,7 +655,15 @@ func (a *App) HandleKey(k Key) bool {
 		f, ok := focused.(Focusable)
 		return ok && f.CanFocus() && f.HandleKey(k)
 	}
-	if takesText(focused) {
+	// Extended terminals distinguish these editing keys. Let explicit
+	// bindings use the modifiers before falling back to the editor.
+	text := takesText(focused)
+	fallback := text && (name == "shift+enter" || name == "ctrl+backspace")
+	if fallback {
+		if own() {
+			return true
+		}
+	} else if text {
 		if typed() || own() {
 			return true
 		}
@@ -683,14 +691,13 @@ func (a *App) HandleKey(k Key) bool {
 			return true
 		}
 	}
-	if len(a.layers) > 1 && name != "ctrl+c" {
-		return false
+	if len(a.layers) == 1 || name == "ctrl+c" {
+		if bind := a.keymap.Lookup(k); bind != nil {
+			bind.Action()
+			return true
+		}
 	}
-	if bind := a.keymap.Lookup(k); bind != nil {
-		bind.Action()
-		return true
-	}
-	return false
+	return fallback && typed()
 }
 
 // handlePaste hands pasted text to the focused widget, or, where it takes no

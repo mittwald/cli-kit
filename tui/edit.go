@@ -260,7 +260,7 @@ func (e *editor) handle(k Key) (took, changed bool) {
 		e.col = 0
 	case "end", "ctrl+e":
 		e.col = len(line)
-	case "backspace", "shift+backspace", "ctrl+h":
+	case "backspace", "shift+backspace", "ctrl+backspace", "ctrl+h":
 		switch {
 		case e.col > 0:
 			e.remember("delete")

@@ -106,22 +106,21 @@ func (t *Tabs) show(name string, activate bool) {
 		return
 	}
 	a.ensureFocus(owner)
-	prev := owner.focus
-	inside := pathTo(t, prev) != nil
-	t.Pages.Show(name)
-	// Respect a focus change made by OnChange.
-	if (!inside && !activate) || t.current != name || !same(owner.focus, prev) || !slices.Contains(a.layers, owner) {
+	if !activate && pathTo(t, owner.focus) == nil {
+		t.Pages.Show(name)
 		return
 	}
-	fields := focusables(t.pages[name])
-	switch {
-	case len(fields) == 0:
-		a.setFocus(owner, t)
-	case contains(fields, t.last[name]):
-		a.setFocus(owner, t.last[name])
-	default:
-		a.setFocus(owner, fields[0])
-	}
+	t.Pages.show(name, func() {
+		fields := focusables(t.pages[name])
+		switch {
+		case len(fields) == 0:
+			a.setFocus(owner, t)
+		case contains(fields, t.last[name]):
+			a.setFocus(owner, t.last[name])
+		default:
+			a.setFocus(owner, fields[0])
+		}
+	})
 }
 
 func (t *Tabs) adjacent(delta int) string {

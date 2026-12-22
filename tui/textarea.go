@@ -191,7 +191,7 @@ func (t *TextArea) HandleKey(k Key) bool {
 		t.ed.row = len(t.ed.lines) - 1
 		t.ed.col, t.ed.want = len(t.ed.lines[t.ed.row]), -1
 		return true
-	case "enter":
+	case "enter", "shift+enter":
 		t.ed.remember("")
 		if t.ed.insertText("\n") {
 			t.ed.want = -1

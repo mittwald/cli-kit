@@ -453,12 +453,17 @@ func (in *Input) acceptsPreset(value string) bool {
 
 // Open shows the preset dropdown. Browsing leaves the text untouched.
 func (in *Input) Open() {
-	if in.app == nil || in.popup != nil || !in.hasPresets() || !in.app.focusAnchor(in) {
+	if in.app == nil || in.popup != nil || !in.hasPresets() {
 		return
 	}
-	items := make([]MenuItem, len(in.presets))
+	// Blurring another field can make this field secret or remove its presets.
+	if !in.app.focusAnchor(in) || in.popup != nil || !in.hasPresets() {
+		return
+	}
+	presets := in.presets
+	items := make([]MenuItem, len(presets))
 	selected, current := -1, in.Value()
-	for i, value := range in.presets {
+	for i, value := range presets {
 		disabled := !in.acceptsPreset(value)
 		items[i] = MenuItem{Label: value, Disabled: disabled, Action: func() {
 			// Validation may depend on other fields that changed while open.
@@ -469,6 +474,10 @@ func (in *Input) Open() {
 		if !disabled && value == current {
 			selected = i
 		}
+	}
+	// Validate is caller code too. Never display an obsolete set of labels.
+	if in.secret || in.popup != nil || !slices.Equal(presets, in.presets) {
+		return
 	}
 	m := in.app.newPresetMenu(items, in.width, selected)
 	locked := in.ReadOnly()

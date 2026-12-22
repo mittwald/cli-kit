@@ -225,3 +225,57 @@ func TestSelectManyShiftSpace(t *testing.T) {
 		t.Fatal(s.Filter(), s.Values(), h.Screen())
 	}
 }
+
+func TestTypedSelectRevalidatesOffer(t *testing.T) {
+	for _, key := range []string{"enter", "space"} {
+		t.Run(key, func(t *testing.T) {
+			s := NewSelectManyOrType([]string{"Atlas"})
+			chosen := false
+			s.OnSelect = func([]int, []string) { chosen = true }
+			h := NewHeadless(New(s), 32, 6)
+			s.SetFilter("blocked")
+			allowed := false
+			s.AllowTyped = func(string) bool { return allowed }
+			h.Press(key)
+			wantLacks(t, h, "+ blocked")
+			if chosen || len(s.Values()) != 0 {
+				t.Fatal("invalid choice accepted", s.Values())
+			}
+			allowed = true
+			h.Draw()
+			wantContains(t, h, "+ blocked")
+			allowed = false
+			h.Draw()
+			wantLacks(t, h, "+ blocked")
+			if s.Value() != "" {
+				t.Fatal("stale value", s.Value())
+			}
+		})
+	}
+}
+
+func TestTypedSelectRevalidationPreservesChoices(t *testing.T) {
+	s := NewSelectManyOrType([]string{"Atlas", "Aries"})
+	h := NewHeadless(New(s), 32, 8)
+	h.Press("space")
+	for _, v := range []string{"Blue", "Green"} {
+		s.SetFilter(v)
+		h.Press("space", "ctrl+u")
+	}
+	h.Press("down", "down", "down")
+	if s.Value() != "Green" {
+		t.Fatal(h.Screen())
+	}
+	s.AllowTyped = func(text string) bool { return text != "Blue" }
+	h.Draw()
+	if !slices.Equal(s.Values(), []string{"Atlas", "Green"}) || s.Value() != "Green" {
+		t.Fatal(s.Values(), s.Value(), h.Screen())
+	}
+	s.SetFilter("A")
+	h.Press("down")
+	s.AllowTyped = func(string) bool { return false }
+	h.Draw()
+	if s.Value() != "Aries" {
+		t.Fatal("offer reset cursor", s.Value())
+	}
+}

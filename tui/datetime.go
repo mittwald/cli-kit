@@ -488,7 +488,7 @@ func (d *DateTimeInput) HandleKey(k Key) bool {
 			d.first = 0
 			d.changed()
 			return true
-		case "backspace", "shift+backspace", "ctrl+h":
+		case "backspace", "shift+backspace", "ctrl+backspace", "ctrl+h":
 			d.edit = newEditor(false)
 			d.edit.set(d.value.Format(d.layout(d.value)))
 		default:
