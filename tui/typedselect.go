@@ -14,6 +14,7 @@ type TypedSelect struct {
 	list          *List[string]
 	given         int
 	many, offered bool
+	lostMarks     bool // A redraw can revoke the selection before Enter arrives.
 	candidate     string
 	keys          *Keymap
 
@@ -90,6 +91,7 @@ func (s *TypedSelect) SetFilter(text string) {
 
 func (s *TypedSelect) refresh() {
 	l := s.list
+	s.lostMarks = false
 	if s.offered {
 		l.items = l.items[:len(l.items)-1]
 		s.offered = false
@@ -109,8 +111,12 @@ func (s *TypedSelect) refresh() {
 func (s *TypedSelect) revalidate() bool {
 	l := s.list
 	current, selected := l.Selected()
+	marked := len(l.marks) > 0
 	if !s.updateChoices() {
 		return true
+	}
+	if marked && len(l.marks) == 0 {
+		s.lostMarks = true
 	}
 	l.refilter()
 	if value, ok := l.Selected(); !selected || ok && value == current {
@@ -208,10 +214,19 @@ func (s *TypedSelect) selected() (int, string) {
 	return -1, l.items[i]
 }
 
+// Losing every mark invalidates the pending submission, even when the
+// cursor still points to a valid row. A later Enter can choose that row.
+func (s *TypedSelect) validSelection() bool {
+	kept := s.revalidate()
+	return len(s.list.marks) > 0 || !s.lostMarks && kept
+}
+
 // Chosen returns marked indexes in option order and custom values in
 // creation order. With no marks it returns the row under the cursor.
 func (s *TypedSelect) Chosen() (indexes []int, typed []string) {
-	s.revalidate()
+	if !s.validSelection() {
+		return nil, nil
+	}
 	l := s.list
 	if len(l.marks) == 0 {
 		if i, text := s.selected(); i >= 0 {
@@ -253,8 +268,13 @@ func (s *TypedSelect) Values() []string {
 // HandleKey edits the search line.
 func (s *TypedSelect) HandleKey(k Key) bool {
 	name := k.String()
-	if name == "enter" && !s.revalidate() && len(s.list.marks) == 0 {
+	if name == "enter" && !s.validSelection() {
+		s.lostMarks = false
 		return true
+	}
+	switch name {
+	case "up", "down", "pgup", "pgdown", "space":
+		s.lostMarks = false
 	}
 	if s.reservesKey(name) {
 		return false
@@ -287,6 +307,7 @@ func (s *TypedSelect) HandleMouse(m Mouse) bool {
 	if !l.HandleMouse(m) {
 		return false
 	}
+	s.lostMarks = false
 	if s.many && m.Button == MouseLeft && l.top+m.Y < len(l.shown) {
 		s.mark()
 	}

@@ -87,10 +87,12 @@ type LayerOptions struct {
 
 // layer is the root widget or a widget pushed over it.
 type layer struct {
-	w       Widget
-	opts    LayerOptions
-	focus   Focusable
-	closing bool
+	w          Widget
+	opts       LayerOptions
+	focus      Focusable
+	announced  Focusable // Last widget sent FocusChanged(true).
+	suspending bool
+	closing    bool
 }
 
 // Option configures an App.
@@ -263,9 +265,9 @@ func (a *App) Root() Widget { return a.root.w }
 // SetRoot shows w instead of the root widget, with the focus on its first
 // focusable widget.
 func (a *App) SetRoot(w Widget) {
-	a.setFocus(a.root, nil)
 	a.root.w = w
 	a.layerVersion++
+	a.setFocus(a.root, nil)
 	attach(a, w)
 	a.ensureFocus(a.root)
 }
@@ -389,9 +391,18 @@ func (a *App) top() *layer { return a.layers[len(a.layers)-1] }
 // Push shows w over everything else, until Esc or Pop closes it. Keys go
 // to the layer only.
 func (a *App) Push(w Widget, opts LayerOptions) {
-	notifyFocus(a.top().focus, false)
 	l := &layer{w: w, opts: opts}
 	attach(a, w)
+	a.top().blur()
+	// A blur callback can move focus or push another popup. Suspend the
+	// actual replacement. Further redirects on that layer only take
+	// effect when uncovered, so two blur handlers cannot bounce focus.
+	for a.top().announced != nil {
+		covered := a.top()
+		covered.suspending = true
+		covered.blur()
+		covered.suspending = false
+	}
 	a.layers = append(a.layers, l)
 	a.layerVersion++
 	if opts.Focus != nil {
@@ -405,6 +416,21 @@ func (a *App) Push(w Widget, opts LayerOptions) {
 func notifyFocus(w Focusable, focused bool) {
 	if f, ok := w.(Focuser); ok {
 		f.FocusChanged(focused)
+	}
+}
+
+// Keep notifications separate from the focus target. A callback can read
+// or redirect focus, or push a popup, before the next field gains focus.
+func (l *layer) blur() {
+	prev := l.announced
+	l.announced = nil
+	notifyFocus(prev, false)
+}
+
+func (l *layer) gain() {
+	if !l.closing && !l.suspending && l.announced == nil && l.focus != nil {
+		l.announced = l.focus
+		notifyFocus(l.focus, true)
 	}
 }
 
@@ -433,7 +459,7 @@ func (a *App) dismiss(l *layer) {
 	a.layers = slices.Delete(a.layers, i, i+1)
 	a.layerVersion++
 	if i == len(a.layers) {
-		notifyFocus(a.top().focus, true)
+		a.top().gain()
 	}
 	if l.opts.OnClose != nil {
 		l.opts.OnClose()
@@ -468,35 +494,38 @@ func (a *App) Focus(w Focusable) {
 	a.setFocus(a.top(), w)
 }
 
-// Programmatic dropdowns need the same focus and return path as F2.
-func (a *App) focusAnchor(w Focusable) bool {
-	if !w.CanFocus() || pathTo(a.top().w, w) == nil {
-		return false
+// An embedding widget inherits the field's bindings and this method.
+// The wrapper owns focus and its screen region anchors the dropdown.
+func ownsField(owner, field Widget) bool {
+	if same(owner, field) {
+		return true
 	}
-	a.Focus(w)
-	return same(a.Focused(), w)
+	f, ok := owner.(interface{ dropdownField() Focusable })
+	return ok && same(f.dropdownField(), field)
+}
+
+func (a *App) focusAnchor(field Focusable) Focusable {
+	if !field.CanFocus() {
+		return nil
+	}
+	for _, owner := range focusables(a.top().w) {
+		if ownsField(owner, field) {
+			a.Focus(owner)
+			if same(a.Focused(), owner) && ownsField(owner, field) {
+				return owner
+			}
+			break
+		}
+	}
+	return nil
 }
 
 func (a *App) setFocus(l *layer, w Focusable) {
 	if same(l.focus, w) {
 		return
 	}
-	// A change within a layer ends the previous edit even under a popup.
-	// Pushing the popup alone leaves the underlying focus intact.
-	if prev, ok := l.focus.(interface{ leaveFocus(Focusable) }); ok {
-		prev.leaveFocus(w)
-	}
-	// Only the focus of the topmost layer is felt; a layer below learns it
-	// has the focus once it is the topmost again.
-	active := l == a.top()
-	if active {
-		prev := l.focus
-		if l.closing {
-			// A blur callback may push a layer. Don't blur this one again.
-			l.focus = nil
-		}
-		notifyFocus(prev, false)
-	}
+	// Publish the incoming focus before any callback can inspect it.
+	previous := l.focus
 	l.focus = w
 	// A key can expose a new page and focus a child before the next
 	// frame. Initialize its focus path before dispatching more input.
@@ -508,8 +537,16 @@ func (a *App) setFocus(l *layer, w Focusable) {
 			parent.rememberFocus(w)
 		}
 	}
-	if active {
-		notifyFocus(w, true)
+	// Changing a covered layer's focus ends its edit. Covering it alone
+	// keeps the edit alive and only suspends focus notifications.
+	if prev, ok := previous.(interface{ leaveFocus(Focusable) }); ok {
+		prev.leaveFocus(w)
+	}
+	if l == a.top() && same(l.focus, w) {
+		l.blur()
+		if l == a.top() {
+			l.gain()
+		}
 	}
 }
 
@@ -697,7 +734,13 @@ func (a *App) HandleKey(k Key) bool {
 			return true
 		}
 	}
-	return fallback && typed()
+	if fallback && typed() {
+		return true
+	}
+	if name == "shift+enter" {
+		return a.HandleKey(Key{Code: KeyEnter})
+	}
+	return false
 }
 
 // handlePaste hands pasted text to the focused widget, or, where it takes no

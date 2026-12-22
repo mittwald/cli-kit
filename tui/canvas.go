@@ -493,7 +493,7 @@ func (c Canvas) Draw(w Widget) {
 }
 
 // Focused reports whether w has the focus.
-func (c Canvas) Focused(w Widget) bool { return same(c.f.focus, w) }
+func (c Canvas) Focused(w Widget) bool { return ownsField(c.f.focus, w) }
 
 // HasFocus reports whether w or a widget inside it has the focus.
 func (c Canvas) HasFocus(w Widget) bool { return contains(c.f.focusPath, w) }

@@ -531,3 +531,27 @@ func TestTimelineWithoutEditSessions(t *testing.T) {
 		t.Fatal(day.Value(), day.Err())
 	}
 }
+
+func TestHidePermanentlyEditableTimeline(t *testing.T) {
+	for _, text := range []string{"08:15", "invalid", "08:15..invalid", "08:15..08:45"} {
+		t.Run(text, func(t *testing.T) {
+			day := NewTimelineInput(timelineTimes(0, 60), time.Time{})
+			span := day.Children()[0].(*DateTimeRangeInput).SetReadOnly(false)
+			app := New(day)
+			h := NewHeadless(app, 64, 10)
+			h.Paste(text)
+			want := day.Value()
+			app.Push(NewInput(), LayerOptions{})
+			day.SetRanges(false)
+			if day.Editing() || day.Err() != nil || span.Editing() || !slices.Equal(day.Value(), want) {
+				t.Fatal(day.Editing(), day.Err(), span.Editing(), day.Value(), want)
+			}
+			app.Pop()
+			day.SetRanges(true)
+			a, b := span.Value()
+			if a != want[0] || b != want[1] || span.Err() != nil || span.ReadOnly() {
+				t.Fatal(a, b, span.Err(), span.ReadOnly())
+			}
+		})
+	}
+}

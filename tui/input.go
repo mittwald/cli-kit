@@ -446,6 +446,8 @@ func (in *Input) SetPresets(values ...string) *Input {
 
 func (in *Input) hasPresets() bool { return !in.secret && len(in.presets) != 0 }
 
+func (in *Input) dropdownField() Focusable { return in }
+
 func (in *Input) acceptsPreset(value string) bool {
 	return !in.secret && (in.ed.limit == 0 || utf8.RuneCountInString(value) <= in.ed.limit) &&
 		(in.Validate == nil || in.Validate(value) == nil)
@@ -457,7 +459,8 @@ func (in *Input) Open() {
 		return
 	}
 	// Blurring another field can make this field secret or remove its presets.
-	if !in.app.focusAnchor(in) || in.popup != nil || !in.hasPresets() {
+	owner := in.app.focusAnchor(in)
+	if owner == nil || in.popup != nil || !in.hasPresets() {
 		return
 	}
 	presets := in.presets
@@ -476,14 +479,14 @@ func (in *Input) Open() {
 		}
 	}
 	// Validate is caller code too. Never display an obsolete set of labels.
-	if in.secret || in.popup != nil || !slices.Equal(presets, in.presets) {
+	if in.secret || in.popup != nil || !slices.Equal(presets, in.presets) || !same(in.app.Focused(), owner) {
 		return
 	}
 	m := in.app.newPresetMenu(items, in.width, selected)
 	locked := in.ReadOnly()
 	in.unlock()
 	in.popup = m
-	in.app.Push(m, LayerOptions{Anchor: in, OnClose: func() {
+	in.app.Push(m, LayerOptions{Anchor: owner, OnClose: func() {
 		in.popup = nil
 		if locked {
 			in.original = nil

@@ -469,21 +469,37 @@ func (a *App) newPresetMenu(items []MenuItem, width, selected int) *presetMenu {
 	return m
 }
 
+func (n *stepInput[T, F]) dropdownField() Focusable { return n.owner }
+
 // Open shows the preset dropdown. Moving through it leaves the value
 // untouched until Enter or a click chooses an item.
 func (n *stepInput[T, F]) Open() {
-	if n.app == nil || n.popup != nil || len(n.presets) == 0 || !n.app.focusAnchor(n.owner) {
+	if n.app == nil || n.popup != nil || len(n.presets) == 0 {
 		return
 	}
+	owner := n.app.focusAnchor(n.owner)
+	if owner == nil || n.popup != nil || len(n.presets) == 0 {
+		return
+	}
+	presets := n.presets
+	// SetPresets replaces the backing slice. Check its identity since a
+	// disabled NaN entry would compare unequal even to itself.
+	currentMenu := func() bool {
+		return len(n.presets) != 0 && &n.presets[0] == &presets[0] &&
+			n.popup == nil && same(n.app.Focused(), owner) && ownsField(owner, n.owner)
+	}
 	current, err := n.owner.parse()
-	items := make([]MenuItem, len(n.presets))
+	items := make([]MenuItem, len(presets))
 	selected := -1
-	for i, v := range n.presets {
+	for i, v := range presets {
 		label := n.owner.exact(v)
 		if n.unit != "" {
 			label += " " + n.unit
 		}
 		items[i] = MenuItem{Label: label, Disabled: n.validate(v) != nil, Action: func() {
+			if n.validate(v) != nil || !currentMenu() {
+				return
+			}
 			n.unlock()
 			n.change(v)
 		}}
@@ -491,12 +507,15 @@ func (n *stepInput[T, F]) Open() {
 			selected = i
 		}
 	}
+	if !currentMenu() {
+		return
+	}
 	m := n.app.newPresetMenu(items, n.width, selected)
 	m.styleLabel = n.styleText
 	locked := n.ReadOnly()
 	n.unlock()
 	n.popup = m
-	n.app.Push(m, LayerOptions{Anchor: n.owner, OnClose: func() {
+	n.app.Push(m, LayerOptions{Anchor: owner, OnClose: func() {
 		n.popup = nil
 		if locked {
 			n.original = nil

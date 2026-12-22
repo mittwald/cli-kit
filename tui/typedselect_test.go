@@ -279,3 +279,29 @@ func TestTypedSelectRevalidationPreservesChoices(t *testing.T) {
 		t.Fatal("offer reset cursor", s.Value())
 	}
 }
+
+func TestTypedSelectLostMarksDoNotChooseCursor(t *testing.T) {
+	for _, redraw := range []bool{false, true} {
+		s := NewSelectManyOrType([]string{"Atlas"})
+		var chosen []string
+		s.OnSelect = func([]int, []string) { chosen = s.Values() }
+		h := NewHeadless(New(s), 40, 8)
+		h.Type("custom")
+		h.Press("space", "ctrl+u")
+		s.AllowTyped = func(string) bool { return false }
+		if redraw {
+			h.Draw()
+			if len(s.Values()) != 0 {
+				t.Fatal("redraw substituted cursor for marks")
+			}
+		}
+		h.Press("enter")
+		if chosen != nil || s.Value() != "Atlas" {
+			t.Fatal("submitted an unmarked row", chosen)
+		}
+		h.Press("enter")
+		if !slices.Equal(chosen, []string{"Atlas"}) {
+			t.Fatal("explicit second Enter did not select the cursor", chosen)
+		}
+	}
+}

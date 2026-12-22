@@ -135,7 +135,10 @@ func TestInlineBracketedPaste(t *testing.T) {
 			p.field.OnChange = changed
 			state, value = p, p.field.Value
 		}
-		input := &scriptedInput{noGrace: true, chunks: [][]byte{[]byte("\x1b[200~one\r"), []byte("\ntwo\tthr"), []byte("ee\x1b[20"), []byte("1~" + save + "next\r")}}
+		input := &scriptedInput{noGrace: true, chunks: [][]byte{
+			[]byte("\x1b[2"), []byte("0"), []byte("0"), []byte("~one\r"),
+			[]byte("\ntwo\tthr"), []byte("ee\x1b[20"), []byte("1~" + save + "next\r"),
+		}}
 		if err := drive(state, &renderer{w: io.Discard}, fixedSize(80, 16), 0, input); err != nil {
 			t.Fatal(err)
 		}
@@ -145,5 +148,16 @@ func TestInlineBracketedPaste(t *testing.T) {
 		if left, _ := input.read(); string(left) != "next\r" {
 			t.Fatal("lost typeahead", string(left))
 		}
+	}
+}
+
+func TestInlineAltBracketTimeout(t *testing.T) {
+	p := newTextPrompt(InputOptions{Hint: "text"}, painter{theme: th})
+	input := &scriptedInput{noGrace: true, chunks: [][]byte{[]byte("\x1b["), []byte("a\r")}}
+	if err := drive(p, &renderer{w: io.Discard}, fixedSize(80, 16), 0, input); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.field.Value(); got != "a" {
+		t.Fatalf("Alt+[ consumed the next key: got %q", got)
 	}
 }

@@ -306,3 +306,29 @@ func TestTabsObserverSeesRestoredFocus(t *testing.T) {
 		t.Fatal("observer saw stale focus or its explicit choice was lost")
 	}
 }
+
+func TestTabBlurCanReadAndRedirectFocus(t *testing.T) {
+	outside, next := NewInput(), NewInput()
+	var app *App
+	var blurs int
+	first := &popupFocusHook{NewInput(), func() {
+		blurs++
+		if blurs > 1 {
+			return // Stop a regression from overflowing the stack.
+		}
+		if app.Focused() != next {
+			t.Error("blur did not see the incoming field")
+		}
+		app.Focus(outside)
+	}}
+	tabs := NewTabs()
+	tabs.AddTab("a", "One", first)
+	tabs.AddTab("b", "Two", next)
+	app = New(VBox(Fit(outside), Grow(tabs)))
+	h := NewHeadless(app, 40, 8)
+	app.Focus(first)
+	h.Feed("\x1b2X")
+	if blurs != 1 || app.Focused() != outside || outside.Value() != "X" {
+		t.Fatal(blurs, h.Screen())
+	}
+}

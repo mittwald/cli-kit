@@ -1190,3 +1190,154 @@ func TestPopupReplacementOnBlur(t *testing.T) {
 		t.Fatal(blurs, app.Layers(), app.Focused())
 	}
 }
+
+func TestShiftEnterFallsBackAfterBindings(t *testing.T) {
+	in := NewInput()
+	locked := NewInput().SetReadOnly(true)
+	var actions []string
+	in.OnSubmit = func(string) { actions = append(actions, "input") }
+	btn := NewButton("Go", func() { actions = append(actions, "button") })
+	list := NewList(func(s string) []Span { return []Span{{Text: s}} })
+	list.SetItems([]string{"item"})
+	list.OnSelect = func(string) { actions = append(actions, "list") }
+	app := New(VBox(Fit(in), Fit(btn), Grow(list), Fit(locked)))
+	h := NewHeadless(app, 48, 12)
+	for _, f := range []Focusable{in, btn, list, locked} {
+		app.Focus(f)
+		h.Feed("\x1b[13;2u")
+	}
+	if strings.Join(actions, ",") != "input,button,list" || !locked.Editing() {
+		t.Fatal(actions, locked.Editing())
+	}
+	app.Keymap().Bind("special", func() { actions = append(actions, "special") }, "shift+enter")
+	app.Focus(btn)
+	h.Feed("\x1b[27;2;13~")
+	if strings.Join(actions, ",") != "input,button,list,special" {
+		t.Fatal(actions)
+	}
+}
+
+func TestStepPresetsChangingDuringOpen(t *testing.T) {
+	number := NewNumberInput(1).SetReadOnly(true).SetPresets(1, 2)
+	age := NewAgeInput(time.Hour).SetReadOnly(true).SetPresets(time.Hour)
+	before := &popupFocusHook{NewInput(), func() {
+		number.SetPresets()
+		age.SetPresets()
+	}}
+	app := New(VBox(Fit(before), Fit(number), Fit(age)))
+	NewHeadless(app, 40, 8)
+	number.Open()
+	if app.Layers() != 0 || !number.ReadOnly() {
+		t.Fatal("opened cleared number menu")
+	}
+	app.Focus(before)
+	age.SetPresets(time.Hour)
+	age.Open()
+	if app.Layers() != 0 || !age.ReadOnly() {
+		t.Fatal("opened cleared age menu")
+	}
+	number.SetPresets(1, 2)
+	number.Validate = func(float64) error {
+		number.SetPresets(3, 4)
+		return nil
+	}
+	number.Open()
+	if app.Layers() != 0 || !number.ReadOnly() {
+		t.Fatal("opened stale presets after validation")
+	}
+}
+
+func TestEmbeddedFieldDropdowns(t *testing.T) {
+	type wrappedDate struct{ *DateTimeInput }
+	type wrappedNumber struct{ *NumberInput }
+	type wrappedText struct{ *Input }
+	day := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	for _, method := range []string{"key", "open"} {
+		t.Run(method, func(t *testing.T) {
+			date := &wrappedDate{NewDateTimeInput(DateOnly, day).SetReadOnly(true)}
+			number := &wrappedNumber{NewNumberInput(1).SetPresets(1, 2)}
+			text := &wrappedText{NewInput().SetPresets("Atlas", "Orion")}
+			first := NewInput()
+			app := New(VBox(Fit(first), Fit(date), Fit(number), Fit(text)))
+			h := NewHeadless(app, 60, 18)
+			for _, field := range []interface {
+				Focusable
+				Open()
+			}{date, number, text} {
+				app.Focus(first)
+				if method == "key" {
+					app.Focus(field)
+					h.Press("f2")
+				} else {
+					field.Open()
+				}
+				if app.Layers() != 1 || app.top().opts.Anchor != field {
+					t.Fatalf("%T has no dropdown on its wrapper", field)
+				}
+				if field == date {
+					h.Press("right", "enter")
+				} else {
+					h.Press("down", "enter")
+				}
+				if app.Focused() != field || app.Layers() != 0 {
+					t.Fatalf("lost focus on %T", field)
+				}
+			}
+			if date.Value() != day.AddDate(0, 0, 1) || number.Value() != 2 || text.Value() != "Orion" {
+				t.Fatal(date.Value(), number.Value(), text.Value())
+			}
+		})
+	}
+}
+
+func TestPushCoversFocusAcquiredDuringBlur(t *testing.T) {
+	for _, action := range []string{"focus", "push"} {
+		t.Run(action, func(t *testing.T) {
+			var events []string
+			other := &focusWatch{Input: NewInput(), events: &events, name: "other"}
+			outer := &focusWatch{Input: NewInput(), events: &events, name: "outer"}
+			var app *App
+			first := &popupFocusHook{NewInput(), func() {
+				if action == "focus" {
+					app.Focus(other)
+				} else {
+					app.Push(other, LayerOptions{})
+				}
+			}}
+			var root Widget = first
+			if action == "focus" {
+				root = VBox(Fit(first), Fit(other))
+			}
+			app = New(root)
+			NewHeadless(app, 40, 8)
+			app.Push(outer, LayerOptions{})
+			app.Pop()
+			if app.Focused() != other || strings.Join(events, " ") != "other:true other:false outer:true outer:false other:true" {
+				t.Fatal(events)
+			}
+		})
+	}
+}
+
+func TestPushDefersFurtherFocusRedirectsUntilPop(t *testing.T) {
+	var app *App
+	first, second := &popupFocusHook{Input: NewInput()}, &popupFocusHook{Input: NewInput()}
+	blurs := 0
+	first.onBlur = func() {
+		blurs++
+		if blurs == 1 {
+			app.Focus(second)
+		}
+	}
+	second.onBlur = func() {
+		blurs++
+		app.Focus(first)
+	}
+	app = New(VBox(Fit(first), Fit(second)))
+	NewHeadless(app, 40, 8)
+	app.Push(NewInput(), LayerOptions{})
+	app.Pop()
+	if blurs != 2 || app.Focused() != first {
+		t.Fatal(blurs, app.Focused())
+	}
+}

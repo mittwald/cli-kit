@@ -135,7 +135,7 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 	// reference. Changing the start also refreshes the end. Callers can
 	// unlock multiple periods through Children, so visit each one once.
 	for i := 0; i < len(s.endpoints); i += 2 {
-		if d := s.endpoints[i]; !d.ReadOnly() {
+		if d := s.endpoints[i]; s.ranges && !d.ReadOnly() {
 			d.changed()
 		}
 	}
@@ -184,6 +184,9 @@ func (s *Timeline) Err() error {
 	if s.configErr != nil {
 		return s.configErr
 	}
+	if !s.ranges {
+		return nil
+	}
 	for i := 0; i < len(s.endpoints); i += 2 {
 		d := s.endpoints[i]
 		if d.ReadOnly() {
@@ -213,9 +216,16 @@ func (s *Timeline) SetRanges(on bool) *Timeline {
 		if !on {
 			// The field may be covered by a popup, so changing the top
 			// layer's focus alone cannot finish its edit.
-			for _, d := range s.endpoints {
-				if !d.ReadOnly() {
+			for i := 0; i < len(s.endpoints); i += 2 {
+				d := s.endpoints[i]
+				if d.session != nil {
 					d.leaveFocus(nil)
+				} else if d.span != nil {
+					// Permanent editors have no undo session. The timeline
+					// already holds the last valid preview of the entire pair.
+					d.span.SetValue(s.punches[i], s.punches[i+1])
+				} else {
+					d.SetValue(s.punches[i])
 				}
 			}
 		}
@@ -349,6 +359,9 @@ func (s *Timeline) focusSelected(owner *layer) {
 
 // Editing reports whether a time range or unmatched start is unlocked.
 func (s *Timeline) Editing() bool {
+	if !s.ranges {
+		return false
+	}
 	for _, d := range s.endpoints {
 		if !d.ReadOnly() {
 			return true

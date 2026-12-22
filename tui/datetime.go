@@ -287,10 +287,16 @@ func (d *DateTimeInput) submit() {
 	}
 }
 
+func (d *DateTimeInput) dropdownField() Focusable { return d }
+
 // Open drops a calendar below the field. Escape leaves even a partial
 // edit untouched. Choosing a day keeps the clock time.
 func (d *DateTimeInput) Open() {
-	if d.app == nil || d.mode == TimeOnly || d.popup != nil || !d.app.focusAnchor(d) {
+	if d.app == nil || d.mode == TimeOnly || d.popup != nil {
+		return
+	}
+	field := d.app.focusAnchor(d)
+	if field == nil || d.popup != nil {
 		return
 	}
 	locked := d.ReadOnly()
@@ -307,7 +313,7 @@ func (d *DateTimeInput) Open() {
 	}
 	cal.keys.Bind("cancel", d.app.Pop, "esc", "f2").InGroup("Calendar")
 	cal.keys.Bind("help", d.app.ShowHelp, "f1", "?").InGroup("Calendar")
-	var anchor Widget = d
+	var anchor Widget = field
 	if d.span != nil {
 		anchor = d.span
 		d.span.configureCalendar(cal, d)
@@ -323,7 +329,7 @@ func (d *DateTimeInput) Open() {
 				return
 			}
 			owner := a.layers[len(a.layers)-2]
-			if owner.focus != d || !d.CanFocus() || pathTo(owner.w, d) == nil ||
+			if !same(owner.focus, field) || !ownsField(field, d) || !field.CanFocus() || pathTo(owner.w, field) == nil ||
 				d.session != session || d.ReadOnly() {
 				a.Pop()
 				return
