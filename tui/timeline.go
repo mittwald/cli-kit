@@ -21,6 +21,7 @@ type Timeline struct {
 	fields                                   []Widget
 	endpoints                                []*DateTimeInput
 	configErr                                error
+	refreshing                               bool
 
 	stamps, durations []timelineLabel
 	work, rest        timelineLabel
@@ -62,7 +63,7 @@ func (s *Timeline) SetValue(punches []time.Time) {
 	// Children can outlive this day. Disconnect the callbacks installed
 	// by makeFields before their indexes refer to different punches.
 	for _, d := range s.endpoints {
-		d.app, d.timelineRef, d.punchDraft = nil, nil, nil
+		d.app, d.timeline, d.punchDraft = nil, nil, nil
 		if d.span == nil {
 			d.Validate, d.OnChange = nil, nil
 		} else if d == d.span.start {
@@ -70,7 +71,7 @@ func (s *Timeline) SetValue(punches []time.Time) {
 		}
 		if d.session != nil {
 			d.session.active = false
-			d.session.neighbors = nil
+			d.session.punches = nil
 		}
 	}
 	s.punches = slices.Clone(punches)
@@ -95,17 +96,24 @@ func (s *Timeline) SetValue(punches []time.Time) {
 // edits in progress. Check Err before accepting them.
 func (s *Timeline) Value() []time.Time { return slices.Clone(s.punches) }
 
-func (s *Timeline) checkDay() error {
-	for i, t := range s.punches {
+func checkPunches(punches []time.Time) error {
+	for i, t := range punches {
 		if t.Second() != 0 || t.Nanosecond() != 0 {
 			return fmt.Errorf("punch %d: use whole minutes", i+1)
 		}
-		if t.Location() != s.punches[0].Location() || !civilDay(t).Equal(civilDay(s.punches[0])) {
+		if t.Location() != punches[0].Location() || !civilDay(t).Equal(civilDay(punches[0])) {
 			return errors.New("punches must share a day and location")
 		}
-		if i > 0 && !s.punches[i-1].Before(t) {
-			return fmt.Errorf("punch %d must follow %s", i+1, timelineClock(s.punches[i-1]))
+		if i > 0 && !punches[i-1].Before(t) {
+			return fmt.Errorf("punch %d must follow %s", i+1, timelineClock(punches[i-1]))
 		}
+	}
+	return nil
+}
+
+func (s *Timeline) checkDay() error {
+	if err := checkPunches(s.punches); err != nil {
+		return err
 	}
 	if s.running() {
 		last := s.punches[len(s.punches)-1]
@@ -139,6 +147,10 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 	if s.running() {
 		s.reference = s.reference.In(s.punches[0].Location())
 	}
+	// Recompute all drafts and any rollback as one change. Intermediate
+	// periods can still refer to the previous clock.
+	before := s.punches
+	s.refreshing = true
 	// Reparse live text and retry an adjustment that was beyond the old
 	// reference. Changing the start also refreshes the end. Callers can
 	// unlock multiple periods through Children, so visit each one once.
@@ -153,13 +165,21 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 		if last := len(s.endpoints) - 1; last >= 0 && !s.endpoints[last].ReadOnly() {
 			s.edit(last, true, s.endpoints[last].originalPunch())
 		}
-		if s.checkDay() != nil {
-			s.SetValue(s.punches)
-			return s
-		}
 	}
-	s.updateLabels(time.Time{})
+	s.refreshing = false
+	s.publish(before)
 	return s
+}
+
+// The timeline stores the last validated period as a unit. Locking or
+// hiding its editors must not commit an individually parseable endpoint.
+func (d *DateTimeInput) resetPeriod() {
+	punches := d.timeline.punches
+	if r := d.span; r != nil {
+		r.SetValue(punches[r.start.punchIndex], punches[r.end.punchIndex])
+	} else {
+		d.SetValue(punches[d.punchIndex])
+	}
 }
 
 // A permanently editable endpoint keeps its stored value during text
@@ -233,11 +253,7 @@ func (s *Timeline) SetRanges(on bool) *Timeline {
 				if d.session != nil {
 					continue
 				}
-				if d.span != nil {
-					d.span.SetValue(s.punches[i], s.punches[i+1])
-				} else {
-					d.SetValue(s.punches[i])
-				}
+				d.resetPeriod()
 			}
 		}
 		s.ranges = on
@@ -437,7 +453,7 @@ func (s *Timeline) makeFields() {
 	for i := 0; i < len(s.punches); i += 2 {
 		if i+1 == len(s.punches) {
 			start := NewDateTimeInput(TimeOnly, s.clock()).SetReadOnly(true)
-			start.timelineRef = s.clock
+			start.timeline, start.punchIndex = s, i
 			start.SetValue(s.punches[i])
 			start.Validate = func(t time.Time) error {
 				// Undo must propagate the original value even if a changed
@@ -453,11 +469,12 @@ func (s *Timeline) makeFields() {
 			break
 		}
 		pair := NewDateTimeRangeInput(TimeOnly, s.clock()).SetReadOnly(true)
-		pair.start.timelineRef, pair.end.timelineRef = s.clock, s.clock
+		pair.start.timeline, pair.start.punchIndex = s, i
+		pair.end.timeline, pair.end.punchIndex = s, i+1
 		pair.SetValue(s.punches[i], s.punches[i+1])
 		pair.Validate = func(a, b time.Time) error {
 			// Undo also restores any previews that depended on this edit.
-			if pair.ReadOnly() && len(pair.start.session.neighbors) > 0 {
+			if pair.ReadOnly() && len(pair.start.session.punches) > 0 {
 				return nil
 			}
 			return s.validate(i, a, b)
@@ -472,29 +489,63 @@ func (s *Timeline) makeFields() {
 	}
 }
 
-func (s *Timeline) storePeriod(i int, session *dateEditSession, clocks ...time.Time) bool {
-	changed := false
-	for j, t := range clocks {
-		if s.punches[i+j].Equal(t) {
-			continue
+// A pasted pair stores its original clocks separately from the text
+// editors, which already hold the pasted start.
+func (d *DateTimeInput) committedPunch() time.Time {
+	if r := d.span; r != nil && r.original != nil {
+		if d == r.start {
+			return r.original.first
 		}
-		if session != nil && session.active {
-			if session.neighbors == nil {
-				session.neighbors = make(map[int]time.Time)
-			}
-			if _, saved := session.neighbors[i+j]; !saved {
-				session.neighbors[i+j] = s.punches[i+j]
-			}
-		}
-		s.punches[i+j] = t
-		changed = true
+		return r.original.last
 	}
-	return changed
+	return d.originalPunch()
+}
+
+// Undo may invalidate drafts on either side, including drafts started
+// after this one. Restore just the overlapping periods from the snapshot.
+// A saved edit is never rolled back to make another field fit.
+func (s *Timeline) restoreNeighbors(next []time.Time, i int, original []time.Time) bool {
+	for _, step := range []int{-2, 2} {
+		for j := i + step; j >= 0 && j < len(next); j += step {
+			boundary := max(j, j-step)
+			if next[boundary-1].Before(next[boundary]) {
+				break
+			}
+			if len(original) != len(next) {
+				return false
+			}
+			// A later edit may have been saved and reopened. Check the
+			// actual boundary, not just whether the period is editing.
+			if step < 0 {
+				if !s.endpoints[boundary-1].committedPunch().Before(next[boundary]) {
+					return false
+				}
+			} else if !next[boundary-1].Before(s.endpoints[boundary].committedPunch()) {
+				return false
+			}
+			for k := j; k < min(j+2, len(next)); k++ {
+				d := s.endpoints[k]
+				if d.canRevert() && !next[k].Equal(d.committedPunch()) {
+					next[k] = original[k]
+				}
+			}
+		}
+	}
+	return checkPunches(next) == nil
+}
+
+func (s *Timeline) storePeriod(i int, clocks ...time.Time) bool {
+	dst := s.punches[i : i+len(clocks)]
+	if slices.Equal(dst, clocks) {
+		return false
+	}
+	copy(dst, clocks)
+	return true
 }
 
 // Only adjacent periods depend on a changed boundary. A previously
 // overlapping draft may now fit and free up its own neighbor in turn.
-func (s *Timeline) syncNeighbor(i int, session *dateEditSession) bool {
+func (s *Timeline) syncNeighbor(i int) bool {
 	d := s.endpoints[i]
 	if d.ReadOnly() {
 		return false
@@ -504,9 +555,9 @@ func (s *Timeline) syncNeighbor(i int, session *dateEditSession) bool {
 			return false
 		}
 		a, b := r.Value()
-		return s.storePeriod(i, session, a, b)
+		return s.storePeriod(i, a, b)
 	}
-	return d.Err() == nil && s.storePeriod(i, session, d.Value())
+	return d.Err() == nil && s.storePeriod(i, d.Value())
 }
 
 // Esc locks a session-backed field or drops a permanent editor's text.
@@ -527,37 +578,62 @@ func (s *Timeline) edit(i int, rollback bool, clocks ...time.Time) {
 			d.punchDraft = nil
 		}
 	}
-	if !s.storePeriod(i, nil, clocks...) {
+	before := s.punches
+	if slices.Equal(before[i:i+len(clocks)], clocks) {
 		return
 	}
-	// Esc and a retreating reference both restore the boundary and its
-	// dependent previews together. Only Esc ends the edit session.
-	if rollback && session != nil {
-		for j, t := range session.neighbors {
-			s.punches[j] = t
+	// Keep published slices immutable so a session can retain the day
+	// before its first preview, independent of subsequent edit order.
+	if session != nil && session.active && session.punches == nil && !rollback {
+		session.punches = before
+	}
+	next := slices.Clone(before)
+	copy(next[i:], clocks)
+	if rollback {
+		var original []time.Time
+		if session != nil {
+			original = session.punches
+			session.punches = nil
 		}
-		session.neighbors = nil
-		// A relative start may now fit against the restored neighbor.
-		// Resolve it before publishing the refreshed punches.
-		if d.span == nil && d.edit != nil && d.Err() == nil {
-			s.storePeriod(i, nil, d.Value())
+		if !s.restoreNeighbors(next, i, original) {
+			// A permanent editor shows the conflict for correction.
+			// A locked editor must still agree with the stored period.
+			if d.ReadOnly() {
+				d.resetPeriod()
+			}
+			return
 		}
+	}
+	s.punches = next
+	// A relative start may fit again against the restored neighbor.
+	if rollback && d.span == nil && d.edit != nil && d.Err() == nil {
+		s.storePeriod(i, d.Value())
 	}
 	// Publish one consistent set of punches before notifying observers.
 	for _, step := range []int{-2, 2} {
 		for j := i + step; j >= 0 && j < len(s.endpoints); j += step {
-			if !s.syncNeighbor(j, session) {
+			if !s.syncNeighbor(j) {
 				break
 			}
 		}
 	}
-	if len(clocks) == 1 {
-		s.configErr = s.checkDay()
+	if !s.refreshing {
+		s.publish(before)
 	}
-	if s.configErr == nil {
-		s.lastEdit = time.Now()
-		s.updateLabels(s.lastEdit)
+}
+
+// Publish only the final, validated day, including after reference changes.
+func (s *Timeline) publish(before []time.Time) {
+	s.configErr = s.checkDay()
+	if s.configErr != nil {
+		return
 	}
+	if slices.Equal(before, s.punches) {
+		s.updateLabels(time.Time{})
+		return
+	}
+	s.lastEdit = time.Now()
+	s.updateLabels(s.lastEdit)
 	if s.OnChange != nil {
 		s.OnChange(s.Value())
 	}

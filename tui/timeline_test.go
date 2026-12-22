@@ -729,3 +729,101 @@ func TestTimelineDetachedEditors(t *testing.T) {
 		}
 	}
 }
+
+func TestTimelineUndoAfterLaterNeighborEdit(t *testing.T) {
+	for _, mode := range []string{"draft", "saved", "reopened"} {
+		saved := mode != "draft"
+		original := timelineTimes(0, 60, 120)
+		day := NewTimelineInput(original, timelineTimes(180)[0])
+		last := day.endpoints[2].SetReadOnly(false)
+		app := New(day)
+		h := NewHeadless(app, 64, 12)
+		app.Focus(last)
+		h.Paste("10:30")
+		end := day.endpoints[1].SetReadOnly(saved)
+		app.Focus(end)
+		if saved {
+			h.Press("enter")
+		}
+		h.Paste("10:15")
+		if saved {
+			h.Press("enter")
+		}
+		first := 0
+		if mode == "reopened" {
+			// A draft on the first start does not make its saved end a draft.
+			app.Focus(day.endpoints[0].SetReadOnly(false))
+			h.Paste("08:15")
+			first = 15
+		}
+		app.Focus(last)
+		preview := timelineTimes(first, 135, 150)
+		if day.Err() != nil || !slices.Equal(day.Value(), preview) {
+			t.Fatal(day.Err(), day.Value())
+		}
+		var updates [][]time.Time
+		day.OnChange = func(v []time.Time) { updates = append(updates, v) }
+		h.Press("esc")
+		if len(day.Children()) != 2 || app.Focused() != last || day.Err() == nil {
+			t.Fatalf("%s: lost editable conflict %v %v", mode, day.Err(), day.Value())
+		}
+		if saved {
+			if len(updates) != 0 || !slices.Equal(day.Value(), preview) || end.Value() != preview[1] {
+				t.Fatal("overwrote a saved edit", day.Value(), updates)
+			}
+			h.Paste("10:45")
+			if day.Err() != nil || !slices.Equal(day.Value(), timelineTimes(first, 135, 165)) {
+				t.Fatal("could not repair conflict", day.Err(), day.Value())
+			}
+		} else if len(updates) != 1 || !slices.Equal(updates[0], original) || !slices.Equal(day.Value(), original) {
+			t.Fatal("dependent draft was not rolled back", day.Value(), updates)
+		}
+	}
+}
+
+func TestTimelineReferencePublishesFinalDay(t *testing.T) {
+	day := NewTimelineInput(timelineTimes(0, 60, 120), timelineTimes(180)[0])
+	day.endpoints[0].SetReadOnly(false)
+	app := New(day)
+	h := NewHeadless(app, 64, 12)
+	h.Paste("-3h")
+	app.Focus(day.endpoints[2])
+	h.Press("enter")
+	h.Paste("10:30")
+	var updates [][]time.Time
+	day.OnChange = func(v []time.Time) { updates = append(updates, v) }
+	day.SetReference(timelineTimes(135)[0])
+	want := timelineTimes(-45, 60, 120)
+	if len(updates) != 1 || !slices.Equal(updates[0], want) || !slices.Equal(day.Value(), want) {
+		t.Fatal(day.Value(), updates)
+	}
+	day.SetReference(timelineTimes(135)[0])
+	if len(updates) != 1 {
+		t.Fatal("unchanged reference duplicated update", updates)
+	}
+}
+
+func TestTimelineRelockRestoresValidPeriod(t *testing.T) {
+	for _, index := range []int{0, 2} {
+		day := NewTimelineInput(timelineTimes(0, 60, 120), timelineTimes(180)[0])
+		field := day.endpoints[index].SetReadOnly(false)
+		app := New(day)
+		h := NewHeadless(app, 64, 12)
+		app.Focus(field)
+		valid, invalid := "08:15", "09:30"
+		if index == 2 {
+			valid, invalid = "10:15", "11:30"
+		}
+		h.Paste(valid)
+		want := day.Value()
+		h.Press("ctrl+u")
+		h.Paste(invalid)
+		if day.Err() == nil {
+			t.Fatal("accepted invalid draft")
+		}
+		field.SetReadOnly(true)
+		if day.Err() != nil || !field.ReadOnly() || field.Value() != want[index] || !slices.Equal(day.Value(), want) {
+			t.Fatal(day.Err(), field.Value(), day.Value(), want)
+		}
+	}
+}

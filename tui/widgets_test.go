@@ -1398,3 +1398,36 @@ func TestTextPresetChangesDuringValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestFocusRepairOpensPopup(t *testing.T) {
+	for _, action := range []string{"focus", "key", "paste"} {
+		t.Run(action, func(t *testing.T) {
+			field, next, popup := NewInput().SetReadOnly(true), NewInput(), NewInput()
+			app := New(VBox(Fit(field), Fit(next)))
+			h := NewHeadless(app, 50, 8)
+			field.Validate = func(v string) error {
+				if v != "" {
+					return errors.New("invalid draft")
+				}
+				return nil
+			}
+			h.Press("enter")
+			h.Type("draft")
+			field.OnChange = func(string) { app.Push(popup, LayerOptions{}) }
+			field.SetDisabled(true)
+			switch action {
+			case "focus":
+				if app.Focused() != popup {
+					t.Fatal("returned the covered layer's focus")
+				}
+			case "key":
+				h.Type("x")
+			case "paste":
+				h.Paste("x")
+			}
+			if app.Focused() != popup || next.Value() != "" || action != "focus" && popup.Value() != "x" {
+				t.Fatal("misdirected input", next.Value(), popup.Value())
+			}
+		})
+	}
+}

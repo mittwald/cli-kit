@@ -15,8 +15,8 @@ type datePair struct {
 type dateEditSession struct {
 	active bool
 	datePair
-	// A timeline edit can also make neighboring drafts valid.
-	neighbors map[int]time.Time
+	// Punches before this preview, including periods edited later.
+	punches []time.Time
 }
 
 // SetReadOnly keeps the field focusable, requiring Enter, e or i before
@@ -29,7 +29,11 @@ func (d *DateTimeInput) SetReadOnly(on bool) *DateTimeInput {
 	} else if on != (d.session != nil) {
 		d.session = nil
 		if on {
-			d.finishText()
+			if d.timeline != nil {
+				d.resetPeriod()
+			} else {
+				d.finishText()
+			}
 			d.session = &dateEditSession{}
 		}
 	}
@@ -44,7 +48,9 @@ func (r *DateTimeRangeInput) SetReadOnly(on bool) *DateTimeRangeInput {
 	}
 	var session *dateEditSession
 	if on {
-		if r.original != nil && r.Err() != nil {
+		if r.start.timeline != nil {
+			r.start.resetPeriod()
+		} else if r.original != nil && r.Err() != nil {
 			r.SetValue(r.original.first, r.original.last)
 		}
 		r.start.finishText()
@@ -121,7 +127,7 @@ func (d *DateTimeInput) saveEdit() bool {
 		d.finishText()
 	}
 	d.session.active = false
-	d.session.neighbors = nil
+	d.session.punches = nil
 	return true
 }
 

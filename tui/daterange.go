@@ -231,7 +231,7 @@ func (r *DateTimeRangeInput) split(text string, interactive bool) bool {
 	}
 	r.start.SetValue(t)
 	// An endpoint on a timeline already has its own date and UTC offset.
-	if r.end.timelineRef == nil {
+	if r.end.timeline == nil {
 		r.end.SetValue(t)
 	} else {
 		r.end.SetValue(r.end.value)

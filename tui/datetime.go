@@ -23,7 +23,8 @@ type DateTimeInput struct {
 	mode         DateTimeMode
 	format       DateFormat
 	ref, value   time.Time
-	timelineRef  func() time.Time // Timeline clocks retain their date and offset.
+	timeline     *Timeline // Timeline clocks retain their date and offset.
+	punchIndex   int
 	punchDraft   *dateEditSession // Undo for a permanently editable running punch.
 	part         string           // Selected Go layout token, independent of display order.
 	preferred    int
@@ -158,21 +159,21 @@ func (d *DateTimeInput) SetValue(t time.Time) {
 }
 
 func (d *DateTimeInput) reference() time.Time {
-	if d.timelineRef != nil {
-		return d.timelineRef()
+	if d.timeline != nil {
+		return d.timeline.clock()
 	}
 	return d.ref
 }
 
 func (d *DateTimeInput) normalize(t time.Time) time.Time {
-	if d.timelineRef != nil {
+	if d.timeline != nil {
 		return t
 	}
 	return normalizeTime(t, d.mode)
 }
 
 func (d *DateTimeInput) parse(text string, ref, base time.Time, rangeEnd bool) (time.Time, error) {
-	if d.timelineRef != nil {
+	if d.timeline != nil {
 		return parseTimelineClock(text, ref, base)
 	}
 	return d.format.parseDateTime(text, d.mode, ref, base, rangeEnd)
@@ -456,7 +457,7 @@ func (d *DateTimeInput) adjust(n int) {
 			unit = time.Second
 		}
 		t = t.Add(time.Duration(n) * unit)
-		if d.timelineRef != nil && !civilDay(t).Equal(civilDay(d.value)) {
+		if d.timeline != nil && !civilDay(t).Equal(civilDay(d.value)) {
 			return
 		}
 		if d.mode == TimeOnly || validYear(t) {
