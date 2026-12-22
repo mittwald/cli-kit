@@ -469,3 +469,43 @@ func TestTimelineRemembersEndpointWithoutDraw(t *testing.T) {
 		t.Fatal(day.Selected(), h.Screen())
 	}
 }
+
+func TestTimelineSelectionUnderPopup(t *testing.T) {
+	day := NewTimelineInput(timelineTimes(0, 60), time.Time{})
+	app := New(VBox(Fit(NewInput()), Grow(day)))
+	h := NewHeadless(app, 18, 12)
+	h.Press("tab", "tab")
+	for _, index := range []int{0, 1} {
+		popup := NewInput()
+		app.Push(popup, LayerOptions{})
+		day.SetSelected(index)
+		if app.Focused() != popup || day.Selected() != index {
+			t.Fatal("popup focus or requested selection lost")
+		}
+		app.Pop()
+		if app.Focused() != day.endpoints[index] || day.Selected() != index {
+			t.Errorf("expected focus on endpoint %d", index)
+		}
+		h.Press("enter", "up", "enter")
+		if day.Value()[index] != timelineTimes(index*60 + 1)[0] {
+			t.Fatal("edited wrong punch", day.Value(), h.Screen())
+		}
+	}
+}
+
+func TestCompletedTimelineIgnoresReference(t *testing.T) {
+	times := timelineTimes(0, 120, 210, 240)
+	for _, ref := range []time.Time{{}, times[1]} {
+		day := NewTimelineInput([]time.Time{times[0], times[3]}, ref)
+		h := NewHeadless(New(day), 64, 10)
+		var updates []time.Time
+		day.OnChange = func(v []time.Time) { updates = append(updates, v[0]) }
+		h.Press("enter")
+		h.Paste("-30m")
+		day.SetReference(times[1])
+		h.Press("enter")
+		if day.Err() != nil || day.Value()[0] != times[2] || !slices.Equal(updates, times[2:3]) {
+			t.Fatal(ref, day.Value(), updates, day.Err())
+		}
+	}
+}

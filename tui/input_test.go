@@ -201,3 +201,96 @@ func TestInputInvalidatesOpenPresets(t *testing.T) {
 		})
 	}
 }
+
+type presetRedraw struct {
+	*Box
+	update func()
+}
+
+func (w *presetRedraw) Draw(c Canvas) {
+	w.Box.Draw(c)
+	if w.update != nil {
+		w.update()
+	}
+}
+
+func TestPresetInvalidationDuringDraw(t *testing.T) {
+	for _, mode := range []string{"secret", "presets", "covered"} {
+		t.Run(mode, func(t *testing.T) {
+			in := NewInput().SetPresets("Atlas")
+			in.SetValue("before")
+			root := &presetRedraw{Box: VBox(Fit(in))}
+			app := New(root)
+			h := NewHeadless(app, 40, 10)
+			h.Press("f2")
+			wantContains(t, h, "Atlas")
+			switch mode {
+			case "secret":
+				root.update = func() { in.SetSecret(true) }
+			case "presets", "covered":
+				root.update = func() { in.SetPresets("Orion") }
+			}
+			var focused Focusable = in
+			if mode == "covered" {
+				other := NewInput()
+				other.SetValue("popup")
+				app.Push(other, LayerOptions{})
+				focused = other
+			}
+			h.Draw()
+			wantLacks(t, h, "Atlas")
+			if mode == "secret" {
+				wantLacks(t, h, "before")
+			}
+			if mode == "covered" {
+				wantContains(t, h, "popup")
+			}
+			if x, _ := h.Cursor(); x < 0 || app.Focused() != focused {
+				t.Fatal("focus did not return in the same frame", h.Screen())
+			}
+		})
+	}
+}
+
+func TestPresetConstraintsChange(t *testing.T) {
+	for _, mode := range []string{"limit", "validation"} {
+		t.Run(mode, func(t *testing.T) {
+			in := NewInput().SetReadOnly(true).SetPresets("Atlas")
+			in.SetValue("old")
+			app := New(in)
+			h := NewHeadless(app, 40, 8)
+			h.Press("f2")
+			if mode == "limit" {
+				in.SetLimit(3)
+				if app.Layers() != 0 {
+					t.Error("menu still open after limit change")
+				}
+			} else {
+				in.Validate = func(s string) error {
+					if s == "Atlas" {
+						return errors.New("unavailable")
+					}
+					return nil
+				}
+			}
+			if app.Layers() != 0 {
+				h.Press("enter")
+			}
+			if in.Value() != "old" || !in.ReadOnly() || app.Layers() != 0 {
+				t.Fatal(in.Value(), in.ReadOnly(), h.Screen())
+			}
+		})
+	}
+}
+
+func TestExtendedShiftBackspace(t *testing.T) {
+	for _, sequence := range []string{"\x1b[27;2;127~", "\x1b[127;2u"} {
+		in, area := NewInput(), NewTextArea()
+		n := NewNumberInput(123)
+		h := NewHeadless(New(VBox(Fit(in), Grow(area), Fit(n))), 20, 8)
+		h.Feed("ABC" + sequence + "\tABC" + sequence + "\t" + sequence)
+		if in.Value() != "AB" || area.Value() != "AB" || n.Text() != "12" {
+			t.Errorf("%q left %q, %q, %q", sequence, in.Value(), area.Value(), n.Text())
+		}
+	}
+}

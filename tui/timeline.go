@@ -57,7 +57,7 @@ func NewTimelineInput(punches []time.Time, reference time.Time) *Timeline {
 // SetValue replaces all punches without calling OnChange. Check Err for
 // invalid input. An empty slice displays an empty day.
 func (s *Timeline) SetValue(punches []time.Time) {
-	focused := s.hasFocus()
+	owner := s.focusLayer()
 	s.selected = min(max(0, s.Selected()), max(0, len(punches)-1))
 	// A detached endpoint must not commit an older edit into the new day.
 	for _, d := range s.endpoints {
@@ -76,8 +76,8 @@ func (s *Timeline) SetValue(punches []time.Time) {
 		}
 		s.updateLabels(time.Time{})
 	}
-	if focused {
-		s.focusSelected()
+	if owner != nil {
+		s.focusSelected(owner)
 	}
 }
 
@@ -113,10 +113,15 @@ func (s *Timeline) running() bool     { return len(s.punches)%2 == 1 && !s.refer
 func (s *Timeline) missing() bool     { return len(s.punches)%2 == 1 && s.reference.IsZero() }
 
 // SetReference updates the provisional end of a running interval. A zero
-// time marks a missing end. Seconds are discarded. If undo restores a
-// punch later than the new reference, Err reports the conflict.
+// time marks a missing end. Completed days use the final punch as their
+// clock. Seconds are discarded. If undo restores a punch later than the
+// new reference, Err reports the conflict.
 func (s *Timeline) SetReference(ref time.Time) *Timeline {
 	s.reference = ref.Truncate(time.Minute)
+	if len(s.punches)%2 == 0 {
+		// Keep the clock for a later SetValue with an unmatched punch.
+		return s
+	}
 	if s.configErr != nil {
 		s.SetValue(s.punches)
 		return s
@@ -149,7 +154,7 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 }
 
 func (s *Timeline) clock() time.Time {
-	if !s.reference.IsZero() {
+	if s.running() {
 		return s.reference
 	}
 	// Live previews update punches. Keep relative expressions anchored
@@ -192,7 +197,7 @@ func (s *Timeline) Horizontal() bool { return s.horizontal }
 // SetRanges switches between the punch browser and editable periods.
 func (s *Timeline) SetRanges(on bool) *Timeline {
 	if s.ranges != on {
-		focused := s.hasFocus()
+		owner := s.focusLayer()
 		s.selected = max(0, s.Selected())
 		if !on {
 			// The field may be covered by a popup, so changing the top
@@ -207,8 +212,8 @@ func (s *Timeline) SetRanges(on bool) *Timeline {
 		if on && len(s.fields) == 0 && len(s.punches) > 0 && s.configErr == nil {
 			s.makeFields()
 		}
-		if focused {
-			s.focusSelected()
+		if owner != nil {
+			s.focusSelected(owner)
 		} else {
 			s.pendingFocus = on && s.selected > 0
 		}
@@ -266,7 +271,7 @@ func (s *Timeline) initialFocus() Focusable {
 	if !s.pendingFocus || !s.ranges || s.disabled || s.configErr != nil || len(s.endpoints) == 0 {
 		return nil
 	}
-	if s.hasFocus() {
+	if s.focusLayer() != nil {
 		s.pendingFocus = false
 		return nil
 	}
@@ -279,8 +284,17 @@ func (s *Timeline) Keymap() *Keymap { return s.keys }
 // HandleKey leaves navigation to the keymap.
 func (*Timeline) HandleKey(Key) bool { return false }
 
-func (s *Timeline) hasFocus() bool {
-	return s.app != nil && pathTo(s, s.app.top().focus) != nil && pathTo(s.app.top().w, s) != nil
+// A popup temporarily covers the timeline's focus. Keep its endpoint
+// in sync with the selection without taking focus away from the popup.
+func (s *Timeline) focusLayer() *layer {
+	if s.app != nil {
+		for _, l := range slices.Backward(s.app.layers) {
+			if !l.closing && pathTo(s, l.focus) != nil && pathTo(l.w, s) != nil {
+				return l
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Timeline) rememberFocus(f Focusable) {
@@ -303,22 +317,22 @@ func (s *Timeline) Selected() int {
 // SetSelected moves to a punch, clamped to the available indexes.
 func (s *Timeline) SetSelected(i int) {
 	s.selected = min(max(i, 0), max(0, len(s.punches)-1))
-	if s.hasFocus() {
-		s.focusSelected()
+	if owner := s.focusLayer(); owner != nil {
+		s.focusSelected(owner)
 	} else {
-		s.pendingFocus = s.ranges && s.selected > 0
+		s.pendingFocus = s.ranges
 	}
 }
 
-func (s *Timeline) focusSelected() {
+func (s *Timeline) focusSelected(owner *layer) {
 	s.pendingFocus = false
 	if s.disabled || s.configErr != nil || len(s.punches) == 0 {
 		return
 	}
 	if s.ranges {
-		s.app.Focus(s.endpoints[s.selected])
+		s.app.setFocus(owner, s.endpoints[s.selected])
 	} else {
-		s.app.Focus(s)
+		s.app.setFocus(owner, s)
 	}
 }
 

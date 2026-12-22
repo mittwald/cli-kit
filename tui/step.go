@@ -254,7 +254,7 @@ func (n *stepInput[T, F]) HandleKey(k Key) bool {
 	}
 	if n.edit == nil {
 		switch k.String() {
-		case "backspace", "ctrl+h", "left", "right", "ctrl+a", "ctrl+e", "ctrl+u":
+		case "backspace", "shift+backspace", "ctrl+h", "left", "right", "ctrl+a", "ctrl+e", "ctrl+u":
 			n.begin(false)
 		case "delete":
 			n.begin(true)

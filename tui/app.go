@@ -173,12 +173,13 @@ func WithBusySpinner(animation spinner.Animation) Option {
 // goroutine that runs it. Work that blocks, such as a request, goes through
 // [App.Go]; other goroutines reach the application through [App.Post].
 type App struct {
-	root   *layer
-	layers []*layer
-	keymap *Keymap
-	theme  Theme
-	themed bool
-	mouse  bool
+	root         *layer
+	layers       []*layer
+	layerVersion uint64
+	keymap       *Keymap
+	theme        Theme
+	themed       bool
+	mouse        bool
 	// altScreen draws on the alternate screen rather than the main one.
 	altScreen bool
 	noHelp    bool
@@ -264,6 +265,7 @@ func (a *App) Root() Widget { return a.root.w }
 func (a *App) SetRoot(w Widget) {
 	a.setFocus(a.root, nil)
 	a.root.w = w
+	a.layerVersion++
 	attach(a, w)
 	a.ensureFocus(a.root)
 }
@@ -391,6 +393,7 @@ func (a *App) Push(w Widget, opts LayerOptions) {
 	l := &layer{w: w, opts: opts}
 	attach(a, w)
 	a.layers = append(a.layers, l)
+	a.layerVersion++
 	if opts.Focus != nil {
 		a.setFocus(l, opts.Focus)
 	}
@@ -428,6 +431,7 @@ func (a *App) dismiss(l *layer) {
 		return
 	}
 	a.layers = slices.Delete(a.layers, i, i+1)
+	a.layerVersion++
 	if i == len(a.layers) {
 		notifyFocus(a.top().focus, true)
 	}
@@ -862,15 +866,17 @@ func layerRect(l *layer, w, h int, regions []region) (x, y, lw, lh int) {
 
 // render draws a frame of the whole application.
 func (a *App) render(w, h int) (*buffer, *frame) {
-	buf, f := a.renderOnce(w, h)
-	if f.settle() {
-		// A title was drawn before what sets its guide: once more, now
-		// that the guide is known.
+	// Allow each popup to disappear during layout and one extra pass
+	// for guides. A widget that keeps changing layers must not stall input.
+	for retries := len(a.layers); ; retries-- {
+		version := a.layerVersion
+		buf, f := a.renderOnce(w, h)
+		moved := f.settle()
+		if retries == 0 || version == a.layerVersion && !moved {
+			return buf, f
+		}
 		a.spare = buf
-		buf, f = a.renderOnce(w, h)
-		f.settle()
 	}
-	return buf, f
 }
 
 // clearRegions is regions emptied for a new frame, its widgets let go of
@@ -882,6 +888,7 @@ func clearRegions(regions []region) []region {
 
 // renderOnce draws a frame, its titles aligned to the guides of the last.
 func (a *App) renderOnce(w, h int) (*buffer, *frame) {
+	version := a.layerVersion
 	buf := a.spare.reuse(w, h)
 	a.spare = nil
 	if a.readable == nil || len(a.readable) > 4096 {
@@ -894,6 +901,11 @@ func (a *App) renderOnce(w, h int) (*buffer, *frame) {
 	f.app = a
 	app := Canvas{f: f, w: w, h: h}
 	for i, l := range a.layers {
+		// Drawing a field can invalidate its menu and shift or clear
+		// the remaining slots. Rebuild the focus path and regions afresh.
+		if version != a.layerVersion {
+			break
+		}
 		// A widget shown now, such as on a page just switched to, has
 		// its application before it is sized.
 		attach(a, l.w)

@@ -62,8 +62,8 @@ func (s *Timeline) HandleMouse(m Mouse) bool {
 		for _, hit := range s.hits {
 			if m.Y == hit.y && m.X >= hit.x && m.X < hit.x+hit.width {
 				s.SetSelected(hit.index)
-				if s.ranges && !s.hasFocus() && s.app != nil {
-					s.focusSelected()
+				if s.ranges && s.app != nil && s.focusLayer() == nil {
+					s.focusSelected(s.app.top())
 				}
 				return true
 			}

@@ -164,7 +164,13 @@ func (in *Input) SetSecret(secret bool) *Input {
 }
 
 // SetLimit sets the most characters the field takes, 0 for no limit.
-func (in *Input) SetLimit(n int) *Input { in.ed.limit = max(n, 0); return in }
+func (in *Input) SetLimit(n int) *Input {
+	if limit := max(n, 0); limit != in.ed.limit {
+		in.ed.limit = limit
+		in.popup.invalidate()
+	}
+	return in
+}
 
 // SetDisabled keeps the field from taking the focus.
 func (in *Input) SetDisabled(disabled bool) *Input { in.disabled = disabled; return in }
@@ -440,6 +446,11 @@ func (in *Input) SetPresets(values ...string) *Input {
 
 func (in *Input) hasPresets() bool { return !in.secret && len(in.presets) != 0 }
 
+func (in *Input) acceptsPreset(value string) bool {
+	return !in.secret && (in.ed.limit == 0 || utf8.RuneCountInString(value) <= in.ed.limit) &&
+		(in.Validate == nil || in.Validate(value) == nil)
+}
+
 // Open shows the preset dropdown. Browsing leaves the text untouched.
 func (in *Input) Open() {
 	if in.app == nil || in.popup != nil || !in.hasPresets() || !in.app.focusAnchor(in) {
@@ -448,9 +459,13 @@ func (in *Input) Open() {
 	items := make([]MenuItem, len(in.presets))
 	selected, current := -1, in.Value()
 	for i, value := range in.presets {
-		disabled := in.ed.limit > 0 && utf8.RuneCountInString(value) > in.ed.limit ||
-			in.Validate != nil && in.Validate(value) != nil
-		items[i] = MenuItem{Label: value, Disabled: disabled, Action: func() { in.replace(value) }}
+		disabled := !in.acceptsPreset(value)
+		items[i] = MenuItem{Label: value, Disabled: disabled, Action: func() {
+			// Validation may depend on other fields that changed while open.
+			if in.acceptsPreset(value) {
+				in.replace(value)
+			}
+		}}
 		if !disabled && value == current {
 			selected = i
 		}
