@@ -1517,3 +1517,47 @@ func TestFocusRepairRechecksPageAndEligibility(t *testing.T) {
 		})
 	}
 }
+
+type sliceFocusField struct {
+	*Input
+	data  []byte
+	calls *int
+}
+
+func (f sliceFocusField) CanFocus() bool {
+	(*f.calls)++
+	// Stop a broken repair loop deterministically instead of hanging the suite.
+	return *f.calls < 1000
+}
+
+type changingFocusTree struct{ calls int }
+
+func (*changingFocusTree) Draw(Canvas) {}
+func (c *changingFocusTree) Children() []Widget {
+	return []Widget{sliceFocusField{NewInput(), []byte{1}, &c.calls}}
+}
+
+func TestFocusRepairUnstableTree(t *testing.T) {
+	root := &changingFocusTree{}
+	app := New(root)
+	if app.Focused() != nil || root.calls >= 1000 {
+		t.Fatal("repair kept assigning new targets", root.calls)
+	}
+	stable := NewInput()
+	app.SetRoot(stable)
+	if app.Focused() != stable {
+		t.Fatal("repair did not recover")
+	}
+}
+
+func TestFocusRepairNonComparableWidget(t *testing.T) {
+	calls := 0
+	field := sliceFocusField{NewInput(), []byte{1}, &calls}
+	app := New(VBox(Fit(field), Fit(NewInput())))
+	h := NewHeadless(app, 40, 6)
+	h.Type("x")
+	h.Paste("y")
+	if calls >= 1000 || field.Value() != "xy" {
+		t.Fatal("focus did not settle", calls, field.Value())
+	}
+}

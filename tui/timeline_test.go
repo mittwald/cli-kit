@@ -978,3 +978,98 @@ func TestTimelineUndoDoesNotReviveDiscardedDraft(t *testing.T) {
 		t.Fatal(day.Err(), end.Value())
 	}
 }
+
+func TestTimelineCancelPermanentRangeRestoresNeighbors(t *testing.T) {
+	for _, tc := range []struct {
+		index         int
+		first, second string
+		preview       []time.Time
+	}{
+		{1, "10:15", "10:30", timelineTimes(0, 135, 150, 180)},
+		{2, "08:45", "08:30", timelineTimes(0, 30, 45, 180)},
+		{1, "10:15", "10:30..11:15", timelineTimes(0, 135, 150, 195)},
+	} {
+		original := timelineTimes(0, 60, 120, 180)
+		day := NewTimelineInput(original, time.Time{})
+		for _, field := range day.Children() {
+			field.(*DateTimeRangeInput).SetReadOnly(false)
+		}
+		app := New(day)
+		h := NewHeadless(app, 64, 12)
+		app.Focus(day.endpoints[tc.index])
+		h.Paste(tc.first)
+		app.Focus(day.endpoints[3-tc.index])
+		h.Paste(tc.second)
+		if day.Err() != nil || !slices.Equal(day.Value(), tc.preview) {
+			t.Fatal("missing preview", day.Value(), day.Err())
+		}
+		var updates [][]time.Time
+		day.OnChange = func(v []time.Time) { updates = append(updates, v) }
+		h.Press("esc")
+		if day.Err() == nil || len(updates) != 1 || !slices.Equal(updates[0], original) || !slices.Equal(day.Value(), original) {
+			t.Fatal("canceled preview survived", tc.second, day.Value(), day.Err(), updates)
+		}
+		day.SetRanges(false).SetRanges(true)
+		if day.Err() != nil || !slices.Equal(day.Value(), original) {
+			t.Fatal(day.Value(), day.Err())
+		}
+	}
+}
+
+func TestTimelineReferenceRetainsActiveUndo(t *testing.T) {
+	for _, permanent := range []bool{false, true} {
+		original := timelineTimes(0, 60, 120)
+		day := NewTimelineInput(original, timelineTimes(180)[0])
+		end := day.endpoints[1].SetReadOnly(false)
+		last := day.endpoints[2].SetReadOnly(!permanent)
+		app := New(day)
+		h := NewHeadless(app, 64, 12)
+		app.Focus(end)
+		h.Paste("10:15")
+		app.Focus(last)
+		if !permanent {
+			h.Press("enter")
+		}
+		h.Paste("now")
+		day.SetReference(timelineTimes(130)[0])
+		if !slices.Equal(day.Value(), timelineTimes(0, 60, 130)) || !last.Editing() {
+			t.Fatal("missing reference rollback", day.Value())
+		}
+		if permanent {
+			app.Focus(end)
+			h.Press("ctrl+u")
+			h.Paste("10:05")
+			app.Focus(last)
+		} else {
+			end.HandleKey(Key{Code: KeyRune, Rune: 'u', Mod: ModCtrl})
+			end.HandlePaste("10:05")
+		}
+		if day.Err() != nil || !slices.Equal(day.Value(), timelineTimes(0, 125, 130)) {
+			t.Fatal("missing new preview", day.Value(), day.Err())
+		}
+		h.Press("esc")
+		if !slices.Equal(day.Value(), original) || last.Value() != original[2] {
+			t.Fatal("lost undo", day.Value(), last.Value(), day.Err())
+		}
+	}
+}
+
+func TestTimelineCancelBesideInvalidEndpoint(t *testing.T) {
+	for _, invalid := range []string{"unfinished", "10:15"} {
+		day := NewTimelineInput(timelineTimes(0, 60, 120, 180), time.Time{})
+		start := day.endpoints[0].SetReadOnly(false)
+		end := day.endpoints[1]
+		app := New(day)
+		h := NewHeadless(app, 64, 12)
+		h.Paste("08:15")
+		app.Focus(end)
+		h.Paste("09:30")
+		h.Press("ctrl+u")
+		h.Paste(invalid)
+		app.Focus(start)
+		h.Press("esc")
+		if day.Err() == nil || !slices.Equal(day.Value(), timelineTimes(0, 90, 120, 180)) {
+			t.Fatal("cancellation lost sibling preview", invalid, day.Err(), day.Value())
+		}
+	}
+}

@@ -102,6 +102,9 @@ func (d *DateTimeInput) beginEdit() {
 		d.span.start.session, d.span.end.session = s, s
 		s.first, s.last = d.span.start.value, d.span.end.value
 	}
+	if d.timeline != nil {
+		s.punches = d.timeline.snapshotPunches()
+	}
 }
 
 func (d *DateTimeInput) finishText() {
@@ -132,6 +135,10 @@ func (d *DateTimeInput) saveEdit() bool {
 }
 
 func (d *DateTimeInput) cancelEdit() {
+	if d.timeline != nil {
+		d.cancelPunch()
+		return
+	}
 	s := d.session
 	s.active = false
 	if d.span != nil {

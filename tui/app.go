@@ -498,19 +498,25 @@ func (a *App) Layers() int { return len(a.layers) - 1 }
 
 // Focused returns the widget with the focus, nil if none can take it.
 func (a *App) Focused() Focusable {
-	return a.focusedLayer().focus
+	if l := a.focusedLayer(); l != nil {
+		return l.focus
+	}
+	return nil
 }
 
 // Repairing focus can finish an edit and run callbacks that change the
 // layer stack, visible page or enabled fields. After a repair, traverse
 // the current tree again before dispatching input.
 func (a *App) focusedLayer() *layer {
-	for {
+	// A container can return a fresh, unidentifiable widget on every
+	// traversal. Drop the unstable target instead of blocking the loop.
+	for range 8 {
 		l, version := a.top(), a.layerVersion
 		if !a.ensureFocus(l) && version == a.layerVersion {
 			return l
 		}
 	}
+	return nil
 }
 
 // Focus gives the focus to w, which must be part of the topmost layer.
@@ -635,6 +641,9 @@ func (a *App) FocusNext(delta int) {
 // focused one.
 func (a *App) focusPath() []Widget {
 	l := a.focusedLayer()
+	if l == nil {
+		return []Widget{a.top().w}
+	}
 	if l.focus == nil {
 		return []Widget{l.w}
 	}

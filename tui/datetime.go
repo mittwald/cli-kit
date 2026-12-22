@@ -25,7 +25,7 @@ type DateTimeInput struct {
 	ref, value   time.Time
 	timeline     *Timeline // Timeline clocks retain their date and offset.
 	punchIndex   int
-	punchDraft   *dateEditSession // Undo for a permanently editable running punch.
+	punchDraft   *dateEditSession // Undo for a permanently editable punch.
 	part         string           // Selected Go layout token, independent of display order.
 	preferred    int
 	edit         *editor
@@ -247,6 +247,9 @@ func (d *DateTimeInput) refreshEdit(interactive bool) {
 		if d.span != nil && d == d.span.start && d.span.split(text, interactive) {
 			return
 		}
+		if d.timeline != nil && d.session == nil && d.punchDraft == nil {
+			d.punchDraft = &dateEditSession{punches: d.timeline.snapshotPunches()}
+		}
 		d.refreshPreview(text)
 	}
 	d.refreshEnd()
@@ -260,7 +263,7 @@ func (d *DateTimeInput) canRevert() bool {
 }
 
 func (d *DateTimeInput) revert() {
-	if d.session != nil {
+	if d.session != nil || d.timeline != nil {
 		d.cancelEdit()
 		return
 	}

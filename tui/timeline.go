@@ -182,7 +182,8 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 		// If the preview no longer fits, keep the edit open against the
 		// original start when possible. Esc can then undo the preview.
 		if last := len(s.endpoints) - 1; last >= 0 && !s.endpoints[last].ReadOnly() {
-			s.edit(last, true, s.endpoints[last].originalPunch())
+			d := s.endpoints[last]
+			s.edit(last, d.punchSession(), d.originalPunch())
 		}
 	}
 	s.refreshing = false
@@ -212,21 +213,10 @@ func (s *Timeline) checkpointDrafts() func() {
 		if d.span != nil {
 			original = d.span.original
 		}
-		session := d.session
-		if session == nil {
-			session = d.punchDraft
-		}
-		var snapshot []punchSnapshot
-		if session != nil {
-			snapshot = session.punches
-		}
 		undo = append(undo, func() {
 			*d = field
 			if d.span != nil {
 				d.span.original = original
-			}
-			if session != nil {
-				session.punches = snapshot
 			}
 		})
 	}
@@ -525,15 +515,8 @@ func (s *Timeline) makeFields() {
 			start := NewDateTimeInput(TimeOnly, s.clock()).SetReadOnly(true)
 			start.timeline, start.punchIndex = s, i
 			start.SetValue(s.punches[i])
-			start.Validate = func(t time.Time) error {
-				// Undo must propagate the original value even if a changed
-				// reference makes it invalid. Recheck the day on restoration.
-				if start.restoringPunch() {
-					return nil
-				}
-				return s.validate(i, t)
-			}
-			start.OnChange = func(t time.Time) { s.edit(i, start.restoringPunch(), t) }
+			start.Validate = func(t time.Time) error { return s.validate(i, t) }
+			start.OnChange = func(t time.Time) { s.edit(i, nil, t) }
 			s.fields = append(s.fields, start)
 			s.endpoints = append(s.endpoints, start)
 			break
@@ -542,14 +525,8 @@ func (s *Timeline) makeFields() {
 		pair.start.timeline, pair.start.punchIndex = s, i
 		pair.end.timeline, pair.end.punchIndex = s, i+1
 		pair.SetValue(s.punches[i], s.punches[i+1])
-		pair.Validate = func(a, b time.Time) error {
-			// Undo also restores any previews that depended on this edit.
-			if pair.ReadOnly() && len(pair.start.session.punches) > 0 {
-				return nil
-			}
-			return s.validate(i, a, b)
-		}
-		pair.OnChange = func(a, b time.Time) { s.edit(i, pair.ReadOnly(), a, b) }
+		pair.Validate = func(a, b time.Time) error { return s.validate(i, a, b) }
+		pair.OnChange = func(a, b time.Time) { s.edit(i, nil, a, b) }
 		s.fields = append(s.fields, pair)
 		s.endpoints = append(s.endpoints, pair.start, pair.end)
 	}
@@ -590,6 +567,22 @@ func (d *DateTimeInput) draftID() any {
 type punchSnapshot struct {
 	preview, committed time.Time
 	draft              any
+}
+
+func (s *Timeline) snapshotPunches() []punchSnapshot {
+	snapshot := make([]punchSnapshot, len(s.punches))
+	for i, t := range s.punches {
+		d := s.endpoints[i]
+		snapshot[i] = punchSnapshot{t, d.committedPunch(), d.draftID()}
+	}
+	return snapshot
+}
+
+func (d *DateTimeInput) punchSession() *dateEditSession {
+	if d.session != nil {
+		return d.session
+	}
+	return d.punchDraft
 }
 
 // Undo may invalidate drafts on either side, including drafts started
@@ -657,44 +650,65 @@ func (s *Timeline) syncNeighbor(i int) bool {
 	return d.Err() == nil && s.storePeriod(i, d.Value())
 }
 
-// Esc locks a session-backed field or drops a permanent editor's text.
-// Committing the text instead clears punchDraft in SetValue.
-func (d *DateTimeInput) restoringPunch() bool {
-	return d.ReadOnly() || d.punchDraft != nil && d.edit == nil
+// Esc restores the edit before validating it against its neighbors. The
+// usual OnChange path only receives already valid periods, so it cannot
+// resolve an overlap caused by the cancellation itself.
+func (d *DateTimeInput) cancelPunch() {
+	s, r, undo := d.timeline, d.span, d.punchSession()
+	switch {
+	case d.session != nil:
+		d.session.active = false
+		if r == nil {
+			d.SetValue(undo.first)
+		} else {
+			r.SetValue(undo.first, undo.last)
+		}
+	case r != nil && r.original != nil:
+		// Splitting a pair moves the draft into the end field.
+		if r.end.punchDraft != nil {
+			undo = r.end.punchDraft
+		}
+		r.SetValue(r.original.first, r.original.last)
+	default:
+		d.edit, d.punchDraft = nil, nil
+		d.refreshEnd()
+	}
+	if undo == nil {
+		undo = &dateEditSession{}
+	}
+	if r == nil {
+		s.edit(d.punchIndex, undo, d.value)
+	} else {
+		a, b := r.Value()
+		i := r.start.punchIndex
+		// An unrelated invalid draft on the opposite endpoint must
+		// neither block Esc nor replace its last valid preview.
+		if r.start.edit != nil && (a.IsZero() || !a.Before(b) || i > 0 && !s.punches[i-1].Before(a)) {
+			a = s.punches[i]
+		}
+		if r.end.edit != nil && (b.IsZero() || !a.Before(b) || i+2 < len(s.punches) && !b.Before(s.punches[i+2])) {
+			b = s.punches[i+1]
+		}
+		if !a.Before(b) {
+			a, b = r.start.committedPunch(), r.end.committedPunch()
+		}
+		s.edit(i, undo, a, b)
+	}
+	undo.punches = nil
 }
 
-func (s *Timeline) edit(i int, rollback bool, clocks ...time.Time) {
+// An undo snapshot belongs to the edit. A reference update can use it
+// without ending the edit or consuming the snapshot.
+func (s *Timeline) edit(i int, undo *dateEditSession, clocks ...time.Time) {
 	d := s.endpoints[i]
-	session := d.session
-	if session == nil && d.span == nil {
-		if d.edit != nil && d.punchDraft == nil {
-			d.punchDraft = &dateEditSession{active: true}
-		}
-		session = d.punchDraft
-		if d.edit == nil {
-			d.punchDraft = nil
-		}
-	}
 	before := s.punches
 	if slices.Equal(before[i:i+len(clocks)], clocks) {
 		return
 	}
-	if session != nil && session.active && session.punches == nil && !rollback {
-		session.punches = make([]punchSnapshot, len(before))
-		for j, t := range before {
-			field := s.endpoints[j]
-			session.punches[j] = punchSnapshot{t, field.committedPunch(), field.draftID()}
-		}
-	}
 	next := slices.Clone(before)
 	copy(next[i:], clocks)
-	if rollback {
-		var original []punchSnapshot
-		if session != nil {
-			original = session.punches
-			session.punches = nil
-		}
-		if !s.restoreNeighbors(next, i, original) {
+	if undo != nil {
+		if !s.restoreNeighbors(next, i, undo.punches) {
 			// A permanent editor shows the conflict for correction.
 			// A locked editor must still agree with the stored period.
 			if d.ReadOnly() {
@@ -705,7 +719,7 @@ func (s *Timeline) edit(i int, rollback bool, clocks ...time.Time) {
 	}
 	s.punches = next
 	// A relative start may fit again against the restored neighbor.
-	if rollback && d.span == nil && d.edit != nil && d.Err() == nil {
+	if undo != nil && d.span == nil && d.edit != nil && d.Err() == nil {
 		s.storePeriod(i, d.Value())
 	}
 	// Publish one consistent set of punches before notifying observers.
