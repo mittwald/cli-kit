@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -49,7 +48,7 @@ func newNumberCommand() *cobra.Command {
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&name, "theme", string(theme.SchemeNexus), "color scheme")
+	demoThemeFlag(cmd, &name)
 	flags.BoolVar(&inline, "inline", false, "prompt for one number in place")
 	flags.Float64Var(&opts.Value, "value", 1, "initial inline value")
 	flags.Float64Var(&opts.Min, "min", 0, "inline minimum")
@@ -159,10 +158,7 @@ func newNumberApp(scheme theme.Scheme, locked bool, hint string) *tui.App {
 	app.Keymap().Bind("age units", func() { units = (units + 1) % 4; updateAge() }, "f6")
 	app.Keymap().Bind("age step", func() { step = (step + 1) % len(steps); updateAge() }, "f7")
 	app.Keymap().Bind("toggle read-only", func() { setLocked(!locked) }, "f8")
-	app.Keymap().Bind("theme", func() {
-		scheme = theme.Schemes[(slices.Index(theme.Schemes, scheme)+1)%len(theme.Schemes)]
-		tui.WithScheme(scheme)(app)
-	}, "f4")
+	bindTheme(app, &scheme)
 	app.Keymap().Bind("quit", app.Quit, "esc")
 	return app
 }

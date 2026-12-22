@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -34,7 +33,7 @@ func newTabsCommand() *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&schemeName, "theme", string(theme.SchemeNexus), fmt.Sprint("initial theme ", theme.Schemes))
+	demoThemeFlag(cmd, &schemeName)
 	return cmd
 }
 
@@ -87,29 +86,5 @@ func newTabsApp(now time.Time, scheme theme.Scheme) *tui.App {
 	tabs.AddTab("details", "Details", tui.Pad(details, 1, 2, 0, 2))
 	tabs.AddTab("schedule", "Schedule", tui.Pad(schedule, 1, 2, 0, 2))
 	tabs.AddTab("review", "Review", tui.Pad(review, 1, 2, 0, 2))
-	// Some terminals reserve both Ctrl-Tab and Alt-number for their own tabs.
-	tabs.Keymap().Bind("previous tab", tabs.Previous, "f7").Hide().InGroup("Tabs")
-	tabs.Keymap().Bind("next tab", tabs.Next, "f8").Hide().InGroup("Tabs")
-	header := tui.NewTitleBar(func() tui.Line {
-		return tui.Text("CLI-KIT   /   Time entry", theme.Bold)
-	}, func() tui.Line { return tui.Text(string(scheme), "") })
-	var app *tui.App
-	shortcuts := tui.NewDynamic(func() []tui.Line {
-		return []tui.Line{tui.Hints(app.Theme(),
-			tui.Hint("prev", "f7"), tui.Hint("next", "f8"), tui.Hint("field", "tab"),
-			tui.Hint("theme", "f4"), tui.Hint("quit", "esc"),
-		)}
-	})
-	root := tui.VBox(
-		tui.Fit(header), tui.Grow(tabs),
-		tui.Fit(shortcuts), tui.Fit(tui.NewLegend()),
-	)
-	app = tui.New(root, tui.WithAlternateScreen(), tui.WithMouse(), tui.WithScheme(scheme))
-	app.Focus(project)
-	app.Keymap().Bind("theme", func() {
-		scheme = theme.Schemes[(slices.Index(theme.Schemes, scheme)+1)%len(theme.Schemes)]
-		tui.WithScheme(scheme)(app)
-	}, "f4").Hide()
-	app.Keymap().Bind("quit", app.Quit, "esc").Hide()
-	return app
+	return tabbedDemo("Time entry", scheme, tabs, project)
 }

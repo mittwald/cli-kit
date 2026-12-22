@@ -52,10 +52,24 @@ compiled into your binary.
 
 ## Examples
 
-To see the interactive packages at work, run the demo program:
+Run `make demo` in the checkout to open the demo menu. Type a command
+name to filter, press **Tab** to switch categories and **Enter** to run a
+demo. Leaving a demo returns to the menu. **Esc** exits the menu. When
+redirected, the command prints grouped help instead.
+
+| Command | What to try |
+|---|---|
+| `make demo ARGS=inputs` | Browse every input in nine tabs with live values |
+| `make demo ARGS="inputs --inline"` | Answer all 26 prompts at the terminal cursor and see a summary |
+| `make demo ARGS=--help` | List the individual demos and their command names |
+
+The full-screen demos accept `--theme` and use **F4** to cycle schemes.
+Use **F1** for contextual help. Individual commands also run directly
+without a checkout.
 
 ```shell
-go run github.com/mittwald/cli-kit/examples/demo@latest --help
+go run github.com/mittwald/cli-kit/examples/demo@latest
+go run github.com/mittwald/cli-kit/examples/demo@latest inputs --inline
 go run github.com/mittwald/cli-kit/examples/demo@latest pick
 go run github.com/mittwald/cli-kit/examples/demo@latest tui --theme deep
 go run github.com/mittwald/cli-kit/examples/demo@latest datetime
@@ -163,7 +177,21 @@ at the terminal cursor. Constructors in the middle column belong to `tui`.
 | Action buttons | `NewButton` | `pick.Buttons` |
 | Yes/no confirmation | `app.Confirm` | `pick.Confirm` |
 
-Run `make demo ARGS=inputs` to try the TUI selectors. Type to filter,
+Run `make demo ARGS=inputs` for the TUI playground. **F7** and **F8**
+change pages, **Alt+1** through **Alt+9** jump directly to a page and
+**Tab** moves between fields. Each page keeps its values.
+
+| Tabs | Inputs |
+|---|---|
+| Project, Tags, Days | Choose or type one or many values and select a contiguous range |
+| Form | Task with presets, password, CPU, retention and multiline notes |
+| Options | Checkbox, switch, radio group, checklist and dropdown |
+| Dates | Date, time and combined fields, each with a matching range |
+| Calendar | A single day and an inclusive range. **F3** cycles views |
+| Timeline | **F5** switches between punches and editable periods. **F3** changes layout |
+| Actions | Service table, action buttons and a confirmation dialog |
+
+On **Project** and **Tags**, type to filter,
 then select a matching option or the **+** row to use your own text.
 For multiple choices, **Space** marks a row and **Ctrl+U** clears the
 search without dropping marks. Use `Values()` for all chosen labels or
@@ -174,8 +202,11 @@ Move in either direction and press again to confirm. `Range()` returns
 the original endpoint indexes. `Marked()` returns the visible items
 between them, including both endpoints. **Esc** clears the range.
 
-Run `make demo ARGS="inputs --inline"` to try a radio group, a day,
-a date range, multiline notes, action buttons and a confirmation.
+Run `make demo ARGS="inputs --inline"` to walk through the same categories
+in order. The prompt shows the current step and total. **Enter** accepts
+each endpoint of a date or time range. **Ctrl+S** or **F10** accepts the
+whole timeline. Use a dummy password. The summary never prints its value.
+The last action and confirmation are examples and have no external effect.
 In multiline text, **Enter** adds a line and **Ctrl+S** or **F2** saves.
 `pick.Confirm` defaults to No. **Esc** returns `pick.ErrBack` so the
 caller can distinguish cancellation from a negative answer.

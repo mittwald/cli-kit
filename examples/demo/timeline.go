@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -43,7 +42,7 @@ func newTimelineCommand() *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&schemeName, "theme", string(theme.SchemeNexus), fmt.Sprint("initial theme ", theme.Schemes))
+	demoThemeFlag(cmd, &schemeName)
 	cmd.Flags().BoolVar(&horizontal, "horizontal", false, "show elapsed time across the screen")
 	cmd.Flags().BoolVar(&ranges, "ranges", false, "start with editable periods")
 	cmd.Flags().BoolVar(&inline, "inline", false, "choose a punch or edit the day at the terminal cursor")
@@ -75,12 +74,16 @@ func runInlineTimeline(cmd *cobra.Command, horizontal, ranges bool, scheme theme
 	if err != nil {
 		return ignoreAbort(err)
 	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), formatPunches(edited))
+	return err
+}
+
+func formatPunches(edited []time.Time) string {
 	var times []string
 	for _, t := range edited {
 		times = append(times, t.Format("15:04"))
 	}
-	_, err = fmt.Fprintln(cmd.OutOrStdout(), strings.Join(times, " "))
-	return err
+	return strings.Join(times, " ")
 }
 
 func newTimelineApp(horizontal, ranges bool, scheme theme.Scheme) *tui.App {
@@ -103,10 +106,7 @@ func newTimelineApp(horizontal, ranges bool, scheme theme.Scheme) *tui.App {
 	keys.Bind("layout", func() { s.SetHorizontal(!s.Horizontal()) }, "v")
 	keys.Bind("ranges", func() { s.SetRanges(true) }, "r").When(func() bool { return !s.Ranges() })
 	keys.Bind("punches", func() { s.SetRanges(false) }, "r").When(s.Ranges)
-	keys.Bind("theme", func() {
-		scheme = theme.Schemes[(slices.Index(theme.Schemes, scheme)+1)%len(theme.Schemes)]
-		tui.WithScheme(scheme)(app)
-	}, "f4")
+	bindTheme(app, &scheme)
 	keys.Bind("missing", func() {
 		if missing {
 			s.SetReference(now)

@@ -62,7 +62,7 @@ func newAgeCommand() *cobra.Command {
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.Prompt, "prompt", "Retention", "inline prompt")
-	flags.StringVar(&scheme, "theme", string(theme.SchemeNexus), "color scheme")
+	demoThemeFlag(cmd, &scheme)
 	flags.StringVar(&value, "value", "2d3h15m", "initial age")
 	flags.StringVar(&minimum, "min", "0s", "minimum age")
 	flags.StringVar(&maximum, "max", "1y", "maximum age")

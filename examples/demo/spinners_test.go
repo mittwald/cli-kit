@@ -59,7 +59,7 @@ func TestSpinnerControls(t *testing.T) {
 }
 
 func TestBigTextDemo(t *testing.T) {
-	app := newBigTextApp("CLI-KIT", bigtext.Options{Font: bigtext.Banner}, bigtext.Animation{Intro: bigtext.Wipe, Loop: bigtext.Aurora})
+	app := newBigTextApp(theme.SchemeNexus, "CLI-KIT", bigtext.Options{Font: bigtext.Banner}, bigtext.Animation{Intro: bigtext.Wipe, Loop: bigtext.Aurora})
 	h := tui.NewHeadless(app, 80, 24)
 	h.Press("f5", "i", "l", "s", "c", "space")
 	for _, label := range []string{"block", "split", "fire", "paused", "150%", "mittwald"} {

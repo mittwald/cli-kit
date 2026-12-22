@@ -107,7 +107,7 @@ func newDateTimeCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&inline, "inline", false, "prompt in place and print the chosen timestamp")
 	cmd.Flags().StringVar(&rangeMode, "range", "", "prompt inline for a range (date, time or datetime)")
 	cmd.Flags().StringVar(&holidayFile, "holidays", "", "bank holiday file (.ics all-day events or one YYYY-MM-DD per line)")
-	cmd.Flags().StringVar(&schemeName, "theme", string(theme.SchemeNexus), "initial theme (default, muted, deep, pastel or nexus)")
+	demoThemeFlag(cmd, &schemeName)
 	cmd.Flags().StringVar(&dateFormat, "date-format", string(tui.DateISO), "numeric date format (YYYY-MM-DD, DD.MM.YYYY or MM/DD/YYYY)")
 	return cmd
 }
@@ -320,12 +320,7 @@ func newDateTimeApp(now time.Time, options dateDemoOptions, format tui.DateForma
 		tui.Fit(tui.NewLegend()), tui.Fit(status),
 	)
 	app = tui.New(root, tui.WithScheme(scheme), tui.WithMouse(), tui.WithAlternateScreen())
-	cycleTheme := app.Keymap().Bind("theme", func() {
-		if app.Theme() != tui.PlainTheme {
-			scheme = theme.Schemes[(slices.Index(theme.Schemes, scheme)+1)%len(theme.Schemes)]
-			tui.WithScheme(scheme)(app)
-		}
-	}, "f4").InGroup("Demo")
+	cycleTheme := bindTheme(app, &scheme)
 	cycleFormat := app.Keymap().Bind("date format", func() {
 		formats := []tui.DateFormat{tui.DateISO, tui.DateDMY, tui.DateMDY}
 		setFormat(formats[(slices.Index(formats, format)+1)%len(formats)])
