@@ -1106,3 +1106,87 @@ func TestOpenUnfocusedPresets(t *testing.T) {
 		t.Fatal(text.Value(), number.Value(), age.Value())
 	}
 }
+
+func TestReentrantPopupClosure(t *testing.T) {
+	for _, action := range []string{"pop", "close", "push", "close and push", "covered field"} {
+		t.Run(action, func(t *testing.T) {
+			root, field, replacement := NewInput(), NewInput().SetReadOnly(true), NewInput()
+			field.Validate = func(s string) error {
+				if s != "" {
+					return errors.New("invalid")
+				}
+				return nil
+			}
+			app := New(root)
+			closed := 0
+			app.Push(field, LayerOptions{OnClose: func() { closed++ }})
+			h := NewHeadless(app, 40, 8)
+			h.Press("enter")
+			h.Type("x")
+			if field.Err() == nil {
+				t.Fatal("expected invalid edit")
+			}
+			field.OnChange = func(string) {
+				switch action {
+				case "pop", "covered field":
+					app.Pop()
+				case "close":
+					app.Close(field)
+				case "push", "close and push":
+					app.Push(replacement, LayerOptions{})
+				}
+			}
+			switch action {
+			case "covered field":
+				app.Push(NewInput(), LayerOptions{})
+				field.SetDisabled(true)
+				app.Pop()
+				if app.Layers() != 1 || closed != 0 {
+					t.Fatal("closed underlying layer")
+				}
+				app.Pop()
+			case "close and push":
+				app.Close(field)
+			default:
+				app.Pop()
+			}
+			if action == "push" || action == "close and push" {
+				if app.Layers() != 1 || app.Focused() != replacement {
+					t.Fatal("lost replacement popup")
+				}
+				app.Pop()
+			}
+			if closed != 1 || app.Layers() != 0 || app.Focused() != root || !field.ReadOnly() || field.Err() != nil {
+				t.Fatal(closed, app.Layers(), field.Err())
+			}
+		})
+	}
+}
+
+type popupFocusHook struct {
+	*Input
+	onBlur func()
+}
+
+func (f *popupFocusHook) FocusChanged(focused bool) {
+	if !focused {
+		f.onBlur()
+	}
+}
+
+func TestPopupReplacementOnBlur(t *testing.T) {
+	app := New(NewInput())
+	replacement := NewInput()
+	blurs := 0
+	field := &popupFocusHook{NewInput(), func() {
+		blurs++
+		if blurs == 1 {
+			app.Push(replacement, LayerOptions{})
+		}
+	}}
+	app.Push(field, LayerOptions{})
+	app.Pop()
+	if blurs != 1 || app.Layers() != 1 || app.Focused() != replacement {
+		t.Fatal(blurs, app.Layers(), app.Focused())
+	}
+}

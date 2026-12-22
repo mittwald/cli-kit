@@ -453,3 +453,19 @@ func TestTimelineRelativeEditKeepsOriginalClock(t *testing.T) {
 		t.Fatal(updates)
 	}
 }
+
+func TestTimelineRemembersEndpointWithoutDraw(t *testing.T) {
+	day := NewTimelineInput(timelineTimes(0, 60), time.Time{})
+	next := NewInput()
+	app := New(VBox(Grow(day), Fit(next)))
+	h := NewHeadless(app, 60, 12)
+	h.Feed("\t\t")
+	if app.Focused() != next || day.Selected() != 1 {
+		t.Fatal(app.Focused(), day.Selected())
+	}
+	day.SetRanges(false)
+	h.Press("shift+tab")
+	if app.Focused() != day || day.Selected() != 1 {
+		t.Fatal(day.Selected(), h.Screen())
+	}
+}

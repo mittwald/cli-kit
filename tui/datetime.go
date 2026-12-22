@@ -295,6 +295,7 @@ func (d *DateTimeInput) Open() {
 	}
 	locked := d.ReadOnly()
 	d.beginEdit()
+	session := d.session
 	t := d.calendarValue()
 	cal := NewCalendar(d.view, d.ref).SetDateFormat(d.format)
 	cal.holidays = d.holidays
@@ -322,7 +323,8 @@ func (d *DateTimeInput) Open() {
 				return
 			}
 			owner := a.layers[len(a.layers)-2]
-			if owner.focus != d || !d.CanFocus() || pathTo(owner.w, d) == nil {
+			if owner.focus != d || !d.CanFocus() || pathTo(owner.w, d) == nil ||
+				d.session != session || d.ReadOnly() {
 				a.Pop()
 				return
 			}
@@ -331,8 +333,8 @@ func (d *DateTimeInput) Open() {
 		}
 	}
 	d.app.Push(cal, LayerOptions{Anchor: anchor, OnClose: func() {
-		if locked && d.session != nil {
-			d.session.active = false
+		if locked && session != nil {
+			session.active = false
 		}
 		d.view, d.popup = cal.View(), nil
 		if d.span != nil {

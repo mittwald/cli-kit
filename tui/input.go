@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -40,7 +41,7 @@ type Input struct {
 	hint                 string
 	presets              []string
 	width, arrow         int
-	popup                bool
+	popup                *presetMenu
 	readOnly, typeToEdit bool
 	original             *editor
 
@@ -154,7 +155,13 @@ func (in *Input) leaveFocus(Focusable) {
 func (in *Input) SetPlaceholder(s string) *Input { in.placeholder = term.PlainLine(s); return in }
 
 // SetSecret shows every character as a bullet, for a password or a token.
-func (in *Input) SetSecret(secret bool) *Input { in.secret = secret; return in }
+func (in *Input) SetSecret(secret bool) *Input {
+	in.secret = secret
+	if secret {
+		in.popup.invalidate()
+	}
+	return in
+}
 
 // SetLimit sets the most characters the field takes, 0 for no limit.
 func (in *Input) SetLimit(n int) *Input { in.ed.limit = max(n, 0); return in }
@@ -317,11 +324,11 @@ func (in *Input) Draw(c Canvas) {
 	th := c.Theme()
 	focused := c.Focused(in)
 	style := th.Field
-	if focused || in.popup {
+	if focused || in.popup != nil {
 		style = th.FieldFocused
 	}
 	c.FillRow(0, 0, style)
-	if !in.popup && in.hint != "" && c.Height() > 1 && in.Err() == nil {
+	if in.popup == nil && in.hint != "" && c.Height() > 1 && in.Err() == nil {
 		c.Line(0, 1, TruncateLine(Text(in.hint, th.Muted), c.Width()))
 	}
 	if in.hasPresets() && c.Width() >= 7 {
@@ -420,9 +427,13 @@ func (in *Input) Size(width, height int) (int, int) {
 // SetPresets adds an optional dropdown of suggested values. Pass no
 // arguments to clear it. Secret fields never show presets.
 func (in *Input) SetPresets(values ...string) *Input {
-	in.presets = make([]string, len(values))
+	presets := make([]string, len(values))
 	for i, value := range values {
-		in.presets[i] = oneLine(value)
+		presets[i] = oneLine(value)
+	}
+	if !slices.Equal(in.presets, presets) {
+		in.presets = presets
+		in.popup.invalidate()
 	}
 	return in
 }
@@ -431,7 +442,7 @@ func (in *Input) hasPresets() bool { return !in.secret && len(in.presets) != 0 }
 
 // Open shows the preset dropdown. Browsing leaves the text untouched.
 func (in *Input) Open() {
-	if in.app == nil || in.popup || !in.hasPresets() || !in.app.focusAnchor(in) {
+	if in.app == nil || in.popup != nil || !in.hasPresets() || !in.app.focusAnchor(in) {
 		return
 	}
 	items := make([]MenuItem, len(in.presets))
@@ -447,9 +458,9 @@ func (in *Input) Open() {
 	m := in.app.newPresetMenu(items, in.width, selected)
 	locked := in.ReadOnly()
 	in.unlock()
-	in.popup = true
+	in.popup = m
 	in.app.Push(m, LayerOptions{Anchor: in, OnClose: func() {
-		in.popup = false
+		in.popup = nil
 		if locked {
 			in.original = nil
 		}

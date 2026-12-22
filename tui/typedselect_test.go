@@ -215,3 +215,13 @@ func TestSelectManyMarkBinding(t *testing.T) {
 	wantContains(t, h, "Keys", "mark")
 	wantLacks(t, h, "parent action")
 }
+
+func TestSelectManyShiftSpace(t *testing.T) {
+	s := NewSelectManyOrType([]string{"Atlas", "Orion"})
+	h := NewHeadless(New(s), 40, 6)
+	h.Feed("\x1b[27;2;32~")
+	h.Press("down")
+	if s.Filter() != "" || !slices.Equal(s.Values(), []string{"Atlas"}) {
+		t.Fatal(s.Filter(), s.Values(), h.Screen())
+	}
+}

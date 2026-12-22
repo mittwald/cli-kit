@@ -157,3 +157,47 @@ func TestInputRecoversSuffixAfterResize(t *testing.T) {
 		}
 	}
 }
+
+func TestInputInvalidatesOpenPresets(t *testing.T) {
+	for _, mode := range []string{"secret", "clear", "replace", "covered"} {
+		t.Run(mode, func(t *testing.T) {
+			in := NewInput().SetReadOnly(true).SetPresets("Atlas", "Orion")
+			app := New(in)
+			h := NewHeadless(app, 32, 8)
+			h.Press("f2")
+			wantContains(t, h, "Atlas")
+			menu := app.top().w.(*presetMenu)
+			switch mode {
+			case "secret":
+				in.SetSecret(true)
+			case "clear":
+				in.SetPresets()
+			case "replace":
+				in.SetPresets("Luna")
+			case "covered":
+				other := NewInput()
+				app.Push(other, LayerOptions{})
+				in.SetSecret(true)
+				if app.Focused() != other {
+					t.Fatal("closed unrelated popup")
+				}
+				app.Pop()
+			}
+			h.Draw()
+			wantLacks(t, h, "Atlas", "Orion")
+			if app.Layers() != 0 || !in.ReadOnly() {
+				t.Fatal("stale menu", h.Screen())
+			}
+			menu.pick(0)
+			if in.Value() != "" || !in.ReadOnly() {
+				t.Fatal("stale selection applied", in.Value())
+			}
+			if mode == "replace" {
+				h.Press("f2", "enter")
+				if in.Value() != "Luna" {
+					t.Fatal(in.Value())
+				}
+			}
+		})
+	}
+}

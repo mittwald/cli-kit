@@ -283,17 +283,19 @@ func (s *Timeline) hasFocus() bool {
 	return s.app != nil && pathTo(s, s.app.top().focus) != nil && pathTo(s.app.top().w, s) != nil
 }
 
+func (s *Timeline) rememberFocus(f Focusable) {
+	for i, field := range s.endpoints {
+		if field == f {
+			s.selected, s.pendingFocus = i, false
+			return
+		}
+	}
+}
+
 // Selected returns the focused punch index or -1 on an empty day.
 func (s *Timeline) Selected() int {
 	if len(s.punches) == 0 {
 		return -1
-	}
-	if s.ranges && s.app != nil {
-		for i, field := range s.endpoints {
-			if field == s.app.top().focus {
-				return i
-			}
-		}
 	}
 	return s.selected
 }

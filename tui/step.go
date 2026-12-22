@@ -25,7 +25,7 @@ type stepInput[T float64 | time.Duration, F stepField[T]] struct {
 	owner                 F
 	presets               []T
 	arrow, width          int
-	popup                 bool
+	popup                 *presetMenu
 	value, min, max, step T
 	stepping              bool // The next adjustment continues the previous one.
 	unit, hint            string
@@ -360,7 +360,7 @@ func (n *stepInput[T, F]) Attach(a *App) { n.app = a }
 func (n *stepInput[T, F]) Draw(c Canvas) {
 	th, focused := c.Theme(), c.Focused(n.owner)
 	style := th.Field
-	if focused || n.popup {
+	if focused || n.popup != nil {
 		style = th.FieldFocused
 	}
 	c.FillRow(0, 0, style)
@@ -397,7 +397,7 @@ func (n *stepInput[T, F]) Draw(c Canvas) {
 	invalid := n.Err() != nil
 	if invalid {
 		style = theme.Join(style, th.Error)
-	} else if !n.popup && n.hint != "" && c.Height() > 1 {
+	} else if n.popup == nil && n.hint != "" && c.Height() > 1 {
 		c.Line(0, 1, TruncateLine(Text(n.hint, th.Muted), c.Width()))
 	}
 	field := c.Sub(n.left, 0, w, 1)
@@ -426,13 +426,31 @@ func (n *stepInput[T, F]) Draw(c Canvas) {
 // outside the bounds or rejected by validation are disabled. Passing
 // no arguments removes the dropdown.
 func (n *stepInput[T, F]) SetPresets(values ...T) F {
-	n.presets = slices.Clone(values)
+	if !slices.Equal(n.presets, values) {
+		n.presets = slices.Clone(values)
+		n.popup.invalidate()
+	}
 	return n.owner
 }
 
 type presetMenu struct {
 	*menu
 	width int
+}
+
+// Discard the labels and actions before closing, even if another popup
+// covers this menu. A pending pick must no longer apply the old value.
+func (m *presetMenu) invalidate() {
+	if m == nil {
+		return
+	}
+	m.items = nil
+	for _, l := range m.app.layers {
+		if l.w == m {
+			m.app.dismiss(l)
+			return
+		}
+	}
 }
 
 func (m *presetMenu) Size(w, h int) (int, int) {
@@ -454,7 +472,7 @@ func (a *App) newPresetMenu(items []MenuItem, width, selected int) *presetMenu {
 // Open shows the preset dropdown. Moving through it leaves the value
 // untouched until Enter or a click chooses an item.
 func (n *stepInput[T, F]) Open() {
-	if n.app == nil || n.popup || len(n.presets) == 0 || !n.app.focusAnchor(n.owner) {
+	if n.app == nil || n.popup != nil || len(n.presets) == 0 || !n.app.focusAnchor(n.owner) {
 		return
 	}
 	current, err := n.owner.parse()
@@ -477,9 +495,9 @@ func (n *stepInput[T, F]) Open() {
 	m.styleLabel = n.styleText
 	locked := n.ReadOnly()
 	n.unlock()
-	n.popup = true
+	n.popup = m
 	n.app.Push(m, LayerOptions{Anchor: n.owner, OnClose: func() {
-		n.popup = false
+		n.popup = nil
 		if locked {
 			n.original = nil
 		}

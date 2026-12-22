@@ -87,9 +87,10 @@ type LayerOptions struct {
 
 // layer is the root widget or a widget pushed over it.
 type layer struct {
-	w     Widget
-	opts  LayerOptions
-	focus Focusable
+	w       Widget
+	opts    LayerOptions
+	focus   Focusable
+	closing bool
 }
 
 // Option configures an App.
@@ -406,17 +407,30 @@ func notifyFocus(w Focusable, focused bool) {
 
 // Pop closes the topmost layer. The root widget is never closed.
 func (a *App) Pop() {
-	if len(a.layers) <= 1 {
+	a.dismiss(a.top())
+}
+
+// Focus and edit callbacks can close this layer again, or push a new
+// one. Remove only the original layer and restore focus only if exposed.
+func (a *App) dismiss(l *layer) {
+	if l == a.root || l.closing {
 		return
 	}
-	l := a.top()
+	l.closing = true
 	a.setFocus(l, nil)
 	// Resolve any lost focus while the layer is still covered. This ends
 	// discarded edits without sending a second blur to the old field.
-	below := a.layers[len(a.layers)-2]
-	a.ensureFocus(below)
-	a.layers = a.layers[:len(a.layers)-1]
-	notifyFocus(below.focus, true)
+	if l == a.top() {
+		a.ensureFocus(a.layers[len(a.layers)-2])
+	}
+	i := slices.Index(a.layers, l)
+	if i <= 0 {
+		return
+	}
+	a.layers = slices.Delete(a.layers, i, i+1)
+	if i == len(a.layers) {
+		notifyFocus(a.top().focus, true)
+	}
 	if l.opts.OnClose != nil {
 		l.opts.OnClose()
 	}
@@ -426,8 +440,9 @@ func (a *App) Pop() {
 func (a *App) Close(w Widget) {
 	for i := len(a.layers) - 1; i > 0; i-- {
 		if same(a.layers[i].w, w) {
-			for len(a.layers) > i {
-				a.Pop()
+			// Callbacks may change the stack while closing these layers.
+			for _, l := range slices.Backward(slices.Clone(a.layers[i:])) {
+				a.dismiss(l)
 			}
 			return
 		}
@@ -471,7 +486,12 @@ func (a *App) setFocus(l *layer, w Focusable) {
 	// has the focus once it is the topmost again.
 	active := l == a.top()
 	if active {
-		notifyFocus(l.focus, false)
+		prev := l.focus
+		if l.closing {
+			// A blur callback may push a layer. Don't blur this one again.
+			l.focus = nil
+		}
+		notifyFocus(prev, false)
 	}
 	l.focus = w
 	// A key can expose a new page and focus a child before the next
@@ -492,6 +512,9 @@ func (a *App) setFocus(l *layer, w Focusable) {
 // ensureFocus moves the focus of l to its first focusable widget when the
 // widget that had it went or cannot take it any more.
 func (a *App) ensureFocus(l *layer) {
+	if l.closing {
+		return
+	}
 	list := focusables(l.w)
 	if contains(list, l.focus) {
 		return

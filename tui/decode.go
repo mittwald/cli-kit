@@ -311,8 +311,8 @@ func decodeCodepoint(field string, mod Mod) any {
 			r = unicode.ToUpper(r)
 			mod &^= ModShift
 		}
-	} else if mod == ModShift && (unicode.IsPunct(r) || unicode.IsSymbol(r)) {
-		// modifyOtherKeys can report Shift alongside the resulting symbol.
+	} else if mod == ModShift && (r == ' ' || unicode.IsPunct(r) || unicode.IsSymbol(r)) {
+		// modifyOtherKeys can report Shift alongside a symbol or Space.
 		mod = 0
 	}
 	return Key{Code: KeyRune, Rune: r, Mod: mod}

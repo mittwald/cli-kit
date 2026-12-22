@@ -473,8 +473,8 @@ func (m *menu) pick(i int) {
 	}
 	anchor := m.app.top().opts.Anchor
 	m.app.Pop()
-	// A page switch can detach a preset menu while it is open.
-	if anchor != nil && !same(m.app.Focused(), anchor) {
+	// Closing can invalidate the presets or reveal a different page.
+	if i >= len(m.items) || anchor != nil && !same(m.app.Focused(), anchor) {
 		return
 	}
 	if m.items[i].Action != nil {

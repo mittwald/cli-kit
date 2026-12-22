@@ -112,7 +112,6 @@ func (s *Timeline) Draw(c Canvas) {
 		return
 	}
 	selected := s.Selected()
-	s.selected = selected
 	status, ink := "", th.Info
 	if s.running() {
 		status = "Running at " + timelineClock(s.reference)

@@ -83,12 +83,15 @@ func (d *DateTimeInput) beginEdit() {
 	if !d.ReadOnly() {
 		return
 	}
-	s := d.session
-	s.active = true
+	// Give each edit its own identity so an old calendar cannot apply
+	// a selection to a later edit of the same field.
+	s := &dateEditSession{active: true}
 	d.pendingI = false
 	if d.span == nil {
+		d.session = s
 		s.first = d.value
 	} else {
+		d.span.start.session, d.span.end.session = s, s
 		s.first, s.last = d.span.start.value, d.span.end.value
 	}
 }

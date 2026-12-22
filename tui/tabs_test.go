@@ -240,13 +240,13 @@ func TestTabsDetachedPreset(t *testing.T) {
 func TestTabsDetachedCalendar(t *testing.T) {
 	start := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 0, 7)
-	for _, mode := range []string{"single", "range"} {
+	for _, mode := range []string{"single", "range", "single return", "range return"} {
 		t.Run(mode, func(t *testing.T) {
 			date := NewDateTimeInput(DateOnly, start).SetReadOnly(true)
 			span := NewDateTimeRangeInput(DateOnly, start).SetReadOnly(true)
 			span.SetValue(start, end)
 			var field Widget = date
-			if mode == "range" {
+			if strings.HasPrefix(mode, "range") {
 				field = span
 			}
 			other := NewInput()
@@ -260,11 +260,19 @@ func TestTabsDetachedCalendar(t *testing.T) {
 				t.Fatal("missing calendar")
 			}
 			tabs.Show("b")
+			var wantFocus Focusable = other
+			if strings.HasSuffix(mode, "return") {
+				tabs.Show("a")
+				wantFocus = date
+				if field == span {
+					wantFocus = span.start
+				}
+			}
 			if app.Layers() != 0 {
 				h.Press("right", "space", "right", "enter")
 			}
 			a, b := span.Value()
-			if app.Focused() != other || !date.ReadOnly() || !span.ReadOnly() || date.Value() != start || a != start || b != end {
+			if app.Focused() != wantFocus || !date.ReadOnly() || !span.ReadOnly() || date.Value() != start || a != start || b != end {
 				t.Fatal(date.Value(), a, b, h.Screen())
 			}
 		})
