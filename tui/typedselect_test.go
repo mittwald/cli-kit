@@ -328,3 +328,33 @@ func TestTypedSelectRevokedCursorSurvivesRedraw(t *testing.T) {
 		t.Fatal("could not confirm replacement", chosen)
 	}
 }
+
+func TestTypedSelectRevokedCursorSpace(t *testing.T) {
+	for _, redraw := range []bool{false, true} {
+		for _, marked := range []bool{false, true} {
+			s := NewSelectManyOrType([]string{"Atlas", "Orion"})
+			h := NewHeadless(New(s), 40, 8)
+			if marked {
+				h.Press("down", "space")
+			}
+			h.Type("Atl")
+			h.Press("down")
+			if s.Value() != "Atl" {
+				t.Fatal(s.Value())
+			}
+			s.AllowTyped = func(string) bool { return false }
+			if redraw {
+				s.Size(40, 8)
+				h.Draw()
+			}
+			h.Press("space")
+			if s.list.marks[0] || s.list.marks[1] != marked {
+				t.Fatalf("redraw %v, prior mark %v: substituted a row %v", redraw, marked, s.list.marks)
+			}
+			h.Press("space")
+			if !s.list.marks[0] || s.list.marks[1] != marked {
+				t.Fatal("second Space failed", s.list.marks)
+			}
+		}
+	}
+}

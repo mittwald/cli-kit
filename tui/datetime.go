@@ -24,6 +24,7 @@ type DateTimeInput struct {
 	format       DateFormat
 	ref, value   time.Time
 	timelineRef  func() time.Time // Timeline clocks retain their date and offset.
+	punchDraft   *dateEditSession // Undo for a permanently editable running punch.
 	part         string           // Selected Go layout token, independent of display order.
 	preferred    int
 	edit         *editor
@@ -147,6 +148,7 @@ func (d *DateTimeInput) SetValue(t time.Time) {
 		t = t.In(d.ref.Location())
 	}
 	d.value = d.normalize(t)
+	d.punchDraft = nil
 	d.edit, d.first, d.preferred = nil, 0, t.Day()
 	d.part = dayPart
 	if d.mode == TimeOnly {
@@ -458,6 +460,7 @@ func (d *DateTimeInput) adjust(n int) {
 			return
 		}
 		if d.mode == TimeOnly || validYear(t) {
+			d.punchDraft = nil
 			d.value, d.edit, d.preferred = d.normalize(t), nil, t.Day()
 			d.changed()
 		}

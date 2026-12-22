@@ -302,9 +302,13 @@ func drive(state screenState, screen *renderer, size func() (int, int), maxVisib
 			k, consumed := decode(pending, true)
 			if consumed == 0 {
 				// ESC and ESC [ can stand alone as Escape and Alt+[. Once
-				// a digit follows, keep a possible paste opener across reads.
-				if editor != nil && len(pending) > len("\x1b[") && bytes.HasPrefix([]byte(pasteStart), pending) {
-					break
+				// a digit follows, keep a possible paste opener across reads,
+				// including any Escape keys immediately before it.
+				if editor != nil && pending[0] == 0x1b {
+					tail := bytes.TrimLeft(pending, "\x1b")
+					if len(tail) > 1 && bytes.HasPrefix([]byte(pasteStart[1:]), tail) {
+						break
+					}
 				}
 				// An incomplete sequence: a split escape sequence or the Esc
 				// key itself. Give the continuation a moment to arrive, then

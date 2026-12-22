@@ -638,3 +638,94 @@ func TestTimelineAdjacentUndo(t *testing.T) {
 		t.Fatal("discarding remaining draft", day.Value(), day.Err())
 	}
 }
+
+func TestTimelineDependentPreviewReferenceRollback(t *testing.T) {
+	for _, tc := range []struct {
+		text             string
+		preview, retreat int
+	}{
+		{"10:30", 150, 120},
+		// Once the dependent end has rolled back to 09:00, "now"
+		// fits at 10:10 without waiting for another keystroke.
+		{"now", 180, 130},
+	} {
+		for _, permanent := range []bool{false, true} {
+			original := timelineTimes(0, 60, 120)
+			preview := timelineTimes(0, 135, tc.preview)
+			restored := timelineTimes(0, 60, tc.retreat)
+			ref := timelineTimes(180)[0]
+			day := NewTimelineInput(original, ref)
+			first := day.Children()[0].(*DateTimeRangeInput).SetReadOnly(false)
+			last := day.endpoints[2].SetReadOnly(!permanent)
+			app := New(day)
+			h := NewHeadless(app, 64, 12)
+			app.Focus(day.endpoints[1])
+			h.Paste("10:15")
+			app.Focus(last)
+			if !permanent {
+				h.Press("enter")
+			}
+			h.Paste(tc.text)
+			if day.Err() != nil || !slices.Equal(day.Value(), preview) {
+				t.Fatal(day.Value(), day.Err())
+			}
+			var updates [][]time.Time
+			day.OnChange = func(v []time.Time) { updates = append(updates, v) }
+			day.SetReference(restored[2])
+			if len(updates) != 1 || !slices.Equal(updates[0], restored) || !slices.Equal(day.Value(), restored) {
+				t.Fatalf("%s permanent %v: invalid rollback %v, updates %v", tc.text, permanent, day.Value(), updates)
+			}
+			if len(day.Children()) != 2 || day.Children()[0] != first || !first.Editing() || !last.Editing() || day.Err() == nil {
+				t.Fatal("lost the pending edits", day.Err())
+			}
+			day.SetReference(ref)
+			if day.Err() != nil || len(updates) != 2 || !slices.Equal(updates[1], preview) {
+				t.Fatal("did not recover preview", day.Err(), updates)
+			}
+			h.Press("esc")
+			if !slices.Equal(day.Value(), original) {
+				t.Fatal("undo after recovery", day.Value())
+			}
+		}
+	}
+}
+
+func TestTimelineHideAfterDependentPreview(t *testing.T) {
+	original := timelineTimes(0, 60, 120, 180)
+	day := NewTimelineInput(original, time.Time{})
+	first := day.Children()[0].(*DateTimeRangeInput).SetReadOnly(false)
+	app := New(day)
+	h := NewHeadless(app, 64, 12)
+	app.Focus(day.endpoints[1])
+	h.Paste("10:15")
+	app.Focus(day.endpoints[2])
+	h.Press("enter")
+	h.Paste("10:30")
+	h.Press("ctrl+u")
+	if day.Err() == nil || !slices.Equal(day.Value(), timelineTimes(0, 135, 150, 180)) {
+		t.Fatal(day.Err(), day.Value())
+	}
+	day.SetRanges(false).SetRanges(true)
+	a, b := first.Value()
+	if day.Err() != nil || !slices.Equal(day.Value(), original) || a != original[0] || b != original[1] {
+		t.Fatal(day.Err(), day.Value(), a, b)
+	}
+}
+
+func TestTimelineDetachedEditors(t *testing.T) {
+	for _, replacement := range [][]time.Time{nil, timelineTimes(0, 60, 120, 180, 240)} {
+		day := NewTimelineInput(timelineTimes(0, 60, 120, 180, 240), time.Time{})
+		pair := day.Children()[1].(*DateTimeRangeInput).SetReadOnly(false)
+		last := day.Children()[2].(*DateTimeInput).SetReadOnly(false)
+		day.OnChange = func(v []time.Time) { t.Fatalf("detached edit published %v", v) }
+		day.SetValue(replacement)
+		if pair.Err() != nil || last.Err() != nil {
+			t.Fatal(pair.Err(), last.Err())
+		}
+		pair.start.HandlePaste("10:15..11:15")
+		last.HandlePaste("-30m")
+		if !slices.Equal(day.Value(), replacement) {
+			t.Fatal("modified replacement", day.Value())
+		}
+	}
+}

@@ -161,3 +161,27 @@ func TestInlineAltBracketTimeout(t *testing.T) {
 		t.Fatalf("Alt+[ consumed the next key: got %q", got)
 	}
 }
+
+func TestInlineEscapeBeforePaste(t *testing.T) {
+	const data = "\x1b" + pasteStart + "one\ntwo" + pasteEnd + "\x13"
+	for split := 0; split <= 1+len(pasteStart); split++ {
+		input := &scriptedInput{chunks: [][]byte{[]byte(data)}}
+		if split > 0 {
+			input.chunks = [][]byte{[]byte(data[:split]), []byte(data[split:])}
+			input.noGrace = split >= 4
+		}
+		first, field := newTextAreaPrompt(TextAreaOptions{})
+		first.init(painter{theme: th})
+		run := func(p *widgetPrompt) error {
+			return drive(p, &renderer{w: io.Discard}, fixedSize(80, 16), 0, input)
+		}
+		if err := run(first); !errors.Is(err, ErrBack) || field.Value() != "" {
+			t.Fatalf("split %d: first prompt got %q, %v", split, field.Value(), err)
+		}
+		next, field := newTextAreaPrompt(TextAreaOptions{})
+		next.init(painter{theme: th})
+		if err := run(next); err != nil || field.Value() != "one\ntwo" {
+			t.Fatalf("split %d: next prompt got %q, %v", split, field.Value(), err)
+		}
+	}
+}

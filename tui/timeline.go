@@ -59,10 +59,18 @@ func NewTimelineInput(punches []time.Time, reference time.Time) *Timeline {
 func (s *Timeline) SetValue(punches []time.Time) {
 	owner := s.focusLayer()
 	s.selected = min(max(0, s.Selected()), max(0, len(punches)-1))
-	// A detached endpoint must not commit an older edit into the new day.
+	// Children can outlive this day. Disconnect the callbacks installed
+	// by makeFields before their indexes refer to different punches.
 	for _, d := range s.endpoints {
+		d.app, d.timelineRef, d.punchDraft = nil, nil, nil
+		if d.span == nil {
+			d.Validate, d.OnChange = nil, nil
+		} else if d == d.span.start {
+			d.span.Validate, d.span.OnChange = nil, nil
+		}
 		if d.session != nil {
 			d.session.active = false
+			d.session.neighbors = nil
 		}
 	}
 	s.punches = slices.Clone(punches)
@@ -143,7 +151,7 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 		// If the preview no longer fits, keep the edit open against the
 		// original start when possible. Esc can then undo the preview.
 		if last := len(s.endpoints) - 1; last >= 0 && !s.endpoints[last].ReadOnly() {
-			s.edit(last, s.endpoints[last].originalPunch())
+			s.edit(last, true, s.endpoints[last].originalPunch())
 		}
 		if s.checkDay() != nil {
 			s.SetValue(s.punches)
@@ -214,15 +222,18 @@ func (s *Timeline) SetRanges(on bool) *Timeline {
 		owner := s.focusLayer()
 		s.selected = max(0, s.Selected())
 		if !on {
-			// The field may be covered by a popup, so changing the top
-			// layer's focus alone cannot finish its edit.
+			// Finish sessions even under a popup. Canceling one can roll
+			// back earlier previews, so reset permanent editors only after
+			// all the stored punches have settled.
+			for i := 0; i < len(s.endpoints); i += 2 {
+				s.endpoints[i].leaveFocus(nil)
+			}
 			for i := 0; i < len(s.endpoints); i += 2 {
 				d := s.endpoints[i]
 				if d.session != nil {
-					d.leaveFocus(nil)
-				} else if d.span != nil {
-					// Permanent editors have no undo session. The timeline
-					// already holds the last valid preview of the entire pair.
+					continue
+				}
+				if d.span != nil {
 					d.span.SetValue(s.punches[i], s.punches[i+1])
 				} else {
 					d.SetValue(s.punches[i])
@@ -431,12 +442,12 @@ func (s *Timeline) makeFields() {
 			start.Validate = func(t time.Time) error {
 				// Undo must propagate the original value even if a changed
 				// reference makes it invalid. Recheck the day on restoration.
-				if start.ReadOnly() {
+				if start.restoringPunch() {
 					return nil
 				}
 				return s.validate(i, t)
 			}
-			start.OnChange = func(t time.Time) { s.edit(i, t) }
+			start.OnChange = func(t time.Time) { s.edit(i, start.restoringPunch(), t) }
 			s.fields = append(s.fields, start)
 			s.endpoints = append(s.endpoints, start)
 			break
@@ -451,7 +462,7 @@ func (s *Timeline) makeFields() {
 			}
 			return s.validate(i, a, b)
 		}
-		pair.OnChange = func(a, b time.Time) { s.edit(i, a, b) }
+		pair.OnChange = func(a, b time.Time) { s.edit(i, pair.ReadOnly(), a, b) }
 		s.fields = append(s.fields, pair)
 		s.endpoints = append(s.endpoints, pair.start, pair.end)
 	}
@@ -498,18 +509,39 @@ func (s *Timeline) syncNeighbor(i int, session *dateEditSession) bool {
 	return d.Err() == nil && s.storePeriod(i, session, d.Value())
 }
 
-func (s *Timeline) edit(i int, clocks ...time.Time) {
-	session := s.endpoints[i].session
+// Esc locks a session-backed field or drops a permanent editor's text.
+// Committing the text instead clears punchDraft in SetValue.
+func (d *DateTimeInput) restoringPunch() bool {
+	return d.ReadOnly() || d.punchDraft != nil && d.edit == nil
+}
+
+func (s *Timeline) edit(i int, rollback bool, clocks ...time.Time) {
+	d := s.endpoints[i]
+	session := d.session
+	if session == nil && d.span == nil {
+		if d.edit != nil && d.punchDraft == nil {
+			d.punchDraft = &dateEditSession{active: true}
+		}
+		session = d.punchDraft
+		if d.edit == nil {
+			d.punchDraft = nil
+		}
+	}
 	if !s.storePeriod(i, nil, clocks...) {
 		return
 	}
-	// On Esc, roll back dependent previews before testing the drafts
-	// against the restored boundary. Their text stays available to edit.
-	if session != nil && !session.active {
+	// Esc and a retreating reference both restore the boundary and its
+	// dependent previews together. Only Esc ends the edit session.
+	if rollback && session != nil {
 		for j, t := range session.neighbors {
 			s.punches[j] = t
 		}
 		session.neighbors = nil
+		// A relative start may now fit against the restored neighbor.
+		// Resolve it before publishing the refreshed punches.
+		if d.span == nil && d.edit != nil && d.Err() == nil {
+			s.storePeriod(i, nil, d.Value())
+		}
 	}
 	// Publish one consistent set of punches before notifying observers.
 	for _, step := range []int{-2, 2} {

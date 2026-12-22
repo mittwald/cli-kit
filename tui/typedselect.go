@@ -14,9 +14,11 @@ type TypedSelect struct {
 	list          *List[string]
 	given         int
 	many, offered bool
-	lostSelection bool // A redraw can revoke the selection before Enter arrives.
-	candidate     string
-	keys          *Keymap
+	// A redraw can revoke the cursor row, the marks, or both. Space
+	// acts on the cursor even when Enter would submit surviving marks.
+	lostCursor, lostMarks bool
+	candidate             string
+	keys                  *Keymap
 
 	// AllowTyped optionally restricts custom values. Changing eligibility
 	// removes disallowed offers and marks, leaving built-in options intact.
@@ -91,7 +93,7 @@ func (s *TypedSelect) SetFilter(text string) {
 
 func (s *TypedSelect) refresh() {
 	l := s.list
-	s.lostSelection = false
+	s.lostCursor, s.lostMarks = false, false
 	if s.offered {
 		l.items = l.items[:len(l.items)-1]
 		s.offered = false
@@ -106,32 +108,29 @@ func (s *TypedSelect) refresh() {
 }
 
 // AllowTyped may depend on another field. Only rebuild the visible rows
-// when eligibility changes. Return false if the cursor's choice vanished,
-// so a pending key cannot select a different row in its place.
-func (s *TypedSelect) revalidate() bool {
+// when eligibility changes. Remember a vanished choice until the next
+// action, regardless of how often the list is sized or drawn.
+func (s *TypedSelect) revalidate() {
 	l := s.list
 	current, selected := l.Selected()
 	marked := len(l.marks) > 0
 	if !s.updateChoices() {
-		return true
+		return
 	}
 	if marked && len(l.marks) == 0 {
-		s.lostSelection = true
+		s.lostMarks = true
 	}
 	l.refilter()
 	if value, ok := l.Selected(); !selected || ok && value == current {
-		return true
+		return
 	}
 	// Removing a custom choice can change the indexes of later rows.
 	row := slices.Index(l.shown, slices.Index(l.items, current))
 	if row < 0 {
-		if len(l.marks) == 0 {
-			s.lostSelection = true
-		}
-		return false
+		s.lostCursor = true
+		return
 	}
 	l.cursor = row
-	return true
 }
 
 // updateChoices reports whether the filter needs to run again.
@@ -184,9 +183,12 @@ func (s *TypedSelect) clear() {
 
 func (s *TypedSelect) mark() {
 	l := s.list
-	if !s.revalidate() || len(l.shown) == 0 {
+	s.revalidate()
+	if s.lostCursor || len(l.shown) == 0 {
+		s.lostCursor = false
 		return
 	}
+	s.lostMarks = false
 	index := l.shown[l.cursor]
 	if l.marks[index] {
 		delete(l.marks, index)
@@ -221,7 +223,7 @@ func (s *TypedSelect) selected() (int, string) {
 // submission, even if a redraw already moved the cursor to another row.
 func (s *TypedSelect) validSelection() bool {
 	s.revalidate()
-	return len(s.list.marks) > 0 || !s.lostSelection
+	return len(s.list.marks) > 0 || !s.lostCursor && !s.lostMarks
 }
 
 // Chosen returns marked indexes in option order and custom values in
@@ -272,12 +274,12 @@ func (s *TypedSelect) Values() []string {
 func (s *TypedSelect) HandleKey(k Key) bool {
 	name := k.String()
 	if name == "enter" && !s.validSelection() {
-		s.lostSelection = false
+		s.lostCursor, s.lostMarks = false, false
 		return true
 	}
 	switch name {
-	case "up", "down", "pgup", "pgdown", "space":
-		s.lostSelection = false
+	case "up", "down", "pgup", "pgdown":
+		s.lostCursor, s.lostMarks = false, false
 	}
 	if s.reservesKey(name) {
 		return false
@@ -310,7 +312,7 @@ func (s *TypedSelect) HandleMouse(m Mouse) bool {
 	if !l.HandleMouse(m) {
 		return false
 	}
-	s.lostSelection = false
+	s.lostCursor, s.lostMarks = false, false
 	if s.many && m.Button == MouseLeft && l.top+m.Y < len(l.shown) {
 		s.mark()
 	}
