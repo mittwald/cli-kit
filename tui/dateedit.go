@@ -16,7 +16,7 @@ type dateEditSession struct {
 	active bool
 	datePair
 	// Punches before this preview, including periods edited later.
-	punches []time.Time
+	punches []punchSnapshot
 }
 
 // SetReadOnly keeps the field focusable, requiring Enter, e or i before

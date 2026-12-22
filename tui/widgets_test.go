@@ -1431,3 +1431,44 @@ func TestFocusRepairOpensPopup(t *testing.T) {
 		})
 	}
 }
+
+func TestMouseFocusCallbackChangesTarget(t *testing.T) {
+	for _, change := range []string{"popup", "page", "root", "none"} {
+		t.Run(change, func(t *testing.T) {
+			field := NewInput().SetReadOnly(true)
+			field.Validate = func(v string) error {
+				if v != "" {
+					return errors.New("invalid draft")
+				}
+				return nil
+			}
+			pressed := 0
+			button := NewButton("Go", func() { pressed++ })
+			pages := NewPages()
+			pages.Add("form", VBox(Fit(field), Fit(button)))
+			pages.Add("other", NewInput())
+			app := New(pages, WithMouse())
+			h := NewHeadless(app, 50, 8)
+			h.Press("enter")
+			h.Type("draft")
+			field.OnChange = func(string) {
+				switch change {
+				case "popup":
+					app.Push(NewInput(), LayerOptions{})
+				case "page":
+					pages.Show("other")
+				case "root":
+					app.SetRoot(NewInput())
+				}
+			}
+			h.Click(1, 1)
+			want := 0
+			if change == "none" {
+				want = 1
+			}
+			if !field.ReadOnly() || pressed != want {
+				t.Fatal("unexpected action count", pressed, h.Screen())
+			}
+		})
+	}
+}

@@ -12,6 +12,7 @@ import (
 // is supplied, otherwise its end is missing.
 type Timeline struct {
 	punches                                  []time.Time
+	published                                []time.Time
 	reference                                time.Time
 	horizontal, ranges, disabled, typeToEdit bool
 	selected                                 int
@@ -58,6 +59,12 @@ func NewTimelineInput(punches []time.Time, reference time.Time) *Timeline {
 // SetValue replaces all punches without calling OnChange. Check Err for
 // invalid input. An empty slice displays an empty day.
 func (s *Timeline) SetValue(punches []time.Time) {
+	// Explicit replacements establish a new baseline without notifying.
+	s.published = slices.Clone(punches)
+	s.resetFields(s.published)
+}
+
+func (s *Timeline) resetFields(punches []time.Time) {
 	owner := s.focusLayer()
 	s.selected = min(max(0, s.Selected()), max(0, len(punches)-1))
 	// Children can outlive this day. Disconnect the callbacks installed
@@ -74,7 +81,7 @@ func (s *Timeline) SetValue(punches []time.Time) {
 			d.session.punches = nil
 		}
 	}
-	s.punches = slices.Clone(punches)
+	s.punches = punches
 	s.fields, s.endpoints = nil, nil
 	s.stamps = make([]timelineLabel, len(punches))
 	s.durations = make([]timelineLabel, len(punches))
@@ -141,7 +148,9 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 		return s
 	}
 	if s.configErr != nil {
-		s.SetValue(s.punches)
+		// A previously invalid undo may now be ready to publish.
+		s.resetFields(s.punches)
+		s.publish()
 		return s
 	}
 	if s.running() {
@@ -149,7 +158,6 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 	}
 	// Recompute all drafts and any rollback as one change. Intermediate
 	// periods can still refer to the previous clock.
-	before := s.punches
 	s.refreshing = true
 	// Reparse live text and retry an adjustment that was beyond the old
 	// reference. Changing the start also refreshes the end. Callers can
@@ -167,7 +175,7 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 		}
 	}
 	s.refreshing = false
-	s.publish(before)
+	s.publish()
 	return s
 }
 
@@ -501,10 +509,16 @@ func (d *DateTimeInput) committedPunch() time.Time {
 	return d.originalPunch()
 }
 
+// A draft may have a valid preview different from its saved clock.
+// Retain both so a later save can supersede that preview on rollback.
+type punchSnapshot struct {
+	preview, committed time.Time
+}
+
 // Undo may invalidate drafts on either side, including drafts started
 // after this one. Restore just the overlapping periods from the snapshot.
 // A saved edit is never rolled back to make another field fit.
-func (s *Timeline) restoreNeighbors(next []time.Time, i int, original []time.Time) bool {
+func (s *Timeline) restoreNeighbors(next []time.Time, i int, original []punchSnapshot) bool {
 	for _, step := range []int{-2, 2} {
 		for j := i + step; j >= 0 && j < len(next); j += step {
 			boundary := max(j, j-step)
@@ -525,8 +539,14 @@ func (s *Timeline) restoreNeighbors(next []time.Time, i int, original []time.Tim
 			}
 			for k := j; k < min(j+2, len(next)); k++ {
 				d := s.endpoints[k]
-				if d.canRevert() && !next[k].Equal(d.committedPunch()) {
-					next[k] = original[k]
+				committed := d.committedPunch()
+				if !d.canRevert() || next[k].Equal(committed) {
+					continue
+				}
+				if committed.Equal(original[k].committed) {
+					next[k] = original[k].preview
+				} else {
+					next[k] = committed
 				}
 			}
 		}
@@ -582,15 +602,16 @@ func (s *Timeline) edit(i int, rollback bool, clocks ...time.Time) {
 	if slices.Equal(before[i:i+len(clocks)], clocks) {
 		return
 	}
-	// Keep published slices immutable so a session can retain the day
-	// before its first preview, independent of subsequent edit order.
 	if session != nil && session.active && session.punches == nil && !rollback {
-		session.punches = before
+		session.punches = make([]punchSnapshot, len(before))
+		for j, t := range before {
+			session.punches[j] = punchSnapshot{t, s.endpoints[j].committedPunch()}
+		}
 	}
 	next := slices.Clone(before)
 	copy(next[i:], clocks)
 	if rollback {
-		var original []time.Time
+		var original []punchSnapshot
 		if session != nil {
 			original = session.punches
 			session.punches = nil
@@ -618,20 +639,23 @@ func (s *Timeline) edit(i int, rollback bool, clocks ...time.Time) {
 		}
 	}
 	if !s.refreshing {
-		s.publish(before)
+		s.publish()
 	}
 }
 
 // Publish only the final, validated day, including after reference changes.
-func (s *Timeline) publish(before []time.Time) {
+func (s *Timeline) publish() {
 	s.configErr = s.checkDay()
 	if s.configErr != nil {
 		return
 	}
-	if slices.Equal(before, s.punches) {
+	if slices.Equal(s.published, s.punches) {
 		s.updateLabels(time.Time{})
 		return
 	}
+	// Edits clone the slice before writing. Advance the baseline before
+	// invoking callbacks, which can themselves update the reference.
+	s.published = s.punches
 	s.lastEdit = time.Now()
 	s.updateLabels(s.lastEdit)
 	if s.OnChange != nil {

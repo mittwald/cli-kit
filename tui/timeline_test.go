@@ -827,3 +827,84 @@ func TestTimelineRelockRestoresValidPeriod(t *testing.T) {
 		}
 	}
 }
+
+func TestTimelineUndoPreservesSavedNeighbor(t *testing.T) {
+	day := NewTimelineInput(timelineTimes(0, 60, 120), timelineTimes(180)[0])
+	last := day.endpoints[2].SetReadOnly(false)
+	end := day.endpoints[1]
+	app := New(day)
+	h := NewHeadless(app, 64, 12)
+	app.Focus(last)
+	h.Paste("10:30")
+	app.Focus(end)
+	h.Press("enter")
+	h.Paste("09:45")
+	h.Press("enter")
+	end.SetReadOnly(false)
+	h.Paste("10:15")
+	if !slices.Equal(day.Value(), timelineTimes(0, 135, 150)) {
+		t.Fatal(day.Value(), day.Err())
+	}
+	app.Focus(last)
+	var updates [][]time.Time
+	day.OnChange = func(v []time.Time) { updates = append(updates, v) }
+	h.Press("esc")
+	want := timelineTimes(0, 105, 120)
+	if len(updates) != 1 || !slices.Equal(updates[0], want) || !slices.Equal(day.Value(), want) {
+		t.Fatal("lost saved end", day.Value(), updates)
+	}
+	day.SetRanges(false).SetRanges(true)
+	if day.Err() != nil || end.Value() != want[1] || !slices.Equal(day.Value(), want) {
+		t.Fatal(day.Err(), end.Value(), day.Value())
+	}
+}
+
+func TestTimelinePublishesRecoveredUndo(t *testing.T) {
+	times := timelineTimes(0, 60, 120, 180)
+	day := NewTimelineInput(times[2:3], times[3])
+	h := NewHeadless(New(day), 64, 10)
+	var updates []time.Time
+	day.OnChange = func(v []time.Time) { updates = append(updates, v[0]) }
+	h.Press("enter")
+	h.Paste("08:00")
+	day.SetReference(times[1])
+	h.Press("esc")
+	day.SetReference(times[1])
+	if day.Err() == nil || !slices.Equal(updates, times[:1]) {
+		t.Fatal("published invalid undo", updates)
+	}
+	day.SetReference(times[3]).SetReference(times[3])
+	if day.Err() != nil || !slices.Equal(updates, timelineTimes(0, 120)) {
+		t.Fatal("missing or duplicate recovery", day.Err(), updates)
+	}
+	day.SetValue(times[:1])
+	day.SetReference(times[3])
+	if len(updates) != 2 {
+		t.Fatal("SetValue should stay silent", updates)
+	}
+}
+
+func TestTimelineUndoKeepsEarlierValidDraft(t *testing.T) {
+	day := NewTimelineInput(timelineTimes(0, 60, 120), timelineTimes(180)[0])
+	last := day.endpoints[2].SetReadOnly(false)
+	end := day.endpoints[1].SetReadOnly(false)
+	app := New(day)
+	h := NewHeadless(app, 64, 12)
+	app.Focus(end)
+	h.Paste("09:15")
+	app.Focus(last)
+	h.Paste("10:30")
+	app.Focus(end)
+	h.Press("ctrl+u")
+	h.Paste("10:15")
+	app.Focus(last)
+	h.Press("esc")
+	if !slices.Equal(day.Value(), timelineTimes(0, 75, 120)) || day.Err() == nil {
+		t.Fatal(day.Value(), day.Err())
+	}
+	app.Focus(end)
+	h.Press("esc")
+	if !slices.Equal(day.Value(), timelineTimes(0, 60, 120)) || day.Err() != nil {
+		t.Fatal(day.Value(), day.Err())
+	}
+}

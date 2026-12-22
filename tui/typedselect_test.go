@@ -358,3 +358,22 @@ func TestTypedSelectRevokedCursorSpace(t *testing.T) {
 		}
 	}
 }
+
+func TestTypedSelectSearchOnlyRow(t *testing.T) {
+	s := NewSelectManyOrType([]string{"Atlas", "Orion"})
+	h := NewHeadless(New(s, WithMouse()), 32, 1)
+	h.Click(2, 0)
+	if len(s.list.marks) != 0 || strings.TrimSpace(h.Screen()) != "/" {
+		t.Fatal("hidden row under search", s.list.marks, h.Screen())
+	}
+	h.Press("down")
+	h.Resize(32, 2)
+	h.Click(2, 1)
+	if len(s.list.marks) != 0 || s.Value() != "Orion" {
+		t.Fatal(s.list.marks, s.Value())
+	}
+	h.Click(2, 0)
+	if !s.list.marks[1] {
+		t.Fatal("visible row could not be marked", h.Screen())
+	}
+}

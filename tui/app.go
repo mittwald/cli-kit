@@ -807,12 +807,15 @@ func (a *App) handlePaste(text string) {
 // widgets of the topmost layer take the mouse: a click beside a dialog
 // reaches nothing.
 func (a *App) handleMouse(m Mouse) {
-	top := a.top().w
+	layer, version := a.top(), a.layerVersion
 	for _, r := range slices.Backward(a.regions) {
+		if version != a.layerVersion {
+			return
+		}
 		if m.X < r.x || m.Y < r.y || m.X >= r.x+r.w2 || m.Y >= r.y+r.h {
 			continue
 		}
-		if pathTo(top, r.w) == nil {
+		if pathTo(layer.w, r.w) == nil {
 			continue
 		}
 		rel := m
@@ -824,7 +827,12 @@ func (a *App) handleMouse(m Mouse) {
 		}
 		if m.Action == MousePress && m.Button == MouseLeft {
 			if f, ok := r.w.(Focusable); ok && f.CanFocus() {
-				a.setFocus(a.top(), f)
+				a.setFocus(layer, f)
+				// Leaving the previous field can open a popup or switch
+				// pages. Do not deliver this click to a covered or removed target.
+				if version != a.layerVersion || pathTo(layer.w, f) == nil || !f.CanFocus() {
+					return
+				}
 			}
 		}
 		if c, ok := r.w.(Clicker); ok {

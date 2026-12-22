@@ -550,7 +550,7 @@ func (l *List[T]) HandleMouse(m Mouse) bool {
 		if l.header() {
 			y--
 		}
-		if y >= 0 && l.top+y < len(l.shown) {
+		if y >= 0 && y < l.height && l.top+y < len(l.shown) {
 			l.SetCursor(l.top + y)
 		}
 	default:
@@ -742,18 +742,21 @@ func (l *List[T]) draw(c Canvas, focused bool) {
 	if showFilter {
 		height--
 	}
-	if l.header() {
+	if l.header() && height > 0 {
 		y0 = 1
 		height--
 	}
-	l.height = max(height, 1)
+	// Navigation still needs a cursor position when the filter takes
+	// the entire viewport. Only real item rows can be drawn or clicked.
+	l.height = max(height, 0)
+	page := max(l.height, 1)
 	if l.cursor < l.top {
 		l.top = l.cursor
 	}
-	if l.cursor >= l.top+l.height {
-		l.top = l.cursor - l.height + 1
+	if l.cursor >= l.top+page {
+		l.top = l.cursor - page + 1
 	}
-	l.top = min(l.top, max(len(l.shown)-l.height, 0))
+	l.top = min(l.top, max(len(l.shown)-page, 0))
 	rows := make([][]Line, 0, l.height)
 	for i := l.top; i < len(l.shown) && i < l.top+l.height; i++ {
 		rows = append(rows, l.cells(l.items[l.shown[i]]))
@@ -763,14 +766,14 @@ func (l *List[T]) draw(c Canvas, focused bool) {
 	if l.columns != nil {
 		widths = l.widths(width, rows)
 	}
-	if l.header() && len(widths) > 1 {
+	if y0 > 0 && len(widths) > 1 {
 		// The titles of the guide line up with the second column.
 		l.guide.propose(c.f, c.x+l.gutter()+widths[0]+1, rankTable)
 	}
-	if l.header() {
+	if y0 > 0 {
 		l.drawHeader(c, th, widths)
 	}
-	if len(l.shown) == 0 {
+	if l.height > 0 && len(l.shown) == 0 {
 		text := l.empty
 		if l.loading {
 			text = "Loading…"
