@@ -459,18 +459,24 @@ func (in *Input) Open() {
 		return
 	}
 	// Blurring another field can make this field secret or remove its presets.
-	owner := in.app.focusAnchor(in)
-	if owner == nil || in.popup != nil || !in.hasPresets() {
+	anchor := in.app.focusAnchor(in)
+	if anchor == nil || in.popup != nil || !in.hasPresets() {
 		return
 	}
-	presets := in.presets
+	presets, limit := in.presets, in.ed.limit
+	// SetPresets replaces the slice. Check the same choices and length
+	// limit after caller validation, both when opening and when picking.
+	currentMenu := func() bool {
+		return in.hasPresets() && &in.presets[0] == &presets[0] && in.ed.limit == limit &&
+			in.popup == nil && in.app == anchor.app && anchor.active()
+	}
 	items := make([]MenuItem, len(presets))
 	selected, current := -1, in.Value()
 	for i, value := range presets {
 		disabled := !in.acceptsPreset(value)
 		items[i] = MenuItem{Label: value, Disabled: disabled, Action: func() {
 			// Validation may depend on other fields that changed while open.
-			if in.acceptsPreset(value) {
+			if in.acceptsPreset(value) && currentMenu() {
 				in.replace(value)
 			}
 		}}
@@ -478,18 +484,17 @@ func (in *Input) Open() {
 			selected = i
 		}
 	}
-	// Validate is caller code too. Never display an obsolete set of labels.
-	if in.secret || in.popup != nil || !slices.Equal(presets, in.presets) || !same(in.app.Focused(), owner) {
+	if !currentMenu() {
 		return
 	}
 	m := in.app.newPresetMenu(items, in.width, selected)
 	locked := in.ReadOnly()
 	in.unlock()
 	in.popup = m
-	in.app.Push(m, LayerOptions{Anchor: owner, OnClose: func() {
+	m.open(anchor, func() {
 		in.popup = nil
 		if locked {
 			in.original = nil
 		}
-	}})
+	})
 }

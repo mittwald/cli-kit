@@ -391,6 +391,10 @@ func (a *App) top() *layer { return a.layers[len(a.layers)-1] }
 // Push shows w over everything else, until Esc or Pop closes it. Keys go
 // to the layer only.
 func (a *App) Push(w Widget, opts LayerOptions) {
+	a.push(w, opts, nil)
+}
+
+func (a *App) push(w Widget, opts LayerOptions, ready func() bool) {
 	l := &layer{w: w, opts: opts}
 	attach(a, w)
 	a.top().blur()
@@ -402,6 +406,16 @@ func (a *App) Push(w Widget, opts LayerOptions) {
 		covered.suspending = true
 		covered.blur()
 		covered.suspending = false
+	}
+	// A blur callback can invalidate a dropdown before it has a layer
+	// to dismiss. Cancel it without ever handing it the keyboard.
+	if ready != nil && !ready() {
+		if opts.OnClose != nil {
+			opts.OnClose()
+		}
+		a.ensureFocus(a.top())
+		a.top().gain()
+		return
 	}
 	a.layers = append(a.layers, l)
 	a.layerVersion++
@@ -504,15 +518,34 @@ func ownsField(owner, field Widget) bool {
 	return ok && same(f.dropdownField(), field)
 }
 
-func (a *App) focusAnchor(field Focusable) Focusable {
+// A dropdown belongs to the field, its possibly embedded focus owner,
+// and the layer in which it was opened. Callbacks can replace any of them.
+type dropdownAnchor struct {
+	app          *App
+	layer        *layer
+	owner, field Focusable
+}
+
+func (d *dropdownAnchor) valid() bool {
+	return !d.layer.closing && same(d.layer.focus, d.owner) && ownsField(d.owner, d.field) &&
+		d.field.CanFocus() && d.owner.CanFocus() && pathTo(d.layer.w, d.owner) != nil
+}
+
+func (d *dropdownAnchor) active() bool {
+	return d.app.top() == d.layer && d.valid()
+}
+
+func (a *App) focusAnchor(field Focusable) *dropdownAnchor {
 	if !field.CanFocus() {
 		return nil
 	}
-	for _, owner := range focusables(a.top().w) {
+	l := a.top()
+	for _, owner := range focusables(l.w) {
 		if ownsField(owner, field) {
+			anchor := &dropdownAnchor{a, l, owner, field}
 			a.Focus(owner)
-			if same(a.Focused(), owner) && ownsField(owner, field) {
-				return owner
+			if anchor.active() {
+				return anchor
 			}
 			break
 		}

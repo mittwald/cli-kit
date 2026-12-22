@@ -305,3 +305,26 @@ func TestTypedSelectLostMarksDoNotChooseCursor(t *testing.T) {
 		}
 	}
 }
+
+func TestTypedSelectRevokedCursorSurvivesRedraw(t *testing.T) {
+	s := NewSelectOrType([]string{"Atlas"})
+	var chosen []string
+	s.OnSelect = func([]int, []string) { chosen = s.Values() }
+	h := NewHeadless(New(s), 40, 8)
+	h.Type("Atl")
+	h.Press("down")
+	if s.Value() != "Atl" {
+		t.Fatal(s.Value())
+	}
+	s.AllowTyped = func(string) bool { return false }
+	s.Size(40, 8)
+	h.Draw()
+	h.Press("enter")
+	if chosen != nil {
+		t.Fatal("substituted another row", chosen)
+	}
+	h.Press("enter")
+	if !slices.Equal(chosen, []string{"Atlas"}) {
+		t.Fatal("could not confirm replacement", chosen)
+	}
+}

@@ -136,7 +136,7 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 	// unlock multiple periods through Children, so visit each one once.
 	for i := 0; i < len(s.endpoints); i += 2 {
 		if d := s.endpoints[i]; s.ranges && !d.ReadOnly() {
-			d.changed()
+			d.refreshEdit(false)
 		}
 	}
 	if s.checkDay() != nil {
@@ -444,7 +444,13 @@ func (s *Timeline) makeFields() {
 		pair := NewDateTimeRangeInput(TimeOnly, s.clock()).SetReadOnly(true)
 		pair.start.timelineRef, pair.end.timelineRef = s.clock, s.clock
 		pair.SetValue(s.punches[i], s.punches[i+1])
-		pair.Validate = func(a, b time.Time) error { return s.validate(i, a, b) }
+		pair.Validate = func(a, b time.Time) error {
+			// Undo also restores any previews that depended on this edit.
+			if pair.ReadOnly() && len(pair.start.session.neighbors) > 0 {
+				return nil
+			}
+			return s.validate(i, a, b)
+		}
 		pair.OnChange = func(a, b time.Time) { s.edit(i, a, b) }
 		s.fields = append(s.fields, pair)
 		s.endpoints = append(s.endpoints, pair.start, pair.end)
@@ -455,16 +461,63 @@ func (s *Timeline) makeFields() {
 	}
 }
 
-func (s *Timeline) edit(i int, clocks ...time.Time) {
+func (s *Timeline) storePeriod(i int, session *dateEditSession, clocks ...time.Time) bool {
 	changed := false
 	for j, t := range clocks {
-		if !s.punches[i+j].Equal(t) {
-			s.punches[i+j] = t
-			changed = true
+		if s.punches[i+j].Equal(t) {
+			continue
 		}
+		if session != nil && session.active {
+			if session.neighbors == nil {
+				session.neighbors = make(map[int]time.Time)
+			}
+			if _, saved := session.neighbors[i+j]; !saved {
+				session.neighbors[i+j] = s.punches[i+j]
+			}
+		}
+		s.punches[i+j] = t
+		changed = true
 	}
-	if !changed {
+	return changed
+}
+
+// Only adjacent periods depend on a changed boundary. A previously
+// overlapping draft may now fit and free up its own neighbor in turn.
+func (s *Timeline) syncNeighbor(i int, session *dateEditSession) bool {
+	d := s.endpoints[i]
+	if d.ReadOnly() {
+		return false
+	}
+	if r := d.span; r != nil {
+		if r.Err() != nil {
+			return false
+		}
+		a, b := r.Value()
+		return s.storePeriod(i, session, a, b)
+	}
+	return d.Err() == nil && s.storePeriod(i, session, d.Value())
+}
+
+func (s *Timeline) edit(i int, clocks ...time.Time) {
+	session := s.endpoints[i].session
+	if !s.storePeriod(i, nil, clocks...) {
 		return
+	}
+	// On Esc, roll back dependent previews before testing the drafts
+	// against the restored boundary. Their text stays available to edit.
+	if session != nil && !session.active {
+		for j, t := range session.neighbors {
+			s.punches[j] = t
+		}
+		session.neighbors = nil
+	}
+	// Publish one consistent set of punches before notifying observers.
+	for _, step := range []int{-2, 2} {
+		for j := i + step; j >= 0 && j < len(s.endpoints); j += step {
+			if !s.syncNeighbor(j, session) {
+				break
+			}
+		}
 	}
 	if len(clocks) == 1 {
 		s.configErr = s.checkDay()

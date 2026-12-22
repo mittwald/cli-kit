@@ -1341,3 +1341,60 @@ func TestPushDefersFurtherFocusRedirectsUntilPop(t *testing.T) {
 		t.Fatal(blurs, app.Focused())
 	}
 }
+
+type numberFocusHook struct{ *NumberInput }
+
+func (n *numberFocusHook) FocusChanged(on bool) {
+	if !on {
+		n.SetPresets()
+	}
+}
+
+func TestPresetInvalidatedDuringPush(t *testing.T) {
+	text := NewInput().SetReadOnly(true).SetPresets("Atlas")
+	for _, field := range []interface {
+		Focusable
+		ReadOnly() bool
+	}{
+		&popupFocusHook{text, func() { text.SetSecret(true) }},
+		&numberFocusHook{NewNumberInput(1).SetReadOnly(true).SetPresets(2)},
+	} {
+		app := New(field)
+		h := NewHeadless(app, 40, 8)
+		h.Press("f2")
+		if app.Layers() != 0 || !field.ReadOnly() || app.Focused() != field || app.top().announced != field {
+			t.Errorf("%T retained a canceled menu or edit", field)
+		}
+	}
+}
+
+func TestTextPresetChangesDuringValidation(t *testing.T) {
+	for _, change := range []string{"limit", "secret", "presets", "focus"} {
+		t.Run(change, func(t *testing.T) {
+			in := NewInput().SetReadOnly(true).SetPresets("Atlas")
+			other := NewInput()
+			app := New(VBox(Fit(in), Fit(other)))
+			h := NewHeadless(app, 40, 8)
+			h.Press("f2")
+			in.Validate = func(v string) error {
+				if v == "Atlas" {
+					switch change {
+					case "limit":
+						in.SetLimit(3)
+					case "secret":
+						in.SetSecret(true)
+					case "presets":
+						in.SetPresets("Orion")
+					case "focus":
+						app.Focus(other)
+					}
+				}
+				return nil
+			}
+			h.Press("enter")
+			if in.Value() != "" || !in.ReadOnly() || app.Layers() != 0 {
+				t.Fatal("applied stale preset", in.Value())
+			}
+		})
+	}
+}

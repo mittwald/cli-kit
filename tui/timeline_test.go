@@ -555,3 +555,86 @@ func TestHidePermanentlyEditableTimeline(t *testing.T) {
 		})
 	}
 }
+
+func TestTimelineAdjacentPreviews(t *testing.T) {
+	for _, tc := range []struct {
+		index         int
+		first, second string
+		want          []time.Time
+	}{
+		{1, "10:15", "10:30", timelineTimes(0, 135, 150, 180)},
+		{2, "08:45", "08:30", timelineTimes(0, 30, 45, 180)},
+	} {
+		day := NewTimelineInput(timelineTimes(0, 60, 120, 180), time.Time{})
+		for _, field := range day.Children() {
+			field.(*DateTimeRangeInput).SetReadOnly(false)
+		}
+		app := New(day)
+		h := NewHeadless(app, 64, 12)
+		var updates [][]time.Time
+		day.OnChange = func(v []time.Time) { updates = append(updates, v) }
+		app.Focus(day.endpoints[tc.index])
+		h.Paste(tc.first)
+		if day.Err() == nil || len(updates) != 0 {
+			t.Fatal("accepted overlap", day.Value(), updates)
+		}
+		app.Focus(day.endpoints[3-tc.index])
+		h.Paste(tc.second)
+		work, rest := day.Totals()
+		if day.Err() != nil || !slices.Equal(day.Value(), tc.want) || work != 165*time.Minute || rest != 15*time.Minute ||
+			len(updates) != 1 || !slices.Equal(updates[0], tc.want) {
+			t.Fatal(day.Err(), day.Value(), work, rest, updates)
+		}
+		day.SetRanges(false)
+		if !slices.Equal(day.Value(), tc.want) {
+			t.Fatal(day.Value())
+		}
+	}
+}
+
+func TestTimelineReferenceKeepsPopupFocus(t *testing.T) {
+	day := NewTimelineInput(timelineTimes(-480, -470, -450), timelineTimes(-421)[0])
+	app := New(day)
+	h := NewHeadless(app, 64, 12)
+	h.Press("enter")
+	h.Paste("-1h..+5m")
+	if day.Err() == nil {
+		t.Fatal("accepted a start on the previous day")
+	}
+	popup := NewInput().SetReadOnly(true)
+	app.Push(popup, LayerOptions{})
+	h.Press("enter")
+	h.Type("draft")
+	day.SetReference(timelineTimes(-420)[0])
+	if day.Err() != nil || !slices.Equal(day.Value(), timelineTimes(-480, -475, -450)) {
+		t.Fatal(day.Err(), day.Value())
+	}
+	if app.Focused() != popup || !popup.Editing() || popup.Value() != "draft" {
+		t.Fatal("lost popup edit", popup.Value(), popup.Editing())
+	}
+}
+
+func TestTimelineAdjacentUndo(t *testing.T) {
+	original := timelineTimes(0, 60, 120, 180)
+	day := NewTimelineInput(original, time.Time{})
+	day.Children()[0].(*DateTimeRangeInput).SetReadOnly(false)
+	app := New(day)
+	h := NewHeadless(app, 64, 12)
+	app.Focus(day.endpoints[1])
+	h.Paste("10:15")
+	app.Focus(day.endpoints[2])
+	h.Press("enter")
+	h.Paste("10:30")
+	if day.Err() != nil || !slices.Equal(day.Value(), timelineTimes(0, 135, 150, 180)) {
+		t.Fatal("dependent preview", day.Value(), day.Err())
+	}
+	h.Press("esc")
+	if day.Err() == nil || !slices.Equal(day.Value(), original) {
+		t.Fatal(day.Value(), day.Err(), day.endpoints[2].Value())
+	}
+	app.Focus(day.endpoints[1])
+	h.Press("esc")
+	if day.Err() != nil || !slices.Equal(day.Value(), original) {
+		t.Fatal("discarding remaining draft", day.Value(), day.Err())
+	}
+}

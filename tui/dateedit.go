@@ -15,6 +15,8 @@ type datePair struct {
 type dateEditSession struct {
 	active bool
 	datePair
+	// A timeline edit can also make neighboring drafts valid.
+	neighbors map[int]time.Time
 }
 
 // SetReadOnly keeps the field focusable, requiring Enter, e or i before
@@ -119,6 +121,7 @@ func (d *DateTimeInput) saveEdit() bool {
 		d.finishText()
 	}
 	d.session.active = false
+	d.session.neighbors = nil
 	return true
 }
 

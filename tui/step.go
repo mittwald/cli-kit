@@ -457,6 +457,12 @@ func (m *presetMenu) Size(w, h int) (int, int) {
 	return min(w, m.width), min(max(1, h), len(m.items), 8)
 }
 
+func (m *presetMenu) open(anchor *dropdownAnchor, onClose func()) {
+	m.app.push(m, LayerOptions{Anchor: anchor.owner, OnClose: onClose}, func() bool {
+		return anchor.active() && len(m.items) != 0
+	})
+}
+
 func (a *App) newPresetMenu(items []MenuItem, width, selected int) *presetMenu {
 	for _, item := range items {
 		width = max(width, textWidth(item.Label)+2)
@@ -477,8 +483,8 @@ func (n *stepInput[T, F]) Open() {
 	if n.app == nil || n.popup != nil || len(n.presets) == 0 {
 		return
 	}
-	owner := n.app.focusAnchor(n.owner)
-	if owner == nil || n.popup != nil || len(n.presets) == 0 {
+	anchor := n.app.focusAnchor(n.owner)
+	if anchor == nil || n.popup != nil || len(n.presets) == 0 {
 		return
 	}
 	presets := n.presets
@@ -486,7 +492,7 @@ func (n *stepInput[T, F]) Open() {
 	// disabled NaN entry would compare unequal even to itself.
 	currentMenu := func() bool {
 		return len(n.presets) != 0 && &n.presets[0] == &presets[0] &&
-			n.popup == nil && same(n.app.Focused(), owner) && ownsField(owner, n.owner)
+			n.popup == nil && n.app == anchor.app && anchor.active()
 	}
 	current, err := n.owner.parse()
 	items := make([]MenuItem, len(presets))
@@ -515,10 +521,10 @@ func (n *stepInput[T, F]) Open() {
 	locked := n.ReadOnly()
 	n.unlock()
 	n.popup = m
-	n.app.Push(m, LayerOptions{Anchor: owner, OnClose: func() {
+	m.open(anchor, func() {
 		n.popup = nil
 		if locked {
 			n.original = nil
 		}
-	}})
+	})
 }

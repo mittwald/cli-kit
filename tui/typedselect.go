@@ -14,7 +14,7 @@ type TypedSelect struct {
 	list          *List[string]
 	given         int
 	many, offered bool
-	lostMarks     bool // A redraw can revoke the selection before Enter arrives.
+	lostSelection bool // A redraw can revoke the selection before Enter arrives.
 	candidate     string
 	keys          *Keymap
 
@@ -91,7 +91,7 @@ func (s *TypedSelect) SetFilter(text string) {
 
 func (s *TypedSelect) refresh() {
 	l := s.list
-	s.lostMarks = false
+	s.lostSelection = false
 	if s.offered {
 		l.items = l.items[:len(l.items)-1]
 		s.offered = false
@@ -116,7 +116,7 @@ func (s *TypedSelect) revalidate() bool {
 		return true
 	}
 	if marked && len(l.marks) == 0 {
-		s.lostMarks = true
+		s.lostSelection = true
 	}
 	l.refilter()
 	if value, ok := l.Selected(); !selected || ok && value == current {
@@ -125,6 +125,9 @@ func (s *TypedSelect) revalidate() bool {
 	// Removing a custom choice can change the indexes of later rows.
 	row := slices.Index(l.shown, slices.Index(l.items, current))
 	if row < 0 {
+		if len(l.marks) == 0 {
+			s.lostSelection = true
+		}
 		return false
 	}
 	l.cursor = row
@@ -214,11 +217,11 @@ func (s *TypedSelect) selected() (int, string) {
 	return -1, l.items[i]
 }
 
-// Losing every mark invalidates the pending submission, even when the
-// cursor still points to a valid row. A later Enter can choose that row.
+// Losing every mark or the unmarked cursor row invalidates the pending
+// submission, even if a redraw already moved the cursor to another row.
 func (s *TypedSelect) validSelection() bool {
-	kept := s.revalidate()
-	return len(s.list.marks) > 0 || !s.lostMarks && kept
+	s.revalidate()
+	return len(s.list.marks) > 0 || !s.lostSelection
 }
 
 // Chosen returns marked indexes in option order and custom values in
@@ -269,12 +272,12 @@ func (s *TypedSelect) Values() []string {
 func (s *TypedSelect) HandleKey(k Key) bool {
 	name := k.String()
 	if name == "enter" && !s.validSelection() {
-		s.lostMarks = false
+		s.lostSelection = false
 		return true
 	}
 	switch name {
 	case "up", "down", "pgup", "pgdown", "space":
-		s.lostMarks = false
+		s.lostSelection = false
 	}
 	if s.reservesKey(name) {
 		return false
@@ -307,7 +310,7 @@ func (s *TypedSelect) HandleMouse(m Mouse) bool {
 	if !l.HandleMouse(m) {
 		return false
 	}
-	s.lostMarks = false
+	s.lostSelection = false
 	if s.many && m.Button == MouseLeft && l.top+m.Y < len(l.shown) {
 		s.mark()
 	}

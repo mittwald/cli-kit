@@ -332,3 +332,47 @@ func TestTabBlurCanReadAndRedirectFocus(t *testing.T) {
 		t.Fatal(blurs, h.Screen())
 	}
 }
+
+type dateFocusHook struct {
+	*DateTimeInput
+	onGain func()
+}
+
+func (d *dateFocusHook) FocusChanged(on bool) {
+	if on && d.onGain != nil {
+		d.onGain()
+	}
+}
+
+func TestCalendarOwnerChangesOnReturn(t *testing.T) {
+	start := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 0, 7)
+	for _, mode := range []string{"single", "range"} {
+		t.Run(mode, func(t *testing.T) {
+			date := &dateFocusHook{DateTimeInput: NewDateTimeInput(DateOnly, start).SetReadOnly(true)}
+			span := NewDateTimeRangeInput(DateOnly, start).SetReadOnly(true)
+			span.SetValue(start, end)
+			var page Widget = date
+			if mode == "range" {
+				date.DateTimeInput = span.start
+				page = VBox(Fit(date), Fit(span.end))
+			}
+			other := NewInput()
+			tabs := NewTabs()
+			tabs.AddTab("a", "One", page)
+			tabs.AddTab("b", "Two", other)
+			app := New(tabs)
+			h := NewHeadless(app, 80, 20)
+			h.Press("tab", "f2", "right")
+			if mode == "range" {
+				h.Press("space", "right")
+			}
+			date.onGain = func() { tabs.Show("b") }
+			h.Press("enter")
+			a, b := span.Value()
+			if app.Focused() != other || !date.ReadOnly() || date.Value() != start || a != start || b != end {
+				t.Fatal(date.Value(), a, b, h.Screen())
+			}
+		})
+	}
+}

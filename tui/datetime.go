@@ -233,9 +233,15 @@ func (d *DateTimeInput) refreshEnd() {
 }
 
 func (d *DateTimeInput) changed() {
+	d.refreshEdit(true)
+}
+
+// A clock update can make a pasted range parseable in the background.
+// Only an interactive edit should transfer focus to its second half.
+func (d *DateTimeInput) refreshEdit(interactive bool) {
 	if d.edit != nil {
 		text := d.edit.String()
-		if d.span != nil && d == d.span.start && d.span.split(text) {
+		if d.span != nil && d == d.span.start && d.span.split(text, interactive) {
 			return
 		}
 		d.refreshPreview(text)
@@ -295,8 +301,9 @@ func (d *DateTimeInput) Open() {
 	if d.app == nil || d.mode == TimeOnly || d.popup != nil {
 		return
 	}
-	field := d.app.focusAnchor(d)
-	if field == nil || d.popup != nil {
+	app := d.app
+	anchor := app.focusAnchor(d)
+	if anchor == nil || d.popup != nil {
 		return
 	}
 	locked := d.ReadOnly()
@@ -307,46 +314,45 @@ func (d *DateTimeInput) Open() {
 	cal.holidays = d.holidays
 	d.popup = cal
 	cal.SetValue(t)
-	cal.OnSelect = func(time.Time) {
-		d.app.Pop()
-		d.setDay(cal.day, t, cal.day.Day())
-	}
-	cal.keys.Bind("cancel", d.app.Pop, "esc", "f2").InGroup("Calendar")
-	cal.keys.Bind("help", d.app.ShowHelp, "f1", "?").InGroup("Calendar")
-	var anchor Widget = field
+	cal.keys.Bind("cancel", app.Pop, "esc", "f2").InGroup("Calendar")
+	cal.keys.Bind("help", app.ShowHelp, "f1", "?").InGroup("Calendar")
+	var placement Widget = anchor.owner
+	customize := d.OnCalendarOpen
+	cal.OnSelect = func(time.Time) { d.setDay(cal.day, t, cal.day.Day()) }
 	if d.span != nil {
-		anchor = d.span
+		placement = d.span
+		customize = d.span.OnCalendarOpen
 		d.span.configureCalendar(cal, d)
-	} else if d.OnCalendarOpen != nil {
-		d.OnCalendarOpen(cal)
 	}
-	if cal.OnSelect != nil {
-		selectDay := cal.OnSelect
-		cal.OnSelect = func(day time.Time) {
-			// A tab switch can leave the calendar over a different page.
-			a := d.app
-			if a.top().w != cal || len(a.layers) < 2 {
-				return
-			}
-			owner := a.layers[len(a.layers)-2]
-			if !same(owner.focus, field) || !ownsField(field, d) || !field.CanFocus() || pathTo(owner.w, field) == nil ||
-				d.session != session || d.ReadOnly() {
-				a.Pop()
-				return
-			}
-			locked = false
+	sameEdit := func() bool { return d.app == app && d.session == session && !d.ReadOnly() }
+	selecting := false
+	selectDay := cal.OnSelect
+	cal.OnSelect = func(day time.Time) {
+		if app.top().w != cal || len(app.layers) < 2 {
+			return
+		}
+		selecting = app.layers[len(app.layers)-2] == anchor.layer && anchor.valid() && sameEdit()
+		app.Pop()
+		// Restoring focus runs caller code, which can change pages,
+		// start another edit or put a new popup over this one.
+		if selecting && anchor.active() && sameEdit() && d.popup == nil {
 			selectDay(day)
+		} else if locked && session != nil {
+			session.active = false
 		}
 	}
-	d.app.Push(cal, LayerOptions{Anchor: anchor, OnClose: func() {
-		if locked && session != nil {
+	if customize != nil {
+		customize(cal)
+	}
+	app.push(cal, LayerOptions{Anchor: placement, OnClose: func() {
+		if locked && !selecting && session != nil {
 			session.active = false
 		}
 		d.view, d.popup = cal.View(), nil
 		if d.span != nil {
 			d.span.SetCalendar(d.view)
 		}
-	}})
+	}}, func() bool { return anchor.active() && sameEdit() })
 }
 
 func (d *DateTimeInput) hasArrow() bool {
