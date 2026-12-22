@@ -1472,3 +1472,48 @@ func TestMouseFocusCallbackChangesTarget(t *testing.T) {
 		})
 	}
 }
+
+func TestFocusRepairRechecksPageAndEligibility(t *testing.T) {
+	for _, change := range []string{"page", "disable", "empty"} {
+		t.Run(change, func(t *testing.T) {
+			first, stale, target := NewInput().SetReadOnly(true), NewInput(), NewInput()
+			first.Validate = func(v string) error {
+				if v != "" {
+					return errors.New("invalid draft")
+				}
+				return nil
+			}
+			pages := NewPages()
+			pages.Add("old", VBox(Fit(first), Fit(stale), Fit(target)))
+			pages.Add("new", NewInput())
+			pages.Add("empty", NewLabel("Empty", ""))
+			app := New(pages)
+			h := NewHeadless(app, 50, 8)
+			h.Press("enter")
+			h.Type("draft")
+			first.OnChange = func(string) {
+				switch change {
+				case "page":
+					pages.Show("new")
+					target = pages.Page("new").(*Input)
+				case "disable":
+					stale.SetDisabled(true)
+				case "empty":
+					pages.Show("empty")
+				}
+			}
+			first.SetDisabled(true)
+			h.Paste("ok")
+			if stale.Value() != "" {
+				t.Fatal("paste reached old field", stale.Value())
+			}
+			if change == "empty" {
+				if app.Focused() != nil {
+					t.Fatal("retained detached focus")
+				}
+			} else if target.Value() != "ok" || app.Focused() != target {
+				t.Fatal("paste missed active field", target.Value(), h.Screen())
+			}
+		})
+	}
+}

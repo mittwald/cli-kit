@@ -22,6 +22,7 @@ type Timeline struct {
 	fields                                   []Widget
 	endpoints                                []*DateTimeInput
 	configErr                                error
+	referenceErr                             error
 	refreshing                               bool
 
 	stamps, durations []timelineLabel
@@ -60,6 +61,7 @@ func NewTimelineInput(punches []time.Time, reference time.Time) *Timeline {
 // invalid input. An empty slice displays an empty day.
 func (s *Timeline) SetValue(punches []time.Time) {
 	// Explicit replacements establish a new baseline without notifying.
+	s.referenceErr = nil
 	s.published = slices.Clone(punches)
 	s.resetFields(s.published)
 }
@@ -139,9 +141,12 @@ func (s *Timeline) missing() bool     { return len(s.punches)%2 == 1 && s.refere
 
 // SetReference updates the provisional end of a running interval. A zero
 // time marks a missing end. Completed days use the final punch as their
-// clock. Seconds are discarded. If undo restores a punch later than the
-// new reference, Err reports the conflict.
+// clock. Seconds are discarded. If a new reference cannot accommodate
+// the day during editing, Err reports the conflict and the previous
+// clock and drafts stay in effect until the next reference update.
 func (s *Timeline) SetReference(ref time.Time) *Timeline {
+	previous := s.reference
+	s.referenceErr = nil
 	s.reference = ref.Truncate(time.Minute)
 	if len(s.punches)%2 == 0 {
 		// Keep the clock for a later SetValue with an unmatched punch.
@@ -155,6 +160,12 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 	}
 	if s.running() {
 		s.reference = s.reference.In(s.punches[0].Location())
+	}
+	// A clock before the final punch may still fit after re-evaluating
+	// "now" or undoing a preview. Stage the entire change in that case.
+	var restore func()
+	if s.Editing() && s.checkDay() != nil {
+		restore = s.checkpointDrafts()
 	}
 	// Recompute all drafts and any rollback as one change. Intermediate
 	// periods can still refer to the previous clock.
@@ -175,8 +186,56 @@ func (s *Timeline) SetReference(ref time.Time) *Timeline {
 		}
 	}
 	s.refreshing = false
+	if restore != nil {
+		if err := s.checkDay(); err != nil {
+			restore()
+			s.reference, s.referenceErr = previous, err
+			return s
+		}
+	}
 	s.publish()
 	return s
+}
+
+// A refresh replaces punch slices, cached previews and sometimes whole
+// text editors (when a pasted pair becomes parseable). Keep their original
+// identities so a rejected clock cannot end an edit or change its undo.
+func (s *Timeline) checkpointDrafts() func() {
+	punches := s.punches
+	var undo []func()
+	for _, d := range s.endpoints {
+		if d.ReadOnly() {
+			continue
+		}
+		field := *d
+		var original *datePair
+		if d.span != nil {
+			original = d.span.original
+		}
+		session := d.session
+		if session == nil {
+			session = d.punchDraft
+		}
+		var snapshot []punchSnapshot
+		if session != nil {
+			snapshot = session.punches
+		}
+		undo = append(undo, func() {
+			*d = field
+			if d.span != nil {
+				d.span.original = original
+			}
+			if session != nil {
+				session.punches = snapshot
+			}
+		})
+	}
+	return func() {
+		s.punches = punches
+		for _, revert := range undo {
+			revert()
+		}
+	}
 }
 
 // The timeline stores the last validated period as a unit. Locking or
@@ -217,6 +276,9 @@ func (s *Timeline) clock() time.Time {
 
 // Err reports invalid punch data or an invalid field being edited.
 func (s *Timeline) Err() error {
+	if s.referenceErr != nil {
+		return s.referenceErr
+	}
 	if s.configErr != nil {
 		return s.configErr
 	}
@@ -509,10 +571,25 @@ func (d *DateTimeInput) committedPunch() time.Time {
 	return d.originalPunch()
 }
 
-// A draft may have a valid preview different from its saved clock.
-// Retain both so a later save can supersede that preview on rollback.
+// The editor survives changes to the text, but not Esc or a commit.
+// Formatted adjustments and pasted pairs have their own undo owners.
+func (d *DateTimeInput) draftID() any {
+	if d.edit != nil {
+		return d.edit
+	}
+	if d.session != nil && d.session.active {
+		return d.session
+	}
+	if d.span != nil && d.span.original != nil {
+		return d.span.original
+	}
+	return nil
+}
+
+// Only the same live draft can reuse a preview from before the edit.
 type punchSnapshot struct {
 	preview, committed time.Time
+	draft              any
 }
 
 // Undo may invalidate drafts on either side, including drafts started
@@ -543,7 +620,7 @@ func (s *Timeline) restoreNeighbors(next []time.Time, i int, original []punchSna
 				if !d.canRevert() || next[k].Equal(committed) {
 					continue
 				}
-				if committed.Equal(original[k].committed) {
+				if original[k].draft == d.draftID() && committed.Equal(original[k].committed) {
 					next[k] = original[k].preview
 				} else {
 					next[k] = committed
@@ -605,7 +682,8 @@ func (s *Timeline) edit(i int, rollback bool, clocks ...time.Time) {
 	if session != nil && session.active && session.punches == nil && !rollback {
 		session.punches = make([]punchSnapshot, len(before))
 		for j, t := range before {
-			session.punches[j] = punchSnapshot{t, s.endpoints[j].committedPunch()}
+			field := s.endpoints[j]
+			session.punches[j] = punchSnapshot{t, field.committedPunch(), field.draftID()}
 		}
 	}
 	next := slices.Clone(before)

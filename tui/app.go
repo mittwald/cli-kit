@@ -502,12 +502,12 @@ func (a *App) Focused() Focusable {
 }
 
 // Repairing focus can finish an edit and run callbacks that change the
-// layer stack. Resolve focus on the layer that will receive the input.
+// layer stack, visible page or enabled fields. After a repair, traverse
+// the current tree again before dispatching input.
 func (a *App) focusedLayer() *layer {
 	for {
 		l, version := a.top(), a.layerVersion
-		a.ensureFocus(l)
-		if version == a.layerVersion {
+		if !a.ensureFocus(l) && version == a.layerVersion {
 			return l
 		}
 	}
@@ -594,20 +594,22 @@ func (a *App) setFocus(l *layer, w Focusable) {
 }
 
 // ensureFocus moves the focus of l to its first focusable widget when the
-// widget that had it went or cannot take it any more.
-func (a *App) ensureFocus(l *layer) {
+// widget that had it went or cannot take it any more. It reports whether
+// a focus transition was needed.
+func (a *App) ensureFocus(l *layer) bool {
 	if l.closing {
-		return
+		return false
 	}
 	list := focusables(l.w)
-	if contains(list, l.focus) {
-		return
+	if contains(list, l.focus) || len(list) == 0 && l.focus == nil {
+		return false
 	}
 	if len(list) == 0 {
 		a.setFocus(l, nil)
-		return
+	} else {
+		a.setFocus(l, list[0])
 	}
-	a.setFocus(l, list[0])
+	return true
 }
 
 // FocusNext moves the focus to the next focusable widget of the topmost

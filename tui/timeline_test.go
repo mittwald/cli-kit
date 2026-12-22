@@ -671,6 +671,15 @@ func TestTimelineDependentPreviewReferenceRollback(t *testing.T) {
 			}
 			var updates [][]time.Time
 			day.OnChange = func(v []time.Time) { updates = append(updates, v) }
+			// A rejected clock must leave both the live draft and the
+			// neighbor snapshot available for the next, valid rollback.
+			for _, bad := range timelineTimes(30, 60) {
+				day.SetReference(bad)
+				h.Draw()
+				if day.Err() == nil || !slices.Equal(day.Value(), preview) || len(updates) != 0 {
+					t.Fatal("invalid clock changed dependent previews", day.Err(), day.Value(), updates)
+				}
+			}
 			day.SetReference(restored[2])
 			if len(updates) != 1 || !slices.Equal(updates[0], restored) || !slices.Equal(day.Value(), restored) {
 				t.Fatalf("%s permanent %v: invalid rollback %v, updates %v", tc.text, permanent, day.Value(), updates)
@@ -906,5 +915,66 @@ func TestTimelineUndoKeepsEarlierValidDraft(t *testing.T) {
 	h.Press("esc")
 	if !slices.Equal(day.Value(), timelineTimes(0, 60, 120)) || day.Err() != nil {
 		t.Fatal(day.Value(), day.Err())
+	}
+}
+
+func TestTimelineInvalidReferencePreservesDraft(t *testing.T) {
+	for _, permanent := range []bool{false, true} {
+		original := timelineTimes(0, 60, 120)
+		ref := timelineTimes(180)[0]
+		day := NewTimelineInput(original, ref)
+		first := day.endpoints[0].SetReadOnly(!permanent)
+		app := New(day)
+		h := NewHeadless(app, 64, 12)
+		if !permanent {
+			h.Press("enter")
+		}
+		h.Paste("-3h")
+		var updates [][]time.Time
+		day.OnChange = func(v []time.Time) { updates = append(updates, v) }
+		for _, bad := range timelineTimes(60, 90) {
+			day.SetReference(bad)
+			h.Draw()
+			if day.Err() == nil || !slices.Equal(day.Value(), original) || len(updates) != 0 {
+				t.Fatal("invalid clock changed punches", day.Err(), day.Value(), updates)
+			}
+		}
+		day.SetReference(ref)
+		h.Draw()
+		if day.Err() != nil || len(updates) != 0 || !slices.Equal(day.Value(), original) ||
+			!first.Editing() || first.edit.String() != "-3h" || app.Focused() != first {
+			t.Fatal("lost relative draft", day.Err(), day.Value(), updates, h.Screen())
+		}
+		day.SetReference(ref.Add(15 * time.Minute))
+		if len(updates) != 1 || !slices.Equal(updates[0], timelineTimes(15, 60, 120)) {
+			t.Fatal("did not resume live preview", updates)
+		}
+	}
+}
+
+func TestTimelineUndoDoesNotReviveDiscardedDraft(t *testing.T) {
+	original := timelineTimes(0, 60, 120)
+	day := NewTimelineInput(original, timelineTimes(180)[0])
+	last := day.endpoints[2].SetReadOnly(false)
+	end := day.endpoints[1].SetReadOnly(false)
+	app := New(day)
+	h := NewHeadless(app, 64, 12)
+	app.Focus(end)
+	h.Paste("09:15")
+	app.Focus(last)
+	h.Paste("10:30")
+	app.Focus(end)
+	h.Press("esc")
+	h.Paste("10:15")
+	app.Focus(last)
+	var updates [][]time.Time
+	day.OnChange = func(v []time.Time) { updates = append(updates, v) }
+	h.Press("esc")
+	if len(updates) != 1 || !slices.Equal(updates[0], original) || !slices.Equal(day.Value(), original) {
+		t.Fatal("revived discarded draft", day.Value(), updates)
+	}
+	day.SetRanges(false).SetRanges(true)
+	if day.Err() != nil || end.Value() != original[1] {
+		t.Fatal(day.Err(), end.Value())
 	}
 }
