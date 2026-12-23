@@ -149,6 +149,7 @@ type switches struct {
 	checklist    bool
 	color        bool
 	theme        theme.Theme
+	selectionBG  theme.Style
 }
 
 func newSwitches(opts switchOptions, color bool) *switches {
@@ -345,18 +346,20 @@ func (s *switches) renderRow(index, n int) string {
 		write(box+" ", boxStyle)
 		if row.note == "" {
 			write(row.label, name)
-			return b.String()
+		} else {
+			write(pad(row.label, s.labelWidth), name)
+			write(columnGap+row.note, qualifier)
 		}
+	} else {
 		write(pad(row.label, s.labelWidth), name)
-		write(columnGap+row.note, qualifier)
-		return b.String()
+		write(columnGap, "")
+		write(box+" "+switchWord(row, row.value), qualifier)
+		if row.value != s.initial[index] {
+			write(columnGap+"· was "+switchWord(row, s.initial[index]), th.Muted)
+		}
 	}
-
-	write(pad(row.label, s.labelWidth), name)
-	write(columnGap, "")
-	write(box+" "+switchWord(row, row.value), qualifier)
-	if row.value != s.initial[index] {
-		write(columnGap+"· was "+switchWord(row, s.initial[index]), th.Muted)
+	if selected && s.color && s.selectionBG != "" {
+		return withBackground(b.String(), s.selectionBG)
 	}
 	return b.String()
 }

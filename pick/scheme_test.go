@@ -76,3 +76,32 @@ func TestEmptySubjectDoesNotReservePromptRow(t *testing.T) {
 		}
 	}
 }
+
+func TestContinuousSelectionBackground(t *testing.T) {
+	list := newList(Options{Items: []Item{
+		{Cells: []string{"age", "Pick a duration"}, Action: "open"},
+		{Cells: []string{"datetime --range datetime", "Pick a range"}},
+	}}, 16, true)
+	switches := newSwitches(switchOptions{rows: []switchRow{{label: "Notify"}}}, true)
+	for _, scheme := range theme.Schemes {
+		applyScheme(list, scheme)
+		applyScheme(switches, scheme)
+		r, g, b, ok := tui.ThemeOf(scheme).Cursor.BackgroundRGB()
+		if !ok {
+			t.Fatalf("no cursor background for %s", scheme)
+		}
+		bg := strings.TrimSuffix(theme.BgRGB(r, g, b).Sequence(), "m")
+		for _, row := range []string{list.renderRow(0, 80), switches.renderRow(0, 80)} {
+			// A reset between spans must restore the background before
+			// any spacing or the next cell is drawn.
+			for span := range strings.SplitSeq(row, theme.Reset) {
+				if span != "" && !strings.HasPrefix(span, bg) {
+					t.Fatalf("%s left a gap before %q in %q", scheme, span, row)
+				}
+			}
+		}
+		if strings.Contains(list.renderRow(1, 80), bg) {
+			t.Fatalf("%s highlighted the next row", scheme)
+		}
+	}
+}

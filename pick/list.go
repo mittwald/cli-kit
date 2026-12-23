@@ -44,9 +44,10 @@ type list struct {
 	// fields are the searchable parts of every item, lowered once.
 	fields [][]MatchField
 
-	color      bool
-	theme      theme.Theme
-	titleStyle theme.Style
+	color       bool
+	theme       theme.Theme
+	titleStyle  theme.Style
+	selectionBG theme.Style
 	// frame is what the block keeps of the lines around the rows on the
 	// terminal it is drawn on, and visible how many rows that leaves.
 	frame   frame
