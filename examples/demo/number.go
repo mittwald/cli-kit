@@ -21,23 +21,17 @@ func newNumberCommand() *cobra.Command {
 		Use:   "number",
 		Short: "Adjust numbers with bounds, steps and units (needs a terminal)",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			scheme, ok := theme.ParseScheme(name)
 			if !ok {
 				return fmt.Errorf("invalid --theme %q, choose from %v", name, theme.Schemes)
 			}
 			if inline {
 				opts.ThemeCycle = &scheme
-				v, err := pick.Number(os.Stdin, os.Stderr, opts)
-				if errors.Is(err, pick.ErrNotATerminal) {
-					fmt.Fprintln(os.Stderr, "demo: number needs a terminal")
-					return nil
-				}
-				if err != nil {
-					return ignoreAbort(err)
-				}
-				fmt.Println(v)
-				return nil
+				return runResultDemo(cmd, &scheme, func() (string, error) {
+					v, err := pick.Number(os.Stdin, os.Stderr, opts)
+					return fmt.Sprint(v), err
+				})
 			}
 			err := newNumberApp(scheme, opts.ReadOnly, opts.Hint).Run()
 			if errors.Is(err, tui.ErrNotATerminal) {
@@ -124,6 +118,9 @@ func newNumberApp(scheme theme.Scheme, locked bool, hint string) *tui.App {
 	}, func() tui.Line {
 		if app.Layers() > 0 {
 			return tui.Text("Enter choose · Esc close", "")
+		}
+		if app.Focused() == age && age.Editing() {
+			return tui.Text("Tab complete · Enter save · Esc undo", "")
 		}
 		if locked {
 			if f, ok := app.Focused().(interface{ ReadOnly() bool }); ok && !f.ReadOnly() {

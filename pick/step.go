@@ -10,6 +10,7 @@ const stepPromptWidth = 44
 type stepEditor interface {
 	tui.Widget
 	tui.Sizer
+	tui.Bindings
 	PreferredWidth() int
 	ReadOnly() bool
 	Err() error
@@ -85,6 +86,11 @@ func (p *stepPrompt[F]) legend(w int) string {
 			keys = "F2 presets · " + keys
 		}
 		return cut(keys, w)
+	case p.field.Keymap().Lookup(tui.Key{Code: tui.KeyTab}) != nil:
+		if p.readOnly {
+			return fitHint("tab complete · enter save · esc undo", "tab complete · enter · esc", w)
+		}
+		return fitHint("tab complete · enter · esc cancel", "tab complete · enter · esc", w)
 	case p.readOnly:
 		return fitHint("↑↓ step · enter save · esc undo", "enter · esc undo", w)
 	case p.presets > 0:

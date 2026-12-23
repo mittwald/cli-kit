@@ -36,8 +36,8 @@ type AgeOptions struct {
 	Validate             func(time.Duration) error
 }
 
-// Age asks for an elapsed duration such as "2d 3h". It uses the same keys
-// as Number. Enter submits the exact duration, including any hidden units.
+// Age asks for an elapsed duration such as "2d 3h". Tab formats typed
+// text in place. Enter submits the exact duration, including any hidden units.
 func Age(in, out *os.File, opts AgeOptions) (time.Duration, error) {
 	s, err := openTerminal(in, out, true)
 	if err != nil {

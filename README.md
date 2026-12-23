@@ -57,6 +57,10 @@ name to filter, press **Tab** to switch categories and **Enter** to run a
 demo. Leaving a demo returns to the menu. **Esc** exits the menu. When
 redirected, the command prints grouped help instead.
 
+After an input demo prints a result, choose **Try again** to repeat it or
+**Demo menu** to browse the demos. **Esc** returns to the menu or exits a
+directly launched demo. Redirecting the output skips these buttons.
+
 | Command | What to try |
 |---|---|
 | `make demo ARGS=inputs` | Browse every input in nine tabs with live values |
@@ -213,7 +217,9 @@ the original endpoint indexes. `Marked()` returns the visible items
 between them, including both endpoints. **Esc** clears the range.
 
 Run `make demo ARGS="inputs --inline"` to walk through the same categories
-in order. The prompt shows the current step and total. **Enter** accepts
+in order. Each answer appears before you choose **Next**, **Try again**
+or **Demo menu**. The final **Summary** shows the last answer to each
+question. **Enter** accepts
 each endpoint of a date or time range. **Ctrl+S** or **F10** accepts the
 whole timeline. Use a dummy password. The summary never prints its value.
 The last action and confirmation are examples and have no external effect.
@@ -331,7 +337,11 @@ The field shows `1 day, 2 hours` or `1d 2h` for the first example. The
 underlying value keeps the extra 30 minutes. Left or Right reveals all
 parts for editing. A unit limit of zero shows every nonzero part.
 
-Enter `1d 2h 30m`, `90 minutes` or `1.5h`. A bare number uses the largest
+Press **Tab** to format a typed age in place. For example, `2d4h` becomes
+`2d 4h` in compact mode. In a form, press **Tab** again to move on.
+In an inline prompt, press **Enter** to submit.
+
+You can also type `90 minutes` or `1.5h`. A bare number uses the largest
 of days, hours, minutes or seconds that divides the step evenly. With a
 15-minute step, typing `30` means 30 minutes. Ages use nonnegative whole
 seconds, with fixed 24-hour days, 30-day months and 365-day years.

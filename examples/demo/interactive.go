@@ -28,21 +28,24 @@ func newPickCommand() *cobra.Command {
 			if !ok {
 				return fmt.Errorf("invalid --theme %q, choose from %v", name, theme.Schemes)
 			}
-			if !fullScreen {
-				return runPick(scheme)
-			}
-			var result releaseChoice
-			app := newPickApp(scheme, &result)
-			err := app.Run()
-			if errors.Is(err, tui.ErrNotATerminal) {
-				_, err = fmt.Fprintln(cmd.OutOrStdout(), tui.NewHeadless(app, 80, 16).Screen())
-				return err
-			}
-			if err == nil && result.version != "" {
-				fmt.Println("Chose", theme.Active().For(os.Stdout).Value.Paint(result.version))
-				printDeployment(result.note, result.tokenLength)
-			}
-			return err
+			return runResultDemo(cmd, &scheme, func() (string, error) {
+				var result releaseChoice
+				if fullScreen {
+					app := newPickApp(scheme, &result)
+					if err := app.Run(); err != nil {
+						if errors.Is(err, tui.ErrNotATerminal) {
+							return tui.NewHeadless(app, 80, 16).Screen(), nil
+						}
+						return "", err
+					}
+					if result.version == "" {
+						return "", pick.ErrBack
+					}
+				} else if err := runPick(&scheme, &result); err != nil {
+					return "", err
+				}
+				return result.summary(theme.Active().For(cmd.OutOrStdout())), nil
+			})
 		},
 	}
 	demoThemeFlag(cmd, &name)
@@ -71,45 +74,31 @@ func releaseOptions() pick.Options {
 	}
 }
 
-func runPick(scheme theme.Scheme) error {
+func runPick(scheme *theme.Scheme, result *releaseChoice) error {
 	opts := releaseOptions()
-	opts.ThemeCycle = &scheme
+	opts.ThemeCycle = scheme
 	_, index, err := pick.SelectView(os.Stdin, os.Stderr, opts)
-	switch {
-	case errors.Is(err, pick.ErrNotATerminal):
-		fmt.Println("pick needs a terminal: run it without a pipe or redirection.")
-		return nil
-	case errors.Is(err, pick.ErrAborted):
-		fmt.Println("Nothing chosen.")
-		return nil
-	case err != nil:
+	if err != nil {
 		return err
 	}
-	th := theme.Active().For(os.Stdout)
-	fmt.Println("Chose", th.Value.Paint(opts.Items[index].Cells[0]))
-
-	note, err := pick.Input(os.Stdin, os.Stderr, pick.InputOptions{
-		Prompt: "Note for the deployment of %s: ",
-		// What a user typed is shown as plain text.
-		Subject:    opts.Items[index].Cells[0],
+	result.version = opts.Items[index].Cells[0]
+	result.note, err = pick.Input(os.Stdin, os.Stderr, pick.InputOptions{
+		Prompt:     "Note for the deployment of %s: ",
+		Subject:    result.version,
 		Value:      "routine update",
-		ThemeCycle: &scheme,
+		ThemeCycle: scheme,
 	})
 	if err != nil {
-		return ignoreAbort(err)
+		return err
 	}
-	token, err := pick.Input(os.Stdin, os.Stderr, pick.InputOptions{Prompt: "Token (hidden): ", Secret: true, ThemeCycle: &scheme})
-	if err != nil {
-		return ignoreAbort(err)
-	}
-	printDeployment(note, len([]rune(token)))
-	return nil
+	token, err := pick.Input(os.Stdin, os.Stderr, pick.InputOptions{Prompt: "Token (hidden): ", Secret: true, ThemeCycle: scheme})
+	result.tokenLength = len([]rune(token))
+	return err
 }
 
-func printDeployment(note string, tokenLength int) {
-	th := theme.Active().For(os.Stdout)
-	fmt.Printf("Note %q, token of %d characters %s\n",
-		note, tokenLength, th.Muted.Paint("("+strings.Repeat("•", min(tokenLength, 8))+")"))
+func (r releaseChoice) summary(th theme.Theme) string {
+	return fmt.Sprintf("Chose %s\nNote %q, token of %d characters %s",
+		th.Value.Paint(r.version), r.note, r.tokenLength, th.Muted.Paint("("+strings.Repeat("•", min(r.tokenLength, 8))+")"))
 }
 
 type releaseChoice struct {
@@ -185,13 +174,4 @@ func newPickApp(scheme theme.Scheme, result *releaseChoice) *tui.App {
 	})
 	app = tabbedDemo("API releases", scheme, tabs, list, tui.Fit(status))
 	return app
-}
-
-// ignoreAbort turns Esc or Ctrl-C at a prompt into a quiet exit.
-func ignoreAbort(err error) error {
-	if errors.Is(err, pick.ErrAborted) {
-		fmt.Println("Canceled.")
-		return nil
-	}
-	return err
 }

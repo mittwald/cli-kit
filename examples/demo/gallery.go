@@ -99,7 +99,7 @@ func runGallery(root *cobra.Command, _ []string) error {
 		}
 		cmd := newDemoCommand()
 		cmd.SetArgs(args)
-		if err := cmd.ExecuteContext(root.Context()); err != nil {
+		if err := cmd.ExecuteContext(root.Context()); err != nil && !errors.Is(err, errDemoMenu) {
 			return err
 		}
 	}

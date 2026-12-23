@@ -3,12 +3,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/mittwald/cli-kit/pick"
 	"github.com/mittwald/cli-kit/term"
 	"github.com/mittwald/cli-kit/theme"
 	"github.com/mittwald/cli-kit/tui"
@@ -27,12 +27,12 @@ func newInputsCommand() *cobra.Command {
 				return fmt.Errorf("invalid --theme %q, choose from %v", name, theme.Schemes)
 			}
 			if inline {
-				err := runInlineInputs(scheme)
-				if errors.Is(err, pick.ErrNotATerminal) {
-					fmt.Fprintln(cmd.ErrOrStderr(), "demo: inline inputs need a terminal")
-					return nil
-				}
-				return ignoreAbort(err)
+				return runResultDemo(cmd, &scheme, func() (string, error) {
+					steps := inputSteps(os.Stdin, os.Stderr, &scheme)
+					return walkInputs(cmd.OutOrStdout(), steps, func(advance string) resultAction {
+						return resultButtons(cmd.OutOrStdout(), &scheme, advance)
+					})
+				})
 			}
 			app := newInputsApp(scheme)
 			err := app.Run()

@@ -168,7 +168,8 @@ func parseAge(text string, bare time.Duration) (time.Duration, error) {
 
 // AgeInput edits an elapsed duration, with the same keys, presets and
 // read-only editing as NumberInput. A bare number uses the largest of
-// days, hours, minutes or seconds that divides the step evenly.
+// days, hours, minutes or seconds that divides the step evenly. Tab
+// formats typed text in place. Once formatted, Tab moves to the next field.
 type AgeInput struct {
 	stepInput[time.Duration, *AgeInput]
 	style AgeFormat
@@ -180,6 +181,12 @@ func NewAgeInput(value time.Duration) *AgeInput {
 	n := &AgeInput{}
 	n.init(n, value, 0, maxAge, time.Second)
 	n.styleText = Theme.AgeLine
+	n.keys.Bind("complete", func() {
+		if n.Err() == nil {
+			// Keep any read-only edit session open for Enter or Esc.
+			n.SetValue(n.Value())
+		}
+	}, "tab").When(n.Editing).InGroup("Input")
 	return n
 }
 

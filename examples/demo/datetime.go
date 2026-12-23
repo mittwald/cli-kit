@@ -31,7 +31,7 @@ func newDateTimeCommand() *cobra.Command {
 		Use:   "datetime",
 		Short: "Edit dates, times and ranges with calendar dropdowns (needs a terminal)",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			options.hint = hint
 			options.showExamples = !hideExamples && examples == "true"
 			// Keep the original --examples=TEXT shorthand for a custom hint.
@@ -70,24 +70,21 @@ func newDateTimeCommand() *cobra.Command {
 				default:
 					return fmt.Errorf("invalid --range %q, use date, time or datetime", rangeMode)
 				}
-				start, end, err := pick.DateTimeRange(os.Stdin, os.Stderr, opts)
-				if err != nil {
-					return datePromptError(err)
-				}
-				fmt.Printf("%s..%s\n", start.Format(layout), end.Format(layout))
-				return nil
+				return runResultDemo(cmd, &scheme, func() (string, error) {
+					start, end, err := pick.DateTimeRange(os.Stdin, os.Stderr, opts)
+					return start.Format(layout) + ".." + end.Format(layout), err
+				})
 			}
 			if inline {
-				t, err := pick.DateTime(os.Stdin, os.Stderr, pick.DateTimeOptions{
+				opts := pick.DateTimeOptions{
 					Prompt: "When?", Format: format, Calendar: pick.CalendarTwoMonths, ThemeCycle: &scheme,
 					Holidays: holidays, ReadOnly: options.readOnly, TypeToEdit: true,
 					ShowExamples: options.showExamples, Hint: options.hint, AllowExampleToggle: true,
-				})
-				if err != nil {
-					return datePromptError(err)
 				}
-				fmt.Println(t.Format(time.RFC3339))
-				return nil
+				return runResultDemo(cmd, &scheme, func() (string, error) {
+					t, err := pick.DateTime(os.Stdin, os.Stderr, opts)
+					return t.Format(time.RFC3339), err
+				})
 			}
 			app := newDateTimeApp(time.Now().Truncate(time.Minute), options, format, scheme, holidays...)
 			err = app.Run()
@@ -138,14 +135,6 @@ func readHolidays(path string) ([]time.Time, error) {
 		dates = append(dates, day)
 	}
 	return dates, scanner.Err()
-}
-
-func datePromptError(err error) error {
-	if errors.Is(err, pick.ErrNotATerminal) {
-		fmt.Fprintln(os.Stderr, "demo: datetime needs a terminal")
-		return nil
-	}
-	return ignoreAbort(err)
 }
 
 type dateField interface {

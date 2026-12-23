@@ -61,21 +61,18 @@ func sampleTimeline() ([]time.Time, time.Time) {
 func runInlineTimeline(cmd *cobra.Command, horizontal, ranges bool, scheme theme.Scheme) error {
 	punches, now := sampleTimeline()
 	opts := pick.TimelineOptions{Prompt: "Choose a punch", Punches: punches, Reference: now, Horizontal: horizontal, ThemeCycle: &scheme}
-	if !ranges {
-		i, err := pick.SelectPunch(os.Stdin, os.Stderr, opts)
-		if err != nil {
-			return ignoreAbort(err)
+	return runResultDemo(cmd, &scheme, func() (string, error) {
+		if !ranges {
+			i, err := pick.SelectPunch(os.Stdin, os.Stderr, opts)
+			if err != nil {
+				return "", err
+			}
+			return punches[i].Format("15:04"), nil
 		}
-		_, err = fmt.Fprintln(cmd.OutOrStdout(), punches[i].Format("15:04"))
-		return err
-	}
-	opts.Prompt = "Edit work periods"
-	edited, err := pick.Timeline(os.Stdin, os.Stderr, opts)
-	if err != nil {
-		return ignoreAbort(err)
-	}
-	_, err = fmt.Fprintln(cmd.OutOrStdout(), formatPunches(edited))
-	return err
+		opts.Prompt = "Edit work periods"
+		edited, err := pick.Timeline(os.Stdin, os.Stderr, opts)
+		return formatPunches(edited), err
+	})
 }
 
 func formatPunches(edited []time.Time) string {

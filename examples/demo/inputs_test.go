@@ -93,7 +93,9 @@ func TestInputsCompact(t *testing.T) {
 }
 
 func TestInlineInputTour(t *testing.T) {
-	steps := inputSteps(nil, nil, theme.SchemeNexus)
+	scheme := theme.SchemeNexus
+	steps := inputSteps(nil, nil, &scheme)
+	noButtons := func(string) resultAction { return nil }
 	names := []string{"Project", "Tags", "Days", "Task", "Password", "Notes", "CPU", "Retention", "Billable", "Notifications", "Priority", "Channels", "Activity", "Date", "Time", "Date & time", "Date range", "Time range", "Date & time range", "Calendar", "Calendar range", "Punch", "Work periods", "Service", "Action", "Confirm"}
 	if len(steps) != len(names) {
 		t.Fatal(len(steps))
@@ -107,12 +109,12 @@ func TestInlineInputTour(t *testing.T) {
 			return "one\ntwo", nil
 		}
 	}
-	if err := walkInputs(&out, steps); err != nil || strings.Count(out.String(), "one two") != len(names) {
-		t.Fatalf("%v %q", err, out.String())
+	if summary, err := walkInputs(&out, steps, noButtons); err != nil || strings.Count(summary, "one two") != len(names) || out.Len() != 0 {
+		t.Fatalf("%v %q", err, summary)
 	}
 	out.Reset()
 	steps[1].ask = func(string) (string, error) { return "", pick.ErrBack }
-	if err := walkInputs(&out, steps); !errors.Is(err, pick.ErrBack) || out.Len() != 0 {
+	if summary, err := walkInputs(&out, steps, noButtons); !errors.Is(err, pick.ErrBack) || summary != "" || out.Len() != 0 {
 		t.Fatalf("%v %q", err, out.String())
 	}
 }

@@ -46,6 +46,21 @@ func TestAgePrompt(t *testing.T) {
 	}
 }
 
+func TestInlineAgeTabCompletion(t *testing.T) {
+	p := newAgePrompt(AgeOptions{Step: time.Hour}, painter{theme: th})
+	p.resize(80, 8)
+	p.screen.Type("2d4h")
+	if lines := p.render(80); !strings.Contains(lines[len(lines)-1], "tab complete") {
+		t.Fatal(lines)
+	}
+	if p.apply(key{kind: keyTab, sequence: "\t"}) != actionNone || p.field.Text() != "2d 4h" || p.field.Editing() {
+		t.Fatal(p.render(80))
+	}
+	if p.apply(key{kind: keyEnter, sequence: "\r"}) != actionSelect || p.field.Value() != 52*time.Hour {
+		t.Fatal("Enter did not submit the completed age")
+	}
+}
+
 func TestInlineAgeLongEdit(t *testing.T) {
 	value, err := tui.ParseAge("1y 2mo 15d 12h 10m 15s")
 	if err != nil {

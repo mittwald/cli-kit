@@ -13,6 +13,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -34,7 +35,12 @@ func run() int {
 	// the demo is interrupted.
 	defer live.InstallSignalRestore()()
 
-	if err := newDemoCommand().Execute(); err != nil {
+	root := newDemoCommand()
+	err := root.Execute()
+	if errors.Is(err, errDemoMenu) {
+		err = runGallery(root, nil)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "demo:", err)
 		return 1
 	}
