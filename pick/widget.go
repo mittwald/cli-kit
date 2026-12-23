@@ -36,14 +36,14 @@ func (p *widgetPrompt) init(paint painter) {
 	p.screen = tui.NewHeadless(p.app, 80, 1)
 }
 
-func (p *widgetPrompt) run(in, out *os.File) error {
+func (p *widgetPrompt) run(in, out *os.File, cycle *theme.Scheme) error {
 	s, err := openTerminal(in, out, true)
 	if err != nil {
 		return err
 	}
 	defer s.close()
 	p.init(painter{color: s.color, theme: s.theme})
-	return s.drive(p, 0)
+	return s.drive(p, 0, cycle)
 }
 
 func (p *widgetPrompt) resize(_, height int) { p.height = max(1, height) }
@@ -108,6 +108,8 @@ func (p *widgetPrompt) render(cols int) []string {
 // TextAreaOptions configures a multiline prompt. Rows defaults to six
 // and Limit caps the length in characters, with zero meaning unlimited.
 type TextAreaOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle         *theme.Scheme
 	Prompt, Subject    string
 	Value, Placeholder string
 	Rows, Limit        int
@@ -118,7 +120,7 @@ type TextAreaOptions struct {
 // accepts the full text and Esc cancels.
 func TextArea(in, out *os.File, opts TextAreaOptions) (string, error) {
 	p, field := newTextAreaPrompt(opts)
-	if err := p.run(in, out); err != nil {
+	if err := p.run(in, out, opts.ThemeCycle); err != nil {
 		return "", err
 	}
 	return field.Value(), nil
@@ -141,6 +143,8 @@ func newTextAreaPrompt(opts TextAreaOptions) (*widgetPrompt, *tui.TextArea) {
 // and the location. Value defaults to today. End defaults to Value and
 // applies only to CalendarRange.
 type CalendarOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle            *theme.Scheme
 	Prompt, Subject       string
 	Reference, Value, End time.Time
 	View                  tui.CalendarView
@@ -153,7 +157,7 @@ type CalendarOptions struct {
 // midnight convention of [tui.Calendar.Value].
 func Calendar(in, out *os.File, opts CalendarOptions) (time.Time, error) {
 	p, cal := newCalendarPrompt(opts, false)
-	if err := p.run(in, out); err != nil {
+	if err := p.run(in, out, opts.ThemeCycle); err != nil {
 		return time.Time{}, err
 	}
 	return cal.Value(), nil
@@ -163,7 +167,7 @@ func Calendar(in, out *os.File, opts CalendarOptions) (time.Time, error) {
 // Space anchors the first day and Enter accepts the range.
 func CalendarRange(in, out *os.File, opts CalendarOptions) (time.Time, time.Time, error) {
 	p, cal := newCalendarPrompt(opts, true)
-	if err := p.run(in, out); err != nil {
+	if err := p.run(in, out, opts.ThemeCycle); err != nil {
 		return time.Time{}, time.Time{}, err
 	}
 	start, end := cal.Range()

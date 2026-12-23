@@ -27,6 +27,11 @@
 // theme (see package theme) and are used only where term.Colored allows
 // them.
 //
+// Set ThemeCycle to a pointer to a theme.Scheme to enable F4 on a
+// color terminal. Its value overrides Scheme and updates on each switch,
+// including if the prompt is canceled. Pass the same pointer to successive
+// prompts to retain the choice. This leaves the global theme unchanged.
+//
 // # Text
 //
 // [TextArea] preserves line breaks. Other prompts show titles, notes,

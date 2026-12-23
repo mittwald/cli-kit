@@ -61,11 +61,21 @@ redirected, the command prints grouped help instead.
 |---|---|
 | `make demo ARGS=inputs` | Browse every input in nine tabs with live values |
 | `make demo ARGS="inputs --inline"` | Answer all 26 prompts at the terminal cursor and see a summary |
+| `make demo ARGS=pick` | Choose an API release inline, then enter a note and a hidden token |
+| `make demo ARGS="pick --tui"` | Browse the same releases in **all**, **stable** and **preview** tabs |
 | `make demo ARGS=--help` | List the individual demos and their command names |
 
-The full-screen demos accept `--theme` and use **F4** to cycle schemes.
-Use **F1** for contextual help. Individual commands also run directly
-without a checkout.
+Press **F4** in the menu to choose the starting theme for demos that
+support schemes. The full-screen demos and interactive inline prompts
+also accept `--theme` and switch schemes with **F4** on color terminals.
+The inline walkthrough keeps the selection between questions. In your
+own prompts, set `ThemeCycle: &scheme` in the `pick` options to opt in.
+
+In `pick --tui`, use **F7/F8** to switch tabs, **/** to filter and
+**Enter** to choose a release. Enter a note and a dummy token, then
+press **Ctrl+S** to finish or **Esc** to return to the list. Neither
+variant deploys anything. Use **F1** in full-screen demos for contextual
+help. Individual commands also run directly without a checkout.
 
 ```shell
 go run github.com/mittwald/cli-kit/examples/demo@latest

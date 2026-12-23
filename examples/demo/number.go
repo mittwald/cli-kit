@@ -27,7 +27,7 @@ func newNumberCommand() *cobra.Command {
 				return fmt.Errorf("invalid --theme %q, choose from %v", name, theme.Schemes)
 			}
 			if inline {
-				opts.Scheme = scheme
+				opts.ThemeCycle = &scheme
 				v, err := pick.Number(os.Stdin, os.Stderr, opts)
 				if errors.Is(err, pick.ErrNotATerminal) {
 					fmt.Fprintln(os.Stderr, "demo: number needs a terminal")

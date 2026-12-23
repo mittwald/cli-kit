@@ -26,6 +26,7 @@ func newAgeCommand() *cobra.Command {
 			if opts.Scheme, ok = theme.ParseScheme(scheme); !ok {
 				return fmt.Errorf("invalid --theme %q, choose from %v", scheme, theme.Schemes)
 			}
+			opts.ThemeCycle = &opts.Scheme
 			opts.Format = tui.AgeFormat(style)
 			opts.TypeToEdit = true
 			for _, arg := range []struct {

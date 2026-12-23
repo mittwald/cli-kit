@@ -20,7 +20,7 @@ type stepPrompt[F stepEditor] struct {
 	app                             *tui.App
 	screen                          *tui.Headless
 	paint                           painter
-	prompt                          []styledText
+	prompt, subject                 string
 	hint                            string
 	height, presets                 int
 	submitted, readOnly, typeToEdit bool
@@ -30,7 +30,7 @@ type stepPrompt[F stepEditor] struct {
 func newStepPrompt[F stepEditor](field F, paint painter, scheme theme.Scheme, prompt, subject, hint string, presets int, typeToEdit bool) *stepPrompt[F] {
 	app := tui.New(tui.VBox(tui.Fit(field)), tui.WithTheme(paint.fieldTheme(scheme)), tui.WithoutHelp())
 	return &stepPrompt[F]{field: field, app: app, screen: tui.NewHeadless(app, stepPromptWidth, 1), paint: paint, hint: hint,
-		prompt:  promptParts(plainLine(prompt), plainLine(subject), paint.theme),
+		prompt: plainLine(prompt), subject: plainLine(subject),
 		presets: presets, readOnly: field.ReadOnly(), typeToEdit: typeToEdit}
 }
 
@@ -97,8 +97,9 @@ func (p *stepPrompt[F]) legend(w int) string {
 func (p *stepPrompt[F]) render(cols int) []string {
 	w := max(1, min(cols, max(stepPromptWidth, p.field.PreferredWidth())))
 	var lines []string
-	if p.height > 1 && partsText(p.prompt) != "" {
-		lines = append(lines, drawParts(p.prompt, cols, p.paint))
+	parts := promptParts(p.prompt, p.subject, p.paint.theme)
+	if p.height > 1 && partsText(parts) != "" {
+		lines = append(lines, drawParts(parts, cols, p.paint))
 	}
 	available := p.height - len(lines)
 	_, rows := p.field.Size(w, available)

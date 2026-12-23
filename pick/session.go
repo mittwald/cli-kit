@@ -59,6 +59,7 @@ type screenState interface {
 	apply(k key) action
 	render(width int) []string
 	resize(maxVisible, height int)
+	setPalette(promptPalette)
 }
 
 // Widget-backed editors let the TUI decode a bracketed paste as one
@@ -226,25 +227,40 @@ func (s *session) close() {
 	s.source.close()
 }
 
-func (s *session) drive(state screenState, maxVisible int) error {
+func (s *session) drive(state screenState, maxVisible int, cycle *theme.Scheme) error {
 	if editor, ok := state.(pasteState); ok && editor.canPaste() {
 		if err := s.screen.enablePaste(); err != nil {
 			return err
 		}
 	}
-	return drive(state, s.screen, s.size, maxVisible, s.source)
+	if !s.color || s.theme == theme.Plain {
+		cycle = nil
+	}
+	return runPrompt(state, s.screen, s.size, maxVisible, s.source, cycle)
 }
 
-// drive draws the block and feeds it keys until one ends it.
-func drive(state screenState, screen *renderer, size func() (int, int), maxVisible int, source input) error {
+// runPrompt draws the block and feeds it keys until one ends it.
+func runPrompt(state screenState, screen *renderer, size func() (int, int), maxVisible int, source input, cycle *theme.Scheme) error {
+	var banner string
+	if cycle != nil {
+		banner = applyScheme(state, *cycle)
+	}
 	var pending, paste []byte
 	editor, _ := state.(pasteState)
 	var loads loadQueue
 	for {
 		loads.finish()
 		width, height := size()
+		showTheme := banner != "" && height > 2
+		if showTheme {
+			height--
+		}
 		state.resize(maxVisible, height)
-		if err := screen.draw(state.render(width)); err != nil {
+		lines := state.render(width)
+		if showTheme {
+			lines = append([]string{cut(banner, width)}, lines...)
+		}
+		if err := screen.draw(lines); err != nil {
 			return err
 		}
 		if loader, ok := state.(loaderState); ok {
@@ -330,6 +346,11 @@ func drive(state screenState, screen *renderer, size func() (int, int), maxVisib
 			pending = pending[consumed:]
 			if editor != nil && k.sequence == pasteStart {
 				paste = []byte(pasteStart)
+				continue
+			}
+			if cycle != nil && isThemeKey(k.sequence) {
+				*cycle = nextScheme(*cycle)
+				banner = applyScheme(state, *cycle)
 				continue
 			}
 			switch state.apply(k) {

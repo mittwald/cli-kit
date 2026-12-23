@@ -19,6 +19,8 @@ import (
 // sequences and control characters in them are dropped, and a line break or
 // a tab becomes a space.
 type InputOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle *theme.Scheme
 	// Prompt is written in front of the value, with one %s where Subject
 	// goes, such as "Name for %s: ". Anything more to say belongs on a line
 	// the caller prints before the prompt, which stays on screen when the
@@ -66,14 +68,14 @@ func Input(in, out *os.File, opts InputOptions) (string, error) {
 
 	if expanded {
 		p := newTextPrompt(opts, painter{color: session.color, theme: session.theme})
-		if err := session.drive(p, 0); err != nil {
+		if err := session.drive(p, 0, opts.ThemeCycle); err != nil {
 			return "", err
 		}
 		return p.field.Value(), nil
 	}
 	state := newEditor(opts, session.color)
 	state.theme = session.theme
-	if err := session.drive(state, 0); err != nil {
+	if err := session.drive(state, 0, opts.ThemeCycle); err != nil {
 		return "", err
 	}
 	return state.answer(), nil

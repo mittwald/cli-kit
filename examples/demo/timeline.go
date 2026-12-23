@@ -60,7 +60,7 @@ func sampleTimeline() ([]time.Time, time.Time) {
 
 func runInlineTimeline(cmd *cobra.Command, horizontal, ranges bool, scheme theme.Scheme) error {
 	punches, now := sampleTimeline()
-	opts := pick.TimelineOptions{Prompt: "Choose a punch", Punches: punches, Reference: now, Horizontal: horizontal, Scheme: scheme}
+	opts := pick.TimelineOptions{Prompt: "Choose a punch", Punches: punches, Reference: now, Horizontal: horizontal, ThemeCycle: &scheme}
 	if !ranges {
 		i, err := pick.SelectPunch(os.Stdin, os.Stderr, opts)
 		if err != nil {

@@ -16,7 +16,7 @@ import (
 )
 
 // Keep the menu and --help in sync. Only visual demos get a group.
-// A command with two modes also gets a direct shortcut to the inline one.
+// Offer a direct shortcut to the second mode of each interactive demo.
 func addDemos(root *cobra.Command, category string, demos ...*cobra.Command) {
 	root.AddGroup(&cobra.Group{ID: category, Title: category})
 	for _, demo := range demos {
@@ -43,8 +43,10 @@ func demoMenu(root *cobra.Command) pick.Options {
 				menu.Initial = len(menu.Items)
 			}
 			add(cmd.Name(), cmd.Short)
-			if f := cmd.Flags().Lookup("inline"); f != nil && f.Value.Type() == "bool" {
-				add(cmd.Name()+" --inline", f.Usage)
+			for _, mode := range []string{"inline", "tui"} {
+				if f := cmd.Flags().Lookup(mode); f != nil && f.Value.Type() == "bool" {
+					add(cmd.Name()+" --"+mode, f.Usage)
+				}
 			}
 			switch cmd.Name() {
 			case "timeline":
@@ -68,6 +70,8 @@ func runGallery(root *cobra.Command, _ []string) error {
 		return root.Help()
 	}
 	menu := demoMenu(root)
+	scheme := theme.SchemeNexus
+	menu.ThemeCycle = &scheme
 	for {
 		view, index, err := pick.SelectView(os.Stdin, os.Stderr, menu)
 		if errors.Is(err, pick.ErrAborted) {
@@ -80,6 +84,14 @@ func runGallery(root *cobra.Command, _ []string) error {
 		// Execute the same command as a direct invocation, with fresh flag
 		// state for each visit. Menu entries come from the command tree.
 		args := strings.Fields(menu.Items[index].Cells[0])
+		// The notice demo calls its message layout a theme.
+		selected, _, err := root.Find(args)
+		if err != nil {
+			return err
+		}
+		if selected.Name() != "notice" && selected.Flags().Lookup("theme") != nil {
+			args = append(args, "--theme="+string(scheme))
+		}
 		for _, name := range []string{"color", "links"} {
 			if f := root.Flag(name); f.Changed {
 				args = append(args, "--"+name+"="+f.Value.String())

@@ -23,6 +23,8 @@ type Toggle struct {
 // shown as plain single-line text: escape sequences and control characters
 // in them are dropped, and a line break or a tab becomes a space.
 type ToggleOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle *theme.Scheme
 	// Title is the question, with one %s where Subject goes.
 	Title string
 	// Subject is the thing the switches belong to.
@@ -47,7 +49,7 @@ func Toggles(in, out *os.File, opts ToggleOptions) ([]bool, error) {
 		rows[i] = switchRow{label: toggle.Label, on: toggle.On, off: toggle.Off, value: toggle.Value}
 	}
 	return runSwitches(in, out, switchOptions{
-		title: opts.Title, subject: opts.Subject, note: opts.Note,
+		cycle: opts.ThemeCycle, title: opts.Title, subject: opts.Subject, note: opts.Note,
 		rows: rows, initial: opts.Initial, nested: opts.Nested,
 	})
 }
@@ -65,6 +67,8 @@ type Box struct {
 // shown as plain single-line text: escape sequences and control characters
 // in them are dropped, and a line break or a tab becomes a space.
 type ChecklistOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle *theme.Scheme
 	// Title is the question, with one %s where Subject goes.
 	Title string
 	// Subject is the thing the checklist is about.
@@ -87,7 +91,7 @@ func Checklist(in, out *os.File, opts ChecklistOptions) ([]bool, error) {
 		rows[i] = switchRow{label: box.Label, note: box.Note, value: box.Checked}
 	}
 	return runSwitches(in, out, switchOptions{
-		title: opts.Title, subject: opts.Subject, note: opts.Note,
+		cycle: opts.ThemeCycle, title: opts.Title, subject: opts.Subject, note: opts.Note,
 		rows: rows, initial: opts.Initial, nested: opts.Nested, checklist: true,
 	})
 }
@@ -100,6 +104,7 @@ type switchRow struct {
 }
 
 type switchOptions struct {
+	cycle                *theme.Scheme
 	title, subject, note string
 	rows                 []switchRow
 	initial              int
@@ -119,7 +124,7 @@ func runSwitches(in, out *os.File, opts switchOptions) ([]bool, error) {
 
 	state := newSwitches(opts, session.color)
 	state.theme = session.theme
-	if err := session.drive(state, 0); err != nil {
+	if err := session.drive(state, 0, opts.cycle); err != nil {
 		return nil, err
 	}
 	return state.values(), nil

@@ -10,6 +10,8 @@ import (
 // RadioOptions configures a group of radio buttons. Initial is the
 // zero-based selected index, or -1 to start with no marked option.
 type RadioOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle      *theme.Scheme
 	Prompt, Subject string
 	Options         []string
 	Initial         int
@@ -24,7 +26,7 @@ func Radio(in, out *os.File, opts RadioOptions) (int, error) {
 		return -1, ErrNoItems
 	}
 	p, field := newRadioPrompt(opts)
-	if err := p.run(in, out); err != nil {
+	if err := p.run(in, out, opts.ThemeCycle); err != nil {
 		return -1, err
 	}
 	return field.Selected(), nil
@@ -42,6 +44,8 @@ func newRadioPrompt(opts RadioOptions) (*widgetPrompt, *tui.RadioGroup) {
 // ButtonsOptions configures an inline row of actions. Initial is the
 // zero-based index of the initially focused button.
 type ButtonsOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle      *theme.Scheme
 	Prompt, Subject string
 	Labels          []string
 	Initial         int
@@ -55,7 +59,7 @@ func Buttons(in, out *os.File, opts ButtonsOptions) (int, error) {
 		return -1, ErrNoItems
 	}
 	p, buttons := newButtonsPrompt(opts)
-	if err := p.run(in, out); err != nil {
+	if err := p.run(in, out, opts.ThemeCycle); err != nil {
 		return -1, err
 	}
 	return buttons.index, nil
@@ -63,6 +67,8 @@ func Buttons(in, out *os.File, opts ButtonsOptions) (int, error) {
 
 // ConfirmOptions configures a yes/no question. No is focused by default.
 type ConfirmOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle      *theme.Scheme
 	Prompt, Subject string
 	Default         bool
 	Scheme          theme.Scheme
@@ -72,7 +78,7 @@ type ConfirmOptions struct {
 // keeping cancellation distinct from a negative answer.
 func Confirm(in, out *os.File, opts ConfirmOptions) (bool, error) {
 	p, buttons := newConfirmPrompt(opts)
-	if err := p.run(in, out); err != nil {
+	if err := p.run(in, out, opts.ThemeCycle); err != nil {
 		return false, err
 	}
 	return buttons.index == 0, nil

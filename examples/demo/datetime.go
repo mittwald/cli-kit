@@ -54,7 +54,7 @@ func newDateTimeCommand() *cobra.Command {
 			}
 			if rangeMode != "" {
 				opts := pick.DateTimeRangeOptions{
-					Format: format, Calendar: pick.CalendarTwoMonths, Scheme: scheme,
+					Format: format, Calendar: pick.CalendarTwoMonths, ThemeCycle: &scheme,
 					Holidays: holidays, ShowDayCounts: !options.hideCounts, AllowDayCountToggle: true,
 					ReadOnly: options.readOnly, TypeToEdit: true,
 					ShowExamples: options.showExamples, Hint: options.hint, AllowExampleToggle: true,
@@ -79,7 +79,7 @@ func newDateTimeCommand() *cobra.Command {
 			}
 			if inline {
 				t, err := pick.DateTime(os.Stdin, os.Stderr, pick.DateTimeOptions{
-					Prompt: "When?", Format: format, Calendar: pick.CalendarTwoMonths, Scheme: scheme,
+					Prompt: "When?", Format: format, Calendar: pick.CalendarTwoMonths, ThemeCycle: &scheme,
 					Holidays: holidays, ReadOnly: options.readOnly, TypeToEdit: true,
 					ShowExamples: options.showExamples, Hint: options.hint, AllowExampleToggle: true,
 				})

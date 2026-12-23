@@ -27,6 +27,8 @@ const (
 
 // DateTimeOptions configures an inline date or time prompt.
 type DateTimeOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle *theme.Scheme
 	// Prompt appears on its own line above the field. A single %s in
 	// Prompt is replaced with Subject.
 	Prompt, Subject string
@@ -72,7 +74,7 @@ func DateTime(in, out *os.File, opts DateTimeOptions) (time.Time, error) {
 	}
 	defer s.close()
 	p := newDatePrompt(opts, painter{color: s.color, theme: s.theme})
-	if err := s.drive(p, 0); err != nil {
+	if err := s.drive(p, 0, opts.ThemeCycle); err != nil {
 		return time.Time{}, err
 	}
 	return p.field.Value(), nil
@@ -82,6 +84,8 @@ func DateTime(in, out *os.File, opts DateTimeOptions) (time.Time, error) {
 // Format, Calendar and Scheme work as in [DateTimeOptions]. Start defaults
 // to Reference and End defaults to Start.
 type DateTimeRangeOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle            *theme.Scheme
 	Prompt, Subject       string
 	Reference, Start, End time.Time
 	Mode                  tui.DateTimeMode
@@ -118,7 +122,7 @@ func DateTimeRange(in, out *os.File, opts DateTimeRangeOptions) (time.Time, time
 	}
 	defer s.close()
 	p := newDateRangePrompt(opts, painter{color: s.color, theme: s.theme})
-	if err := s.drive(p, 0); err != nil {
+	if err := s.drive(p, 0, opts.ThemeCycle); err != nil {
 		return time.Time{}, time.Time{}, err
 	}
 	start, end := p.field.Value()
@@ -135,19 +139,19 @@ type dateEditor interface {
 }
 
 type datePrompt[T dateEditor] struct {
-	app           *tui.App
-	screen        *tui.Headless
-	field         T
-	prompt        []styledText
-	paint         painter
-	height        int
-	submitted     bool
-	mode          tui.DateTimeMode
-	rangeMode     bool
-	countToggle   bool
-	exampleToggle bool
-	readOnly      bool
-	typeToEdit    bool
+	app             *tui.App
+	screen          *tui.Headless
+	field           T
+	prompt, subject string
+	paint           painter
+	height          int
+	submitted       bool
+	mode            tui.DateTimeMode
+	rangeMode       bool
+	countToggle     bool
+	exampleToggle   bool
+	readOnly        bool
+	typeToEdit      bool
 }
 
 func newDatePrompt(opts DateTimeOptions, paint painter) *datePrompt[*tui.DateTimeInput] {
@@ -215,7 +219,7 @@ func (p *datePrompt[T]) bindExamples(show bool, set func(bool)) *tui.Binding {
 }
 
 func (p *datePrompt[T]) init(prompt, subject string, paint painter, scheme theme.Scheme) {
-	p.prompt = promptParts(plainLine(prompt), plainLine(subject), paint.theme)
+	p.prompt, p.subject = plainLine(prompt), plainLine(subject)
 	p.paint = paint
 	p.app = tui.New(tui.VBox(tui.Fit(p.field)), tui.WithTheme(paint.fieldTheme(scheme)))
 	p.screen = tui.NewHeadless(p.app, 80, 1)
@@ -271,8 +275,9 @@ func (p *datePrompt[T]) apply(k key) action {
 func (p *datePrompt[T]) render(n int) []string {
 	available := p.height
 	var lines []string
-	if available > 1 && partsText(p.prompt) != "" {
-		lines = append(lines, drawParts(p.prompt, n, p.paint))
+	parts := promptParts(p.prompt, p.subject, p.paint.theme)
+	if available > 1 && partsText(parts) != "" {
+		lines = append(lines, drawParts(parts, n, p.paint))
 		available--
 	}
 	// Reserve the input row first. The calendar can shrink to a single

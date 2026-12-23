@@ -12,6 +12,8 @@ import (
 // Reference counts a running final period through that time. Leave it zero
 // to flag a missing end. Initial is the zero-based punch to focus.
 type TimelineOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle             *theme.Scheme
 	Prompt, Subject        string
 	Punches                []time.Time
 	Reference              time.Time
@@ -27,7 +29,7 @@ func SelectPunch(in, out *os.File, opts TimelineOptions) (int, error) {
 	if err != nil {
 		return -1, err
 	}
-	if err = p.run(in, out); err != nil {
+	if err = p.run(in, out, opts.ThemeCycle); err != nil {
 		return -1, err
 	}
 	return day.Selected(), nil
@@ -41,7 +43,7 @@ func Timeline(in, out *os.File, opts TimelineOptions) ([]time.Time, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = p.run(in, out); err != nil {
+	if err = p.run(in, out, opts.ThemeCycle); err != nil {
 		return nil, err
 	}
 	return day.Value(), nil

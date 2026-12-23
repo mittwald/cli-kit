@@ -136,7 +136,7 @@ func TestDemoMenu(t *testing.T) {
 		}
 		seen[name] = true
 	}
-	for _, name := range []string{"inputs", "inputs --inline", "timeline --inline --ranges", "datetime --range time", "spinners --inline wave", "bigtext", "table", "tabs", "tui", "pick", "notice", "term", "theme", "progress", "live", "age", "number", "number --inline"} {
+	for _, name := range []string{"inputs", "inputs --inline", "timeline --inline --ranges", "datetime --range time", "spinners --inline wave", "bigtext", "table", "tabs", "tui", "pick", "pick --tui", "notice", "term", "theme", "progress", "live", "age", "number", "number --inline"} {
 		if !seen[name] {
 			t.Errorf("missing demo %s", name)
 		}

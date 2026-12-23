@@ -16,6 +16,8 @@ const (
 
 // AgeOptions configures an inline age in whole seconds.
 type AgeOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle      *theme.Scheme
 	Prompt, Subject string
 	Value           time.Duration
 	// Min and Max are inclusive. Both zero leaves the age unrestricted.
@@ -46,7 +48,7 @@ func Age(in, out *os.File, opts AgeOptions) (time.Duration, error) {
 	if err := p.field.ConfigErr(); err != nil {
 		return 0, err
 	}
-	if err := s.drive(p, 0); err != nil {
+	if err := s.drive(p, 0, opts.ThemeCycle); err != nil {
 		return 0, err
 	}
 	return p.field.Value(), nil
