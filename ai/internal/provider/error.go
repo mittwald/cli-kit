@@ -1,0 +1,90 @@
+// Package provider extracts diagnostics from provider error responses.
+package provider
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"strings"
+)
+
+// ErrorFields limits decoding to diagnostic fields. Responses may also
+// contain an entire echoed request, which must stay out of error messages.
+type ErrorFields struct {
+	Error       any `json:"error"`
+	Message     any `json:"message"`
+	Detail      any `json:"detail"`
+	Description any `json:"error_description"`
+}
+
+// Diagnostic returns the most specific recognized error message.
+func (e ErrorFields) Diagnostic() string {
+	if nested, ok := e.Error.(map[string]any); ok {
+		if message := providerMessage(nested); message != "" {
+			return message
+		}
+	}
+	for _, field := range []any{e.Message, e.Detail, e.Description} {
+		if message := providerMessage(field); message != "" {
+			return message
+		}
+	}
+	if _, ok := e.Error.(map[string]any); !ok {
+		return providerMessage(e.Error)
+	}
+	return ""
+}
+
+// ReadErrorMessage reads at most one bounded error response. A JSON prefix
+// can include private input before the actual diagnostic, so never use it
+// as a plain-text fallback.
+func ReadErrorMessage(r io.Reader) string {
+	const limit = 16 << 20
+	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil || len(raw) > limit {
+		return ""
+	}
+	raw = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(raw), []byte("\xef\xbb\xbf")))
+	if len(raw) == 0 {
+		return ""
+	}
+	switch raw[0] {
+	case '{':
+		var fields ErrorFields
+		if json.Unmarshal(raw, &fields) != nil {
+			return ""
+		}
+		return fields.Diagnostic()
+	case '[', '"':
+		var value any
+		if json.Unmarshal(raw, &value) != nil {
+			return ""
+		}
+		return providerMessage(value)
+	default:
+		return string(raw[:min(len(raw), 64<<10)])
+	}
+}
+
+// An OpenAI error object carries its own message. A string "error" is
+// often just a label, with the actual retry hint in a sibling field.
+func providerMessage(value any) string {
+	switch v := value.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case map[string]any:
+		return ErrorFields{
+			Error: v["error"], Message: v["message"],
+			Detail: v["detail"], Description: v["error_description"],
+		}.Diagnostic()
+	case []any:
+		var messages []string
+		for _, item := range v {
+			if message := providerMessage(item); message != "" {
+				messages = append(messages, message)
+			}
+		}
+		return strings.Join(messages, ", ")
+	}
+	return ""
+}

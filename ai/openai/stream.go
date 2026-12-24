@@ -156,6 +156,10 @@ func (s *Stream) Recv() (Event, error) {
 	for !s.done && s.sc.Scan() {
 		line, ok := strings.CutPrefix(s.sc.Text(), "data:")
 		if !ok {
+			if msg, ok := s.sc.BareError(); ok {
+				s.done = true
+				return Event{}, &StreamError{Message: msg}
+			}
 			continue
 		}
 		data := strings.TrimSpace(line)

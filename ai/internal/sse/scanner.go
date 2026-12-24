@@ -3,9 +3,12 @@ package sse
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
+
+	"github.com/mittwald/cli-kit/ai/internal/provider"
 )
 
 // Scanner tracks whether the final line ended at a read failure.
@@ -20,6 +23,16 @@ func NewScanner(r io.Reader) *Scanner {
 	s.Buffer(make([]byte, 0, 64<<10), 16<<20)
 	s.Split(func(data []byte, atEOF bool) (int, []byte, error) {
 		advance, line, err := bufio.ScanLines(data, atEOF)
+		// A gateway may send one JSON object instead of SSE. Keep a
+		// pretty-printed object together within the same event size limit.
+		if bytes.HasPrefix(bytes.TrimSpace(line), []byte("{")) && !json.Valid(line) {
+			if !atEOF {
+				return 0, nil, nil
+			}
+			if json.Valid(data) {
+				return len(data), data, nil
+			}
+		}
 		s.unterminated = atEOF && advance == len(data) && advance > 0 && data[advance-1] != '\n'
 		return advance, line, err
 	})
@@ -39,4 +52,17 @@ func (s *Scanner) Decode(data string, v any) error {
 		}
 	}
 	return err
+}
+
+// BareError recognizes a JSON error envelope outside an SSE data field.
+func (s *Scanner) BareError() (string, bool) {
+	raw := bytes.TrimSpace(s.Bytes())
+	if len(raw) == 0 || raw[0] != '{' {
+		return "", false
+	}
+	var fields provider.ErrorFields
+	if json.Unmarshal(raw, &fields) != nil || fields.Error == nil {
+		return "", false
+	}
+	return fields.Diagnostic(), true
 }

@@ -131,6 +131,9 @@ func (c *Endpoint) claude(ctx context.Context, r *Request, on func(Chunk) error)
 		idle.Reset(c.cfg.IdleTimeout)
 		data, ok := strings.CutPrefix(sc.Text(), "data:")
 		if !ok {
+			if msg, ok := sc.BareError(); ok {
+				return nil, &Error{Provider: c.Name(), Message: msg}
+			}
 			continue
 		}
 		var e struct {
