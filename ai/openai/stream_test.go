@@ -78,3 +78,22 @@ data: {"choices":[{"delta":{"refusal":"private"}}]}
 		t.Fatal(ev, err)
 	}
 }
+
+func TestBareErrorEnvelopes(t *testing.T) {
+	for _, body := range []string{
+		`  {"error":{"message":"private"}}`,
+		"{\n  \"error\": \"invalid\",\n  \"detail\": \"private\"\n}\n",
+		": keepalive\n\n" + `{"error":"private"}` + "\n",
+	} {
+		s := NewStream(io.NopCloser(strings.NewReader(body)))
+		_, err := s.Recv()
+		e, ok := errors.AsType[*StreamError](err)
+		if !ok || e.Message != "private" || strings.Contains(err.Error(), "private") {
+			t.Fatalf("got %v, want a redacted provider error", err)
+		}
+		if _, err := s.Recv(); !errors.Is(err, io.EOF) {
+			t.Fatalf("after provider error: %v", err)
+		}
+		_ = s.Close()
+	}
+}

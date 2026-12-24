@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mittwald/cli-kit/ai/internal/provider"
 	events "github.com/mittwald/cli-kit/ai/internal/sse"
 	"github.com/mittwald/cli-kit/ai/openai"
 )
@@ -319,6 +320,9 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 		line := sc.Text()
 		data, ok := strings.CutPrefix(line, "data:")
 		if !ok {
+			if msg, ok := sc.BareError(); ok {
+				return nil, &Error{Provider: c.Name(), Message: msg, Unsupported: unsupported(msg)}
+			}
 			continue // comments (": keep-alive"), event: lines, blank separators
 		}
 		data = strings.TrimSpace(data)
@@ -392,6 +396,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 
 func (c *Endpoint) decodeWhole(r io.Reader, on func(Chunk) error) (*Response, error) {
 	var whole struct {
+		provider.ErrorFields
 		Model   string `json:"model"`
 		Choices []struct {
 			Message struct {
@@ -407,6 +412,10 @@ func (c *Endpoint) decodeWhole(r io.Reader, on func(Chunk) error) (*Response, er
 	}
 	if err := json.NewDecoder(io.LimitReader(r, 64<<20)).Decode(&whole); err != nil {
 		return nil, fmt.Errorf("%s: decode response: %w", c.cfg.Name, err)
+	}
+	if whole.Error != nil {
+		msg := whole.Diagnostic()
+		return nil, &Error{Provider: c.Name(), Message: msg, Unsupported: unsupported(msg)}
 	}
 	if len(whole.Choices) == 0 {
 		return nil, &Error{Provider: c.cfg.Name, Message: "response has no choices", Internal: true}
@@ -557,50 +566,13 @@ func (c *Endpoint) headers(r *http.Request) {
 }
 
 func (c *Endpoint) httpError(resp *http.Response) error {
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	msg := strings.TrimSpace(string(raw))
-	var value any
-	if json.Unmarshal(raw, &value) == nil {
-		msg = cmp.Or(providerMessage(value), msg)
-	}
+	msg := provider.ReadErrorMessage(resp.Body)
 	e := &Error{Provider: c.cfg.Name, Status: resp.StatusCode, Message: msg}
 	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
 		e.Unsupported = unsupported(msg)
 	}
 	e.SetResponse(resp)
 	return e
-}
-
-// An OpenAI error object carries its own message. A string "error" is
-// often just a label, with the actual retry hint in a sibling field.
-func providerMessage(value any) string {
-	switch v := value.(type) {
-	case string:
-		return strings.TrimSpace(v)
-	case map[string]any:
-		if nested, ok := v["error"].(map[string]any); ok {
-			if message := providerMessage(nested); message != "" {
-				return message
-			}
-		}
-		for _, field := range []string{"message", "detail", "error_description"} {
-			if message := providerMessage(v[field]); message != "" {
-				return message
-			}
-		}
-		if _, ok := v["error"].(map[string]any); !ok {
-			return providerMessage(v["error"])
-		}
-	case []any:
-		var messages []string
-		for _, item := range v {
-			if message := providerMessage(item); message != "" {
-				messages = append(messages, message)
-			}
-		}
-		return strings.Join(messages, ", ")
-	}
-	return ""
 }
 
 // Cache only a rejection of the output mode itself. A bad schema or a
