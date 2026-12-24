@@ -2,6 +2,8 @@ package probe
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,6 +45,31 @@ func TestCombinationAndCache(t *testing.T) {
 	}
 	if _, ok, err := c.Lookup("https://example.test", "test", "v2"); err != nil || ok {
 		t.Fatal(ok, err)
+	}
+}
+
+func TestCacheReplaceCorrupt(t *testing.T) {
+	c := Cache[string]{Path: filepath.Join(t.TempDir(), "caps"), Model: func(s string) string { return s }}
+	entry := Entry[string]{BaseURL: "https://example.test", Capability: "model"}
+	if err := os.WriteFile(c.Path, []byte(`{"entries":[{"detected_at":123}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Store(entry); err == nil {
+		t.Fatal("Store overwrote malformed data without opt-in")
+	}
+	c.ReplaceCorrupt = true
+	if _, _, err := c.Lookup(entry.BaseURL, "model", ""); err == nil {
+		t.Fatal("Lookup hid the decode failure")
+	}
+	if err := c.Store(entry); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := c.Lookup(entry.BaseURL, "model", ""); err != nil || !ok || got != "model" {
+		t.Fatal(got, ok, err)
+	}
+	c.Path = t.TempDir()
+	if _, ok := errors.AsType[*os.PathError](c.Store(entry)); !ok {
+		t.Fatal("expected filesystem error when reading a directory")
 	}
 }
 

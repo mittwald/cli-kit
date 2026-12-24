@@ -1,16 +1,18 @@
 package ai
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	events "github.com/mittwald/cli-kit/ai/internal/sse"
 )
 
 // NewAnthropic builds a native Messages API endpoint.
@@ -121,8 +123,7 @@ func (c *Endpoint) claude(ctx context.Context, r *Request, on func(Chunk) error)
 	}
 	idle := time.AfterFunc(c.cfg.IdleTimeout, cancel)
 	defer idle.Stop()
-	sc := bufio.NewScanner(res.Body)
-	sc.Buffer(make([]byte, 65536), 16<<20)
+	sc := events.NewScanner(res.Body)
 	out := Response{Model: r.Model, RequestBytes: len(body)}
 	var text, thinking strings.Builder
 	started := false
@@ -156,7 +157,10 @@ func (c *Endpoint) claude(ctx context.Context, r *Request, on func(Chunk) error)
 			}
 			Error struct{ Message string }
 		}
-		if err := json.Unmarshal([]byte(data), &e); err != nil {
+		if err := sc.Decode(data, &e); err != nil {
+			if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, sc.Err()) {
+				return nil, &streamError{err: err, started: started}
+			}
 			return nil, err
 		}
 		switch e.Type {

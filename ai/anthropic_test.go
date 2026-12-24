@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -89,6 +90,37 @@ func TestAnthropicStream(t *testing.T) {
 	}
 	if _, has := body["fallbacks"]; has {
 		t.Error("fallbacks sent to a non-Anthropic base URL")
+	}
+}
+
+func TestAnthropicRetriesOnlyTruncatedEventsBeforeOutput(t *testing.T) {
+	const partial = `data: {"type":"content_block_delta","delta":`
+	const output = `data: {"type":"content_block_delta","delta":{"text":"hi"}}` + "\n\n"
+	for _, tt := range []struct {
+		name string
+		body string
+		want int32
+	}{
+		{"before output", partial, 2},
+		{"after output", output + partial, 1},
+		{"malformed complete event", partial + "\n\n", 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			defer srv.Close()
+			rt := fastRetrier()
+			rt.MaxRetries = 1
+			c := NewAnthropic(Config{BaseURL: srv.URL, Retrier: rt})
+			_, err := c.Complete(t.Context(), &Request{Model: "m", Messages: []Message{User("hi")}})
+			if err == nil || calls.Load() != tt.want {
+				t.Fatalf("got %d calls and %v, want %d calls and an error", calls.Load(), err, tt.want)
+			}
+		})
 	}
 }
 

@@ -34,6 +34,27 @@ func fastRetrier() *Retrier {
 	return &Retrier{MaxRetries: 2, InitialBackoff: time.Millisecond, MaxBackoff: 2 * time.Millisecond, MaxRetryAfter: 5 * time.Millisecond}
 }
 
+func TestHTTPErrorDetails(t *testing.T) {
+	c := NewOpenAI(Config{})
+	for _, tt := range []struct{ body, want string }{
+		{`{"error":"Bad Request","message":"prompt too long"}`, "prompt too long"},
+		{`{"message":"Bad Request","error":{"message":"nested"}}`, "nested"},
+		{`{"detail":"invalid parameter","input":"private"}`, "invalid parameter"},
+		{`{"detail":[{"message":"first"},{"message":"second"}]}`, "first, second"},
+		{`{"error":"invalid","error_description":"bad key"}`, "bad key"},
+		{`{"error":"plain error"}`, "plain error"},
+		{"bad request", "bad request"},
+		{"  ", ""},
+	} {
+		resp := &http.Response{StatusCode: 400, Status: "400 Bad Request", Body: io.NopCloser(strings.NewReader(tt.body))}
+		err := c.httpError(resp)
+		e, ok := errors.AsType[*Error](err)
+		if !ok || e.Message != tt.want || err.Error() != "openai: HTTP 400" {
+			t.Errorf("body %q: got %#v, want message %q and redacted error", tt.body, err, tt.want)
+		}
+	}
+}
+
 func TestStreamCollectsTextReasoningAndUsage(t *testing.T) {
 	var gotBody map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

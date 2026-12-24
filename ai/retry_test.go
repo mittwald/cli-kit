@@ -78,8 +78,26 @@ func TestWaitRateLimitTellsTheContext(t *testing.T) {
 
 func TestBackoffReadsResetHeaders(t *testing.T) {
 	r := DefaultRetrier()
-	resp := &http.Response{Header: http.Header{"Ratelimit-Reset": {"7"}}}
+	r.Random = func() float64 { return 0.5 }
+	resp := &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{"Ratelimit-Reset": {"7"}}}
 	if got := r.Backoff(0, resp); got != 7*time.Second {
 		t.Errorf("RateLimit-Reset: wait %s", got)
+	}
+	resp.StatusCode = http.StatusServiceUnavailable
+	if got := r.Backoff(0, resp); got != time.Second {
+		t.Errorf("503 should ignore reset headers: wait %s", got)
+	}
+	resp.Header.Set("Retry-After", "3")
+	if got := r.Backoff(0, resp); got != 3*time.Second {
+		t.Errorf("503 should honor Retry-After: wait %s", got)
+	}
+	resp.StatusCode = http.StatusTooManyRequests
+	r.MaxRetryAfter = 0
+	if got := r.Backoff(0, resp); got != 3*time.Second {
+		t.Errorf("disabled reset hints should preserve Retry-After: wait %s", got)
+	}
+	resp.Header.Del("Retry-After")
+	if got := r.Backoff(0, resp); got != time.Second {
+		t.Errorf("disabled reset hints: wait %s", got)
 	}
 }
