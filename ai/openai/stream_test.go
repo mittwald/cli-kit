@@ -1,11 +1,40 @@
 package openai
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
+
+func TestRecvTruncatedLine(t *testing.T) {
+	const partial = `data: {"choices":[`
+	reset := errors.New("connection reset")
+	for _, tt := range []struct {
+		name string
+		body io.Reader
+		want error
+	}{
+		{"reset", io.MultiReader(strings.NewReader(partial), iotest.ErrReader(reset)), reset},
+		{"eof", strings.NewReader(partial), io.ErrUnexpectedEOF},
+		{"complete malformed line", strings.NewReader(partial + "\n" + partial), nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewStream(io.NopCloser(iotest.DataErrReader(tt.body)))
+			defer s.Close()
+			_, err := s.Recv()
+			if tt.want != nil {
+				if !errors.Is(err, tt.want) {
+					t.Fatalf("got %v, want %v", err, tt.want)
+				}
+			} else if _, ok := errors.AsType[*json.SyntaxError](err); !ok {
+				t.Fatalf("got %v, want syntax error", err)
+			}
+		})
+	}
+}
 
 func TestRecv(t *testing.T) {
 	s := NewStream(io.NopCloser(strings.NewReader(`: keepalive

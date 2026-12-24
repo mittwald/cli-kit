@@ -26,7 +26,8 @@ type Retrier struct {
 	InitialBackoff      time.Duration
 	MaxBackoff          time.Duration
 	// MaxRetryAfter caps one server-instructed wait: a Retry-After header,
-	// or a reset time a 429's message names (a later one is not waited for).
+	// or a reset time a 429's headers or message name. Zero disables reset
+	// hints and caps explicit Retry-After delays at MaxBackoff.
 	MaxRetryAfter time.Duration
 	// MaxRateLimitWait caps how long one call waits out rate limits in all;
 	// zero disables the time cap, but MaxRetries still bounds their count.
@@ -56,8 +57,20 @@ func Retryable(status int) bool {
 // a Retry-After header when the response carries one.
 func (r *Retrier) Backoff(attempt int, resp *http.Response) time.Duration {
 	if resp != nil {
-		if d, ok := retryafter.Header(resp.Header, r.timeNow()); ok {
-			return min(max(d, r.InitialBackoff), r.MaxRetryAfter)
+		now := r.timeNow()
+		limit := r.MaxRetryAfter
+		var d time.Duration
+		var ok bool
+		if resp.StatusCode == http.StatusTooManyRequests && limit > 0 {
+			d, ok = retryafter.Header(resp.Header, now)
+		} else {
+			d, ok = retryafter.Parse(resp.Header.Get("Retry-After"), now)
+		}
+		if ok {
+			if limit <= 0 {
+				limit = r.MaxBackoff
+			}
+			return min(max(d, r.InitialBackoff), limit)
 		}
 	}
 	backoff := r.InitialBackoff

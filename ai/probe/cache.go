@@ -35,7 +35,11 @@ type file[T any] struct {
 type Cache[T any] struct {
 	Path  string
 	Model func(T) string
-	mu    sync.Mutex
+	// ReplaceCorrupt lets Store atomically rebuild a cache that fails to
+	// decode. Lookup still reports the error. File I/O failures are never
+	// treated as corrupt data.
+	ReplaceCorrupt bool
+	mu             sync.Mutex
 }
 
 func normalized(s string) string { return strings.TrimRight(strings.TrimSpace(s), "/") }
@@ -46,7 +50,7 @@ func (c *Cache[T]) matches(e Entry[T], url, model, settings string) bool {
 // Lookup fetches the last saved value. A missing file returns os.ErrNotExist.
 func (c *Cache[T]) Lookup(url, model, settings string) (T, bool, error) {
 	var zero T
-	f, err := readCacheFile[T](c.Path)
+	f, err := readCacheFile[T](c.Path, false)
 	if err != nil {
 		return zero, false, err
 	}
@@ -65,7 +69,7 @@ func (c *Cache[T]) Store(e Entry[T]) error {
 	if c.Path == "" {
 		return errors.New("ai: empty cache path")
 	}
-	f, err := readCacheFile[T](c.Path)
+	f, err := readCacheFile[T](c.Path, c.ReplaceCorrupt)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -81,7 +85,7 @@ func (c *Cache[T]) Store(e Entry[T]) error {
 	return writeCacheFile(c.Path, f)
 }
 
-func readCacheFile[T any](path string) (file[T], error) {
+func readCacheFile[T any](path string, replaceCorrupt bool) (file[T], error) {
 	data, err := os.ReadFile(path) //nolint:gosec // G304: the cache file selected by the caller
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -94,6 +98,9 @@ func readCacheFile[T any](path string) (file[T], error) {
 	}
 	var result file[T]
 	if err := json.Unmarshal(data, &result); err != nil {
+		if replaceCorrupt {
+			return file[T]{}, nil
+		}
 		return file[T]{}, fmt.Errorf("modelcheck cache: parsing %s: %w", path, err)
 	}
 	return result, nil

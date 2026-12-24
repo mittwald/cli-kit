@@ -3,11 +3,12 @@
 package openai
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"io"
 	"strings"
+
+	"github.com/mittwald/cli-kit/ai/internal/sse"
 )
 
 // Message roles and finish reasons.
@@ -138,15 +139,13 @@ func (*StreamError) Error() string { return "openai: provider stream failed" }
 // Stream reads a bounded sequence of chat events. Close releases the body.
 type Stream struct {
 	body io.ReadCloser
-	sc   *bufio.Scanner
+	sc   *sse.Scanner
 	done bool
 }
 
 // NewStream takes ownership of an SSE response body.
 func NewStream(body io.ReadCloser) *Stream {
-	sc := bufio.NewScanner(body)
-	sc.Buffer(make([]byte, 0, 65536), 16<<20)
-	return &Stream{body: body, sc: sc}
+	return &Stream{body: body, sc: sse.NewScanner(body)}
 }
 
 // Close releases the response.
@@ -168,7 +167,7 @@ func (s *Stream) Recv() (Event, error) {
 			break
 		}
 		var ev Event
-		if err := json.Unmarshal([]byte(data), &ev); err != nil {
+		if err := s.sc.Decode(data, &ev); err != nil {
 			return ev, err
 		}
 		if ev.Error != nil {

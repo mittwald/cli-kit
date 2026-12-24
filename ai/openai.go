@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -18,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	events "github.com/mittwald/cli-kit/ai/internal/sse"
 	"github.com/mittwald/cli-kit/ai/openai"
 )
 
@@ -36,7 +36,8 @@ type Config struct {
 
 	// Name is the provider's name in errors and logs.
 	Name string
-	// BaseURL is the API root, such as https://api.openai.com/v1.
+	// BaseURL is the API root. NewOpenAI uses DefaultBaseURL when empty.
+	// Callers requiring an explicit destination should validate it first.
 	BaseURL string
 	APIKey  string
 	// AuthStyle is "bearer" (default), "api-key" (Azure) or "none".
@@ -312,8 +313,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 		out.Usage.Calls = 1
 		return &out, se
 	}
-	sc := bufio.NewScanner(hresp.Body)
-	sc.Buffer(make([]byte, 0, 64*1024), 16<<20)
+	sc := events.NewScanner(hresp.Body)
 	for sc.Scan() {
 		idle.Reset(c.cfg.IdleTimeout)
 		line := sc.Text()
@@ -330,8 +330,8 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 			break
 		}
 		var ev chunkEvent
-		if err := json.Unmarshal([]byte(data), &ev); err != nil {
-			return failed(fmt.Errorf("%s: malformed stream event: %w", c.cfg.Name, err))
+		if err := sc.Decode(data, &ev); err != nil {
+			return failed(fmt.Errorf("%s: reading stream event: %w", c.cfg.Name, err))
 		}
 		if ev.Error != nil {
 			return nil, &Error{Provider: c.cfg.Name, Message: ev.Error.Message, Unsupported: unsupported(ev.Error.Message)}
@@ -559,24 +559,9 @@ func (c *Endpoint) headers(r *http.Request) {
 func (c *Endpoint) httpError(resp *http.Response) error {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	msg := strings.TrimSpace(string(raw))
-	var env struct {
-		Error json.RawMessage `json:"error"`
-	}
-	if json.Unmarshal(raw, &env) == nil && len(env.Error) > 0 {
-		var obj struct {
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(env.Error, &obj) == nil && obj.Message != "" {
-			msg = obj.Message
-		} else {
-			var s string
-			if json.Unmarshal(env.Error, &s) == nil && s != "" {
-				msg = s
-			}
-		}
-	}
-	if msg == "" {
-		msg = resp.Status
+	var value any
+	if json.Unmarshal(raw, &value) == nil {
+		msg = cmp.Or(providerMessage(value), msg)
 	}
 	e := &Error{Provider: c.cfg.Name, Status: resp.StatusCode, Message: msg}
 	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
@@ -584,6 +569,38 @@ func (c *Endpoint) httpError(resp *http.Response) error {
 	}
 	e.SetResponse(resp)
 	return e
+}
+
+// An OpenAI error object carries its own message. A string "error" is
+// often just a label, with the actual retry hint in a sibling field.
+func providerMessage(value any) string {
+	switch v := value.(type) {
+	case string:
+		return strings.TrimSpace(v)
+	case map[string]any:
+		if nested, ok := v["error"].(map[string]any); ok {
+			if message := providerMessage(nested); message != "" {
+				return message
+			}
+		}
+		for _, field := range []string{"message", "detail", "error_description"} {
+			if message := providerMessage(v[field]); message != "" {
+				return message
+			}
+		}
+		if _, ok := v["error"].(map[string]any); !ok {
+			return providerMessage(v["error"])
+		}
+	case []any:
+		var messages []string
+		for _, item := range v {
+			if message := providerMessage(item); message != "" {
+				messages = append(messages, message)
+			}
+		}
+		return strings.Join(messages, ", ")
+	}
+	return ""
 }
 
 // Cache only a rejection of the output mode itself. A bad schema or a
