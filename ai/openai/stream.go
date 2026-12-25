@@ -184,7 +184,9 @@ func (s *Stream) Recv() (Event, error) {
 		}
 		return ev, nil
 	}
-	if err := s.sc.Err(); err != nil {
+	// A read can return [DONE] and a transport error together. The
+	// terminal marker already completed the stream.
+	if err := s.sc.Err(); !s.done && err != nil {
 		return Event{}, err
 	}
 	return Event{}, io.EOF

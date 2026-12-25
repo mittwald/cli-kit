@@ -97,3 +97,19 @@ func TestBareErrorEnvelopes(t *testing.T) {
 		_ = s.Close()
 	}
 }
+
+func TestRecvDoneWithReadError(t *testing.T) {
+	for _, end := range []string{"data: [DONE]\n\n", "data: [DONE]"} {
+		body := io.MultiReader(strings.NewReader("data: {}\n"+end), iotest.ErrReader(io.ErrUnexpectedEOF))
+		s := NewStream(io.NopCloser(iotest.DataErrReader(body)))
+		if _, err := s.Recv(); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if _, err := s.Recv(); !errors.Is(err, io.EOF) {
+				t.Fatalf("after %q: got %v, want EOF", end, err)
+			}
+		}
+		_ = s.Close()
+	}
+}

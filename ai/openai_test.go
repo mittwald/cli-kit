@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -44,6 +45,12 @@ func TestHTTPErrorDetails(t *testing.T) {
 		{`{"error":"invalid","error_description":"bad key"}`, "bad key"},
 		{`{"error":"plain error"}`, "plain error"},
 		{"bad request", "bad request"},
+		{`{"detail":[{"loc":["body","reasoning_effort"],"input":"private","msg":"invalid value"}]}`, "reasoning_effort"},
+		{`{"message":"invalid value","detail":[{"loc":["body","reasoning_effort"],"input":"private"}]}`, "reasoning_effort: invalid value"},
+		{`{"error":{"code":"context_length_exceeded","message":"too many tokens","input":"private"}}`, "context_length_exceeded: too many tokens"},
+		{`{"error":{"code":"context_length_exceeded"}}`, "context_length_exceeded"},
+		{`{"error":{"code":"private"},"detail":[{"loc":["body","private"],"input":"reasoning_effort"}]}`, ""},
+		{`{"detail":[{"loc":["body","messages",0,"reasoning_effort"]}]}`, ""},
 		{"  ", ""},
 	} {
 		resp := &http.Response{StatusCode: 400, Status: "400 Bad Request", Body: io.NopCloser(strings.NewReader(tt.body))}
@@ -275,27 +282,37 @@ func TestGivesUpWhenTheWaitBudgetIsSpent(t *testing.T) {
 }
 
 func TestDropsReasoningEffortWhenRejected(t *testing.T) {
-	var sawEffort []bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var b map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&b)
-		_, has := b["reasoning_effort"]
-		sawEffort = append(sawEffort, has)
-		if has {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = io.WriteString(w, `{"error":{"message":"Unrecognized request argument: reasoning_effort"}}`)
-			return
-		}
-		sse(w, delta("fine", ""))
-	}))
-	defer srv.Close()
-	c := NewOpenAI(Config{Name: "t", BaseURL: srv.URL, Retrier: fastRetrier()})
-	resp, err := c.Complete(context.Background(), &Request{Model: "m", ReasoningEffort: "high"})
-	if err != nil || resp.Text != "fine" {
-		t.Fatalf("resp=%v err=%v", resp, err)
-	}
-	if len(sawEffort) != 2 || !sawEffort[0] || sawEffort[1] {
-		t.Errorf("sawEffort = %v", sawEffort)
+	for _, rejection := range []struct {
+		status int
+		body   string
+	}{
+		{http.StatusBadRequest, `{"error":{"message":"Unrecognized request argument: reasoning_effort"}}`},
+		{http.StatusUnprocessableEntity, `{"detail":[{"loc":["body","reasoning_effort"],"msg":"invalid value","input":"private"}]}`},
+	} {
+		t.Run(http.StatusText(rejection.status), func(t *testing.T) {
+			var sawEffort []bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var b map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&b)
+				_, has := b["reasoning_effort"]
+				sawEffort = append(sawEffort, has)
+				if has {
+					w.WriteHeader(rejection.status)
+					_, _ = io.WriteString(w, rejection.body)
+					return
+				}
+				sse(w, delta("fine", ""))
+			}))
+			defer srv.Close()
+			c := NewOpenAI(Config{Name: "t", BaseURL: srv.URL, Retrier: fastRetrier()})
+			resp, err := c.Complete(context.Background(), &Request{Model: "m", ReasoningEffort: "high"})
+			if err != nil || resp.Text != "fine" {
+				t.Fatalf("resp=%v err=%v", resp, err)
+			}
+			if len(sawEffort) != 2 || !sawEffort[0] || sawEffort[1] {
+				t.Errorf("sawEffort = %v", sawEffort)
+			}
+		})
 	}
 }
 
@@ -607,5 +624,22 @@ func TestReasoningFailureRetainsUsage(t *testing.T) {
 	_, u, err := JSON[structuredValue](t.Context(), c, req)
 	if err == nil || u.Calls != 1 || u.Total() != 9 || calls.Load() != 2 {
 		t.Fatal(u, err, calls.Load())
+	}
+}
+
+type doneTransport struct{}
+
+func (doneTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	_ = req.Body.Close()
+	data := "data: " + delta("complete", "") + "\n\ndata: [DONE]\n\n"
+	body := io.MultiReader(strings.NewReader(data), iotest.ErrReader(io.ErrUnexpectedEOF))
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(iotest.DataErrReader(body)), Request: req}, nil
+}
+
+func TestStreamDoneWithReadError(t *testing.T) {
+	c := NewOpenAI(Config{HTTPClient: &http.Client{Transport: doneTransport{}}})
+	resp, err := c.Complete(t.Context(), &Request{Model: "m", Messages: []Message{User("hello")}})
+	if err != nil || resp.Text != "complete" {
+		t.Fatalf("got %+v, %v", resp, err)
 	}
 }
