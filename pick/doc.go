@@ -1,17 +1,22 @@
 // Package pick draws keyboard-driven prompts on a terminal: the interactive
 // counterpart of a flag the user did not pass.
 //
-// There are five shapes of prompt:
+// The available prompts include:
 //
 //   - A list ([Select], [SelectOrType], [SelectManyOrType], [SelectRange],
 //     [SelectView]) picks one row, several rows or a range of rows from many.
 //     Rows are aligned columns; typing filters them, views narrow them, and
 //     rows can carry an action, a flag, details and their own colors.
-//   - A text field ([Input]) takes a value, optionally without echoing it.
+//   - [Input] takes a single line, optionally without echoing it.
+//     [TextArea] edits multiple lines.
 //   - [Number] and [Age] edit a number or elapsed duration with
 //     optional bounds, a step and a preset dropdown.
 //   - [DateTime] and [DateTimeRange] edit one or two dates, clock times
 //     or timestamps, with an optional calendar dropdown.
+//   - [Calendar] and [CalendarRange] select days directly on a calendar.
+//   - [SelectPunch] chooses a punch. [Timeline] edits a day’s work periods.
+//   - [Radio] selects one option. [Buttons] selects an action and
+//     [Confirm] asks a yes/no question.
 //   - Switches ([Toggles], [Checklist]) set several yes/no values at once.
 //
 // Every prompt switches its input to raw mode, draws itself in place from
@@ -22,10 +27,15 @@
 // theme (see package theme) and are used only where term.Colored allows
 // them.
 //
+// Set ThemeCycle to a pointer to a theme.Scheme to enable F4 on a
+// color terminal. Its value overrides Scheme and updates on each switch,
+// including if the prompt is canceled. Pass the same pointer to successive
+// prompts to retain the choice. This leaves the global theme unchanged.
+//
 // # Text
 //
-// Everything a prompt is given to draw (titles, notes, rows, labels, the
-// value a text field starts with) is shown as plain text on one line: escape
+// [TextArea] preserves line breaks. Other prompts show titles, notes,
+// rows, labels and initial values as plain text on one line. Escape
 // sequences and control characters are dropped, a line break or a tab
 // becomes a space, and the characters that reorder text on screen go. Text
 // from elsewhere, such as the title of a pull request or the name of a

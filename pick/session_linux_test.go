@@ -43,6 +43,12 @@ func TestPromptOnPTY(t *testing.T) {
 	case "list":
 		index, err := Select(os.Stdin, os.Stdout, Options{Title: "Which?", Items: items})
 		fmt.Fprintf(os.Stderr, "answer: %d, %v\n", index, err)
+	case "textarea":
+		value, err := TextArea(os.Stdin, os.Stdout, TextAreaOptions{Prompt: "Notes?"})
+		fmt.Fprintf(os.Stderr, "answer: %q, %v\n", value, err)
+	case "expanded":
+		value, err := Input(os.Stdin, os.Stdout, InputOptions{Prompt: "Notes?", Hint: "single line"})
+		fmt.Fprintf(os.Stderr, "answer: %q, %v\n", value, err)
 	case "datetime":
 		when, err := DateTime(os.Stdin, os.Stdout, DateTimeOptions{
 			Prompt: "When?", Reference: time.Date(2026, 12, 31, 9, 15, 0, 0, time.UTC),
@@ -257,6 +263,29 @@ func (c *ptyChild) expectRestored() {
 	}
 	if rest := drawn[shown+len(showCursor):]; strings.Contains(rest, "Which?") || strings.Contains(rest, hideCursor) {
 		c.t.Errorf("the prompt drew again after the terminal was put back: %q", rest)
+	}
+}
+
+func TestInlineBracketedPasteOnPTY(t *testing.T) {
+	for _, tc := range []struct{ mode, keys, want string }{
+		{"textarea", "\x1b[200~one\ntwo\x1b[201~\x13", `"one\ntwo", <nil>`},
+		{"expanded", "\x1b[200~one\ntwo\x1b[201~\r", `"one two", <nil>`},
+		{"expanded", "\x03", "prompt aborted: interrupted"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			child := startOnPTY(t, tc.mode, "Notes?")
+			child.keys(tc.keys)
+			state, reported := child.wait()
+			if !state.Success() || !strings.Contains(reported, tc.want) {
+				t.Fatalf("prompt returned %v, %q", state, reported)
+			}
+			child.expectRestored()
+			out := child.drawn()
+			on, off := strings.Index(out, "\x1b[?2004h"), strings.Index(out, "\x1b[?2004l")
+			if on < 0 || off <= on || off > strings.LastIndex(out, showCursor) {
+				t.Fatalf("bracketed paste was not enabled and restored: %q", out)
+			}
+		})
 	}
 }
 

@@ -89,24 +89,12 @@ type Focuser interface {
 	FocusChanged(focused bool)
 }
 
-// same reports whether a and b are the same widget. Widgets are told apart
-// by ==, which suits the pointers widgets usually are; a widget of a type
-// == cannot compare, such as a struct holding a slice, is the same as
-// nothing else, rather than a panic.
-func same(a, b any) (eq bool) {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	ta := reflect.TypeOf(a)
-	if ta != reflect.TypeOf(b) || !ta.Comparable() {
-		return false
-	}
-	defer func() {
-		if recover() != nil {
-			eq = false
-		}
-	}()
-	return a == b
+// Recognize the same boxed widget when a container returns it again,
+// even if it contains a slice or map. Only compare the underlying values
+// when Go permits it.
+func same(a, b any) bool {
+	va, vb := reflect.ValueOf(a), reflect.ValueOf(b)
+	return va == vb || va.Comparable() && a == b
 }
 
 // contains reports whether list holds w.
@@ -125,6 +113,14 @@ func focusables(root Widget) []Focusable {
 	var out []Focusable
 	var walk func(w Widget)
 	walk = func(w Widget) {
+		// A composite editor can request one specific entry point until
+		// it gains focus, without changing its children or mouse targets.
+		if c, ok := w.(interface{ initialFocus() Focusable }); ok {
+			if f := c.initialFocus(); f != nil {
+				out = append(out, f)
+				return
+			}
+		}
 		if f, ok := w.(Focusable); ok && f.CanFocus() {
 			out = append(out, f)
 		}

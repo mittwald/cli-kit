@@ -10,6 +10,8 @@ import (
 
 // NumberOptions configures an inline numeric field.
 type NumberOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle *theme.Scheme
 	// Prompt appears above the field. One %s is replaced with Subject.
 	Prompt, Subject string
 	// Value is the initial number.
@@ -48,7 +50,7 @@ func Number(in, out *os.File, opts NumberOptions) (float64, error) {
 	if err := p.field.ConfigErr(); err != nil {
 		return 0, err
 	}
-	if err := s.drive(p, 0); err != nil {
+	if err := s.drive(p, 0, opts.ThemeCycle); err != nil {
 		return 0, err
 	}
 	return p.field.Value(), nil

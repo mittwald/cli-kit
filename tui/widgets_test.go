@@ -186,7 +186,7 @@ func TestInputEditsAndSubmits(t *testing.T) {
 	if submitted != "hllo there" {
 		t.Errorf("submitted = %q", submitted)
 	}
-	if x, y := h.Cursor(); x != 1 || y != 0 {
+	if x, y := h.Cursor(); x != 2 || y != 0 {
 		t.Errorf("cursor at %d,%d", x, y)
 	}
 	h.Paste("a\nb")
@@ -200,7 +200,7 @@ func TestInputScrollsAndSuggests(t *testing.T) {
 	in.SetSuggest(func(string) []string { return []string{"kubernetes", "kubectl"} })
 	h := NewHeadless(New(in), 8, 1)
 	h.Type("kub")
-	if got := h.Lines()[0]; got != "kubernet" {
+	if got := h.Lines()[0]; got != " kubern" {
 		t.Errorf("ghost = %q", got)
 	}
 	h.Press("ctrl+n", "end")
@@ -209,8 +209,36 @@ func TestInputScrollsAndSuggests(t *testing.T) {
 	}
 	in.SetValue("a long value here")
 	h.Press("end")
-	if got := h.Lines()[0]; got != "ue here" {
+	if got := h.Lines()[0]; got != "  here" {
 		t.Errorf("scrolled = %q", got)
+	}
+	h.Resize(24, 1)
+	if got := h.Lines()[0]; got != " a long value here" {
+		t.Errorf("expanded = %q", got)
+	}
+}
+
+func TestInputPadding(t *testing.T) {
+	in := NewInput().SetPlaceholder("Project")
+	h := NewHeadless(New(in, WithMouse()), 7, 1)
+	if x, _ := h.Cursor(); x != 1 || h.Screen() != " Proje" {
+		t.Fatalf("placeholder %q, cursor %d", h.Screen(), x)
+	}
+	h.Type("界a")
+	h.Click(3, 0)
+	h.Type("X")
+	if in.Value() != "界Xa" || h.Screen() != " 界Xa" {
+		t.Fatalf("click in padded field: %q", h.Screen())
+	}
+	h.Click(0, 0)
+	if x, _ := h.Cursor(); x != 1 {
+		t.Errorf("cursor after clicking left padding = %d", x)
+	}
+	h.Resize(2, 1)
+	h.Click(0, 0)
+	h.Type("b")
+	if x, _ := h.Cursor(); x != 1 || in.Value() != "b界Xa" {
+		t.Errorf("narrow field %q, cursor %d", in.Value(), x)
 	}
 }
 
@@ -819,7 +847,7 @@ func TestSecretClickCountsBullets(t *testing.T) {
 	in := NewInput().SetSecret(true)
 	in.SetValue("界界abc")
 	h := NewHeadless(New(in, WithMouse()), 20, 1)
-	h.Click(3, 0)
+	h.Click(4, 0)
 	h.Type("X")
 	if in.Value() != "界界aXbc" {
 		t.Errorf("value = %q", in.Value())
@@ -1011,5 +1039,525 @@ func TestBackground(t *testing.T) {
 		if got := background(in); got != want {
 			t.Errorf("background(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestDiscardedFocusEndsInputEdit(t *testing.T) {
+	for _, mode := range []string{"disabled", "root", "covered root", "popup"} {
+		t.Run(mode, func(t *testing.T) {
+			field := NewInput().SetReadOnly(true)
+			field.SetValue("before")
+			field.Validate = func(s string) error {
+				if s != "before" {
+					return errors.New("invalid")
+				}
+				return nil
+			}
+			app := New(field)
+			if mode == "popup" {
+				app.SetRoot(NewInput())
+				app.Push(field, LayerOptions{})
+			}
+			h := NewHeadless(app, 40, 6)
+			h.Press("enter")
+			h.Type("x")
+			if field.Err() == nil {
+				t.Fatal("expected invalid edit")
+			}
+			if mode == "disabled" || mode == "covered root" {
+				app.Push(NewInput(), LayerOptions{})
+				if !field.Editing() {
+					t.Fatal("covering the field ended the edit")
+				}
+			}
+			switch mode {
+			case "disabled":
+				field.SetDisabled(true)
+			case "root", "covered root":
+				app.SetRoot(NewInput())
+			}
+			app.Pop()
+			if !field.ReadOnly() || field.Err() != nil || field.Value() != "before" {
+				t.Fatal(field.Value(), field.Err(), field.Editing())
+			}
+		})
+	}
+}
+
+func TestOpenUnfocusedPresets(t *testing.T) {
+	first := NewInput()
+	text := NewInput().SetReadOnly(true).SetPresets("Atlas", "Orion")
+	number := NewNumberInput(1).SetPresets(1, 2)
+	age := NewAgeInput(time.Hour).SetPresets(time.Hour, 2*time.Hour)
+	app := New(VBox(Fit(first), Fit(text), Fit(number), Fit(age)))
+	h := NewHeadless(app, 60, 12)
+	for _, field := range []interface {
+		Focusable
+		Open()
+	}{text, number, age} {
+		app.Focus(first)
+		field.Open()
+		h.Press("down", "enter")
+		if app.Focused() != field {
+			t.Errorf("focus did not return to %T", field)
+		}
+	}
+	if text.Value() != "Orion" || number.Value() != 2 || age.Value() != 2*time.Hour {
+		t.Fatal(text.Value(), number.Value(), age.Value())
+	}
+}
+
+func TestReentrantPopupClosure(t *testing.T) {
+	for _, action := range []string{"pop", "close", "push", "close and push", "covered field"} {
+		t.Run(action, func(t *testing.T) {
+			root, field, replacement := NewInput(), NewInput().SetReadOnly(true), NewInput()
+			field.Validate = func(s string) error {
+				if s != "" {
+					return errors.New("invalid")
+				}
+				return nil
+			}
+			app := New(root)
+			closed := 0
+			app.Push(field, LayerOptions{OnClose: func() { closed++ }})
+			h := NewHeadless(app, 40, 8)
+			h.Press("enter")
+			h.Type("x")
+			if field.Err() == nil {
+				t.Fatal("expected invalid edit")
+			}
+			field.OnChange = func(string) {
+				switch action {
+				case "pop", "covered field":
+					app.Pop()
+				case "close":
+					app.Close(field)
+				case "push", "close and push":
+					app.Push(replacement, LayerOptions{})
+				}
+			}
+			switch action {
+			case "covered field":
+				app.Push(NewInput(), LayerOptions{})
+				field.SetDisabled(true)
+				app.Pop()
+				if app.Layers() != 1 || closed != 0 {
+					t.Fatal("closed underlying layer")
+				}
+				app.Pop()
+			case "close and push":
+				app.Close(field)
+			default:
+				app.Pop()
+			}
+			if action == "push" || action == "close and push" {
+				if app.Layers() != 1 || app.Focused() != replacement {
+					t.Fatal("lost replacement popup")
+				}
+				app.Pop()
+			}
+			if closed != 1 || app.Layers() != 0 || app.Focused() != root || !field.ReadOnly() || field.Err() != nil {
+				t.Fatal(closed, app.Layers(), field.Err())
+			}
+		})
+	}
+}
+
+type popupFocusHook struct {
+	*Input
+	onBlur func()
+}
+
+func (f *popupFocusHook) FocusChanged(focused bool) {
+	if !focused {
+		f.onBlur()
+	}
+}
+
+func TestPopupReplacementOnBlur(t *testing.T) {
+	app := New(NewInput())
+	replacement := NewInput()
+	blurs := 0
+	field := &popupFocusHook{NewInput(), func() {
+		blurs++
+		if blurs == 1 {
+			app.Push(replacement, LayerOptions{})
+		}
+	}}
+	app.Push(field, LayerOptions{})
+	app.Pop()
+	if blurs != 1 || app.Layers() != 1 || app.Focused() != replacement {
+		t.Fatal(blurs, app.Layers(), app.Focused())
+	}
+}
+
+func TestShiftEnterFallsBackAfterBindings(t *testing.T) {
+	in := NewInput()
+	locked := NewInput().SetReadOnly(true)
+	var actions []string
+	in.OnSubmit = func(string) { actions = append(actions, "input") }
+	btn := NewButton("Go", func() { actions = append(actions, "button") })
+	list := NewList(func(s string) []Span { return []Span{{Text: s}} })
+	list.SetItems([]string{"item"})
+	list.OnSelect = func(string) { actions = append(actions, "list") }
+	app := New(VBox(Fit(in), Fit(btn), Grow(list), Fit(locked)))
+	h := NewHeadless(app, 48, 12)
+	for _, f := range []Focusable{in, btn, list, locked} {
+		app.Focus(f)
+		h.Feed("\x1b[13;2u")
+	}
+	if strings.Join(actions, ",") != "input,button,list" || !locked.Editing() {
+		t.Fatal(actions, locked.Editing())
+	}
+	app.Keymap().Bind("special", func() { actions = append(actions, "special") }, "shift+enter")
+	app.Focus(btn)
+	h.Feed("\x1b[27;2;13~")
+	if strings.Join(actions, ",") != "input,button,list,special" {
+		t.Fatal(actions)
+	}
+}
+
+func TestStepPresetsChangingDuringOpen(t *testing.T) {
+	number := NewNumberInput(1).SetReadOnly(true).SetPresets(1, 2)
+	age := NewAgeInput(time.Hour).SetReadOnly(true).SetPresets(time.Hour)
+	before := &popupFocusHook{NewInput(), func() {
+		number.SetPresets()
+		age.SetPresets()
+	}}
+	app := New(VBox(Fit(before), Fit(number), Fit(age)))
+	NewHeadless(app, 40, 8)
+	number.Open()
+	if app.Layers() != 0 || !number.ReadOnly() {
+		t.Fatal("opened cleared number menu")
+	}
+	app.Focus(before)
+	age.SetPresets(time.Hour)
+	age.Open()
+	if app.Layers() != 0 || !age.ReadOnly() {
+		t.Fatal("opened cleared age menu")
+	}
+	number.SetPresets(1, 2)
+	number.Validate = func(float64) error {
+		number.SetPresets(3, 4)
+		return nil
+	}
+	number.Open()
+	if app.Layers() != 0 || !number.ReadOnly() {
+		t.Fatal("opened stale presets after validation")
+	}
+}
+
+func TestEmbeddedFieldDropdowns(t *testing.T) {
+	type wrappedDate struct{ *DateTimeInput }
+	type wrappedNumber struct{ *NumberInput }
+	type wrappedText struct{ *Input }
+	day := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	for _, method := range []string{"key", "open"} {
+		t.Run(method, func(t *testing.T) {
+			date := &wrappedDate{NewDateTimeInput(DateOnly, day).SetReadOnly(true)}
+			number := &wrappedNumber{NewNumberInput(1).SetPresets(1, 2)}
+			text := &wrappedText{NewInput().SetPresets("Atlas", "Orion")}
+			first := NewInput()
+			app := New(VBox(Fit(first), Fit(date), Fit(number), Fit(text)))
+			h := NewHeadless(app, 60, 18)
+			for _, field := range []interface {
+				Focusable
+				Open()
+			}{date, number, text} {
+				app.Focus(first)
+				if method == "key" {
+					app.Focus(field)
+					h.Press("f2")
+				} else {
+					field.Open()
+				}
+				if app.Layers() != 1 || app.top().opts.Anchor != field {
+					t.Fatalf("%T has no dropdown on its wrapper", field)
+				}
+				if field == date {
+					h.Press("right", "enter")
+				} else {
+					h.Press("down", "enter")
+				}
+				if app.Focused() != field || app.Layers() != 0 {
+					t.Fatalf("lost focus on %T", field)
+				}
+			}
+			if date.Value() != day.AddDate(0, 0, 1) || number.Value() != 2 || text.Value() != "Orion" {
+				t.Fatal(date.Value(), number.Value(), text.Value())
+			}
+		})
+	}
+}
+
+func TestPushCoversFocusAcquiredDuringBlur(t *testing.T) {
+	for _, action := range []string{"focus", "push"} {
+		t.Run(action, func(t *testing.T) {
+			var events []string
+			other := &focusWatch{Input: NewInput(), events: &events, name: "other"}
+			outer := &focusWatch{Input: NewInput(), events: &events, name: "outer"}
+			var app *App
+			first := &popupFocusHook{NewInput(), func() {
+				if action == "focus" {
+					app.Focus(other)
+				} else {
+					app.Push(other, LayerOptions{})
+				}
+			}}
+			var root Widget = first
+			if action == "focus" {
+				root = VBox(Fit(first), Fit(other))
+			}
+			app = New(root)
+			NewHeadless(app, 40, 8)
+			app.Push(outer, LayerOptions{})
+			app.Pop()
+			if app.Focused() != other || strings.Join(events, " ") != "other:true other:false outer:true outer:false other:true" {
+				t.Fatal(events)
+			}
+		})
+	}
+}
+
+func TestPushDefersFurtherFocusRedirectsUntilPop(t *testing.T) {
+	var app *App
+	first, second := &popupFocusHook{Input: NewInput()}, &popupFocusHook{Input: NewInput()}
+	blurs := 0
+	first.onBlur = func() {
+		blurs++
+		if blurs == 1 {
+			app.Focus(second)
+		}
+	}
+	second.onBlur = func() {
+		blurs++
+		app.Focus(first)
+	}
+	app = New(VBox(Fit(first), Fit(second)))
+	NewHeadless(app, 40, 8)
+	app.Push(NewInput(), LayerOptions{})
+	app.Pop()
+	if blurs != 2 || app.Focused() != first {
+		t.Fatal(blurs, app.Focused())
+	}
+}
+
+type numberFocusHook struct{ *NumberInput }
+
+func (n *numberFocusHook) FocusChanged(on bool) {
+	if !on {
+		n.SetPresets()
+	}
+}
+
+func TestPresetInvalidatedDuringPush(t *testing.T) {
+	text := NewInput().SetReadOnly(true).SetPresets("Atlas")
+	for _, field := range []interface {
+		Focusable
+		ReadOnly() bool
+	}{
+		&popupFocusHook{text, func() { text.SetSecret(true) }},
+		&numberFocusHook{NewNumberInput(1).SetReadOnly(true).SetPresets(2)},
+	} {
+		app := New(field)
+		h := NewHeadless(app, 40, 8)
+		h.Press("f2")
+		if app.Layers() != 0 || !field.ReadOnly() || app.Focused() != field || app.top().announced != field {
+			t.Errorf("%T retained a canceled menu or edit", field)
+		}
+	}
+}
+
+func TestTextPresetChangesDuringValidation(t *testing.T) {
+	for _, change := range []string{"limit", "secret", "presets", "focus"} {
+		t.Run(change, func(t *testing.T) {
+			in := NewInput().SetReadOnly(true).SetPresets("Atlas")
+			other := NewInput()
+			app := New(VBox(Fit(in), Fit(other)))
+			h := NewHeadless(app, 40, 8)
+			h.Press("f2")
+			in.Validate = func(v string) error {
+				if v == "Atlas" {
+					switch change {
+					case "limit":
+						in.SetLimit(3)
+					case "secret":
+						in.SetSecret(true)
+					case "presets":
+						in.SetPresets("Orion")
+					case "focus":
+						app.Focus(other)
+					}
+				}
+				return nil
+			}
+			h.Press("enter")
+			if in.Value() != "" || !in.ReadOnly() || app.Layers() != 0 {
+				t.Fatal("applied stale preset", in.Value())
+			}
+		})
+	}
+}
+
+func TestFocusRepairOpensPopup(t *testing.T) {
+	for _, action := range []string{"focus", "key", "paste"} {
+		t.Run(action, func(t *testing.T) {
+			field, next, popup := NewInput().SetReadOnly(true), NewInput(), NewInput()
+			app := New(VBox(Fit(field), Fit(next)))
+			h := NewHeadless(app, 50, 8)
+			field.Validate = func(v string) error {
+				if v != "" {
+					return errors.New("invalid draft")
+				}
+				return nil
+			}
+			h.Press("enter")
+			h.Type("draft")
+			field.OnChange = func(string) { app.Push(popup, LayerOptions{}) }
+			field.SetDisabled(true)
+			switch action {
+			case "focus":
+				if app.Focused() != popup {
+					t.Fatal("returned the covered layer's focus")
+				}
+			case "key":
+				h.Type("x")
+			case "paste":
+				h.Paste("x")
+			}
+			if app.Focused() != popup || next.Value() != "" || action != "focus" && popup.Value() != "x" {
+				t.Fatal("misdirected input", next.Value(), popup.Value())
+			}
+		})
+	}
+}
+
+func TestMouseFocusCallbackChangesTarget(t *testing.T) {
+	for _, change := range []string{"popup", "page", "root", "none"} {
+		t.Run(change, func(t *testing.T) {
+			field := NewInput().SetReadOnly(true)
+			field.Validate = func(v string) error {
+				if v != "" {
+					return errors.New("invalid draft")
+				}
+				return nil
+			}
+			pressed := 0
+			button := NewButton("Go", func() { pressed++ })
+			pages := NewPages()
+			pages.Add("form", VBox(Fit(field), Fit(button)))
+			pages.Add("other", NewInput())
+			app := New(pages, WithMouse())
+			h := NewHeadless(app, 50, 8)
+			h.Press("enter")
+			h.Type("draft")
+			field.OnChange = func(string) {
+				switch change {
+				case "popup":
+					app.Push(NewInput(), LayerOptions{})
+				case "page":
+					pages.Show("other")
+				case "root":
+					app.SetRoot(NewInput())
+				}
+			}
+			h.Click(1, 1)
+			want := 0
+			if change == "none" {
+				want = 1
+			}
+			if !field.ReadOnly() || pressed != want {
+				t.Fatal("unexpected action count", pressed, h.Screen())
+			}
+		})
+	}
+}
+
+func TestFocusRepairRechecksPageAndEligibility(t *testing.T) {
+	for _, change := range []string{"page", "disable", "empty"} {
+		t.Run(change, func(t *testing.T) {
+			first, stale, target := NewInput().SetReadOnly(true), NewInput(), NewInput()
+			first.Validate = func(v string) error {
+				if v != "" {
+					return errors.New("invalid draft")
+				}
+				return nil
+			}
+			pages := NewPages()
+			pages.Add("old", VBox(Fit(first), Fit(stale), Fit(target)))
+			pages.Add("new", NewInput())
+			pages.Add("empty", NewLabel("Empty", ""))
+			app := New(pages)
+			h := NewHeadless(app, 50, 8)
+			h.Press("enter")
+			h.Type("draft")
+			first.OnChange = func(string) {
+				switch change {
+				case "page":
+					pages.Show("new")
+					target = pages.Page("new").(*Input)
+				case "disable":
+					stale.SetDisabled(true)
+				case "empty":
+					pages.Show("empty")
+				}
+			}
+			first.SetDisabled(true)
+			h.Paste("ok")
+			if stale.Value() != "" {
+				t.Fatal("paste reached old field", stale.Value())
+			}
+			if change == "empty" {
+				if app.Focused() != nil {
+					t.Fatal("retained detached focus")
+				}
+			} else if target.Value() != "ok" || app.Focused() != target {
+				t.Fatal("paste missed active field", target.Value(), h.Screen())
+			}
+		})
+	}
+}
+
+type sliceFocusField struct {
+	*Input
+	data  []byte
+	calls *int
+}
+
+func (f sliceFocusField) CanFocus() bool {
+	(*f.calls)++
+	// Stop a broken repair loop deterministically instead of hanging the suite.
+	return *f.calls < 1000
+}
+
+type changingFocusTree struct{ calls int }
+
+func (*changingFocusTree) Draw(Canvas) {}
+func (c *changingFocusTree) Children() []Widget {
+	return []Widget{sliceFocusField{NewInput(), []byte{1}, &c.calls}}
+}
+
+func TestFocusRepairUnstableTree(t *testing.T) {
+	root := &changingFocusTree{}
+	app := New(root)
+	if app.Focused() != nil || root.calls >= 1000 {
+		t.Fatal("repair kept assigning new targets", root.calls)
+	}
+	stable := NewInput()
+	app.SetRoot(stable)
+	if app.Focused() != stable {
+		t.Fatal("repair did not recover")
+	}
+}
+
+func TestFocusRepairNonComparableWidget(t *testing.T) {
+	calls := 0
+	field := sliceFocusField{NewInput(), []byte{1}, &calls}
+	app := New(VBox(Fit(field), Fit(NewInput())))
+	h := NewHeadless(app, 40, 6)
+	h.Type("x")
+	h.Paste("y")
+	if calls >= 1000 || field.Value() != "xy" {
+		t.Fatal("focus did not settle", calls, field.Value())
 	}
 }

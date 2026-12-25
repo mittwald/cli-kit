@@ -23,7 +23,10 @@ type DateTimeInput struct {
 	mode         DateTimeMode
 	format       DateFormat
 	ref, value   time.Time
-	part         string // Selected Go layout token, independent of display order.
+	timeline     *Timeline // Timeline clocks retain their date and offset.
+	punchIndex   int
+	punchDraft   *dateEditSession // Undo for a permanently editable punch.
+	part         string           // Selected Go layout token, independent of display order.
 	preferred    int
 	edit         *editor
 	preview      time.Time
@@ -145,13 +148,35 @@ func (d *DateTimeInput) SetValue(t time.Time) {
 	if d.mode == DateTime {
 		t = t.In(d.ref.Location())
 	}
-	d.value = normalizeTime(t, d.mode)
+	d.value = d.normalize(t)
+	d.punchDraft = nil
 	d.edit, d.first, d.preferred = nil, 0, t.Day()
 	d.part = dayPart
 	if d.mode == TimeOnly {
 		d.part = minutePart
 	}
 	d.refreshEnd()
+}
+
+func (d *DateTimeInput) reference() time.Time {
+	if d.timeline != nil {
+		return d.timeline.clock()
+	}
+	return d.ref
+}
+
+func (d *DateTimeInput) normalize(t time.Time) time.Time {
+	if d.timeline != nil {
+		return t
+	}
+	return normalizeTime(t, d.mode)
+}
+
+func (d *DateTimeInput) parse(text string, ref, base time.Time, rangeEnd bool) (time.Time, error) {
+	if d.timeline != nil {
+		return parseTimelineClock(text, ref, base)
+	}
+	return d.format.parseDateTime(text, d.mode, ref, base, rangeEnd)
 }
 
 func (d *DateTimeInput) parsed() (time.Time, error) {
@@ -191,7 +216,7 @@ func (d *DateTimeInput) Err() error {
 // Forms ask for validation several times per frame. Parse only when
 // the text or the reference for a relative end changes.
 func (d *DateTimeInput) refreshPreview(text string) {
-	ref, base := d.ref, d.value
+	ref, base := d.reference(), d.value
 	rangeEnd := d.span != nil && d == d.span.end
 	if rangeEnd {
 		var err error
@@ -201,7 +226,7 @@ func (d *DateTimeInput) refreshPreview(text string) {
 			return
 		}
 	}
-	d.preview, d.parseErr = d.format.parseDateTime(text, d.mode, ref, base, rangeEnd)
+	d.preview, d.parseErr = d.parse(text, ref, base, rangeEnd)
 }
 
 func (d *DateTimeInput) refreshEnd() {
@@ -211,10 +236,19 @@ func (d *DateTimeInput) refreshEnd() {
 }
 
 func (d *DateTimeInput) changed() {
+	d.refreshEdit(true)
+}
+
+// A clock update can make a pasted range parseable in the background.
+// Only an interactive edit should transfer focus to its second half.
+func (d *DateTimeInput) refreshEdit(interactive bool) {
 	if d.edit != nil {
 		text := d.edit.String()
-		if d.span != nil && d == d.span.start && d.span.split(text) {
+		if d.span != nil && d == d.span.start && d.span.split(text, interactive) {
 			return
+		}
+		if d.timeline != nil && d.session == nil && d.punchDraft == nil {
+			d.punchDraft = &dateEditSession{punches: d.timeline.snapshotPunches()}
 		}
 		d.refreshPreview(text)
 	}
@@ -229,7 +263,7 @@ func (d *DateTimeInput) canRevert() bool {
 }
 
 func (d *DateTimeInput) revert() {
-	if d.session != nil {
+	if d.session != nil || d.timeline != nil {
 		d.cancelEdit()
 		return
 	}
@@ -265,48 +299,66 @@ func (d *DateTimeInput) submit() {
 	}
 }
 
+func (d *DateTimeInput) dropdownField() Focusable { return d }
+
 // Open drops a calendar below the field. Escape leaves even a partial
 // edit untouched. Choosing a day keeps the clock time.
 func (d *DateTimeInput) Open() {
-	if d.app == nil || d.disabled || d.mode == TimeOnly {
+	if d.app == nil || d.mode == TimeOnly || d.popup != nil {
+		return
+	}
+	app := d.app
+	anchor := app.focusAnchor(d)
+	if anchor == nil || d.popup != nil {
 		return
 	}
 	locked := d.ReadOnly()
 	d.beginEdit()
+	session := d.session
 	t := d.calendarValue()
 	cal := NewCalendar(d.view, d.ref).SetDateFormat(d.format)
 	cal.holidays = d.holidays
 	d.popup = cal
 	cal.SetValue(t)
-	cal.OnSelect = func(time.Time) {
-		d.app.Pop()
-		d.setDay(cal.day, t, cal.day.Day())
-	}
-	cal.keys.Bind("cancel", d.app.Pop, "esc", "f2").InGroup("Calendar")
-	cal.keys.Bind("help", d.app.ShowHelp, "f1", "?").InGroup("Calendar")
-	var anchor Widget = d
+	cal.keys.Bind("cancel", app.Pop, "esc", "f2").InGroup("Calendar")
+	cal.keys.Bind("help", app.ShowHelp, "f1", "?").InGroup("Calendar")
+	var placement Widget = anchor.owner
+	customize := d.OnCalendarOpen
+	cal.OnSelect = func(time.Time) { d.setDay(cal.day, t, cal.day.Day()) }
 	if d.span != nil {
-		anchor = d.span
+		placement = d.span
+		customize = d.span.OnCalendarOpen
 		d.span.configureCalendar(cal, d)
-	} else if d.OnCalendarOpen != nil {
-		d.OnCalendarOpen(cal)
 	}
-	if locked && cal.OnSelect != nil {
-		selectDay := cal.OnSelect
-		cal.OnSelect = func(day time.Time) {
-			locked = false
+	sameEdit := func() bool { return d.app == app && d.session == session && !d.ReadOnly() }
+	selecting := false
+	selectDay := cal.OnSelect
+	cal.OnSelect = func(day time.Time) {
+		if app.top().w != cal || len(app.layers) < 2 {
+			return
+		}
+		selecting = app.layers[len(app.layers)-2] == anchor.layer && anchor.valid() && sameEdit()
+		app.Pop()
+		// Restoring focus runs caller code, which can change pages,
+		// start another edit or put a new popup over this one.
+		if selecting && anchor.active() && sameEdit() && d.popup == nil {
 			selectDay(day)
+		} else if locked && session != nil {
+			session.active = false
 		}
 	}
-	d.app.Push(cal, LayerOptions{Anchor: anchor, OnClose: func() {
-		if locked && d.session != nil {
-			d.session.active = false
+	if customize != nil {
+		customize(cal)
+	}
+	app.push(cal, LayerOptions{Anchor: placement, OnClose: func() {
+		if locked && !selecting && session != nil {
+			session.active = false
 		}
 		d.view, d.popup = cal.View(), nil
 		if d.span != nil {
 			d.span.SetCalendar(d.view)
 		}
-	}})
+	}}, func() bool { return anchor.active() && sameEdit() })
 }
 
 func (d *DateTimeInput) hasArrow() bool {
@@ -408,8 +460,12 @@ func (d *DateTimeInput) adjust(n int) {
 			unit = time.Second
 		}
 		t = t.Add(time.Duration(n) * unit)
+		if d.timeline != nil && !civilDay(t).Equal(civilDay(d.value)) {
+			return
+		}
 		if d.mode == TimeOnly || validYear(t) {
-			d.value, d.edit, d.preferred = normalizeTime(t, d.mode), nil, t.Day()
+			d.punchDraft = nil
+			d.value, d.edit, d.preferred = d.normalize(t), nil, t.Day()
 			d.changed()
 		}
 	}
@@ -451,7 +507,7 @@ func (d *DateTimeInput) HandleKey(k Key) bool {
 			d.first = 0
 			d.changed()
 			return true
-		case "backspace", "ctrl+h":
+		case "backspace", "shift+backspace", "ctrl+backspace", "ctrl+h":
 			d.edit = newEditor(false)
 			d.edit.set(d.value.Format(d.layout(d.value)))
 		default:
@@ -577,9 +633,12 @@ func datePartStyle(th Theme) theme.Style {
 	return theme.Join(th.FieldFocused, mark, theme.Bold)
 }
 
+// Attach connects the DateTimeInput to the application before keyboard input.
+func (d *DateTimeInput) Attach(a *App) { d.app = a }
+
 // Draw draws the selected part or the text being edited and its preview.
 func (d *DateTimeInput) Draw(c Canvas) {
-	d.app, d.width = c.App(), c.Width()
+	d.width = c.Width()
 	th := c.Theme()
 	if d.popup == nil {
 		for i, line := range d.hintLines(d.width, c.Height(), th) {

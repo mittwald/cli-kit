@@ -1,6 +1,7 @@
 package pick
 
 import (
+	"bytes"
 	"strings"
 	"unicode/utf8"
 )
@@ -118,12 +119,15 @@ func decode(buf []byte, more bool) (key, int) {
 // prompt as text.
 //
 // A terminal that sends Alt as "ESC +" puts an ESC in front of the key's own
-// sequence, so Alt-Left arrives as ESC ESC [ D. Every ESC but the last is
-// such a prefix: the key is decoded without it, and Alt-Left moves left.
+// sequence, so Alt-Left arrives as ESC ESC [ D. A paste opener cannot
+// take an Alt modifier. An ESC before it is a separate key.
 func decodeEscape(buf []byte, more bool) (key, int) {
 	prefix := 0
 	for prefix+1 < len(buf) && buf[prefix+1] == 0x1b {
 		prefix++
+	}
+	if prefix > 0 && bytes.HasPrefix(buf[prefix:], []byte(pasteStart)) {
+		return key{kind: keyBack}, 1
 	}
 	k, consumed := decodeSequence(buf[prefix:], more)
 	if consumed == 0 {

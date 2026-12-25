@@ -12,7 +12,7 @@ import (
 // The numeric and duration fields share editing, focus, stepping and
 // presets. Keep arithmetic in the field's own type.
 type stepField[T float64 | time.Duration] interface {
-	Widget
+	Focusable
 	ConfigErr() error
 	parse() (T, error)
 	format(T) string
@@ -25,7 +25,7 @@ type stepInput[T float64 | time.Duration, F stepField[T]] struct {
 	owner                 F
 	presets               []T
 	arrow, width          int
-	popup                 bool
+	popup                 *presetMenu
 	value, min, max, step T
 	stepping              bool // The next adjustment continues the previous one.
 	unit, hint            string
@@ -254,7 +254,7 @@ func (n *stepInput[T, F]) HandleKey(k Key) bool {
 	}
 	if n.edit == nil {
 		switch k.String() {
-		case "backspace", "ctrl+h", "left", "right", "ctrl+a", "ctrl+e", "ctrl+u":
+		case "backspace", "shift+backspace", "ctrl+backspace", "ctrl+h", "left", "right", "ctrl+a", "ctrl+e", "ctrl+u":
 			n.begin(false)
 		case "delete":
 			n.begin(true)
@@ -352,13 +352,15 @@ func (n *stepInput[T, F]) PreferredWidth() int {
 	return w
 }
 
+// Attach connects the stepInput to the application before keyboard input.
+func (n *stepInput[T, F]) Attach(a *App) { n.app = a }
+
 // Draw keeps the unit outside the editable area and drops the step
 // buttons first when space is tight.
 func (n *stepInput[T, F]) Draw(c Canvas) {
-	n.app = c.App()
 	th, focused := c.Theme(), c.Focused(n.owner)
 	style := th.Field
-	if focused || n.popup {
+	if focused || n.popup != nil {
 		style = th.FieldFocused
 	}
 	c.FillRow(0, 0, style)
@@ -395,7 +397,7 @@ func (n *stepInput[T, F]) Draw(c Canvas) {
 	invalid := n.Err() != nil
 	if invalid {
 		style = theme.Join(style, th.Error)
-	} else if !n.popup && n.hint != "" && c.Height() > 1 {
+	} else if n.popup == nil && n.hint != "" && c.Height() > 1 {
 		c.Line(0, 1, TruncateLine(Text(n.hint, th.Muted), c.Width()))
 	}
 	field := c.Sub(n.left, 0, w, 1)
@@ -424,7 +426,10 @@ func (n *stepInput[T, F]) Draw(c Canvas) {
 // outside the bounds or rejected by validation are disabled. Passing
 // no arguments removes the dropdown.
 func (n *stepInput[T, F]) SetPresets(values ...T) F {
-	n.presets = slices.Clone(values)
+	if !slices.Equal(n.presets, values) {
+		n.presets = slices.Clone(values)
+		n.popup.invalidate()
+	}
 	return n.owner
 }
 
@@ -433,26 +438,74 @@ type presetMenu struct {
 	width int
 }
 
+// Discard the labels and actions before closing, even if another popup
+// covers this menu. A pending pick must no longer apply the old value.
+func (m *presetMenu) invalidate() {
+	if m == nil {
+		return
+	}
+	m.items = nil
+	for _, l := range m.app.layers {
+		if l.w == m {
+			m.app.dismiss(l)
+			return
+		}
+	}
+}
+
 func (m *presetMenu) Size(w, h int) (int, int) {
 	return min(w, m.width), min(max(1, h), len(m.items), 8)
 }
 
+func (m *presetMenu) open(anchor *dropdownAnchor, onClose func()) {
+	m.app.push(m, LayerOptions{Anchor: anchor.owner, OnClose: onClose}, func() bool {
+		return anchor.active() && len(m.items) != 0
+	})
+}
+
+func (a *App) newPresetMenu(items []MenuItem, width, selected int) *presetMenu {
+	for _, item := range items {
+		width = max(width, textWidth(item.Label)+2)
+	}
+	m := &presetMenu{menu: a.newMenu(items), width: width}
+	if selected >= 0 {
+		m.cursor = selected
+	}
+	m.keymap.Bind("close", a.Pop, "f2")
+	return m
+}
+
+func (n *stepInput[T, F]) dropdownField() Focusable { return n.owner }
+
 // Open shows the preset dropdown. Moving through it leaves the value
 // untouched until Enter or a click chooses an item.
 func (n *stepInput[T, F]) Open() {
-	if n.app == nil || n.disabled || n.popup || len(n.presets) == 0 {
+	if n.app == nil || n.popup != nil || len(n.presets) == 0 {
 		return
 	}
+	anchor := n.app.focusAnchor(n.owner)
+	if anchor == nil || n.popup != nil || len(n.presets) == 0 {
+		return
+	}
+	presets := n.presets
+	// SetPresets replaces the backing slice. Check its identity since a
+	// disabled NaN entry would compare unequal even to itself.
+	currentMenu := func() bool {
+		return len(n.presets) != 0 && &n.presets[0] == &presets[0] &&
+			n.popup == nil && n.app == anchor.app && anchor.active()
+	}
 	current, err := n.owner.parse()
-	items := make([]MenuItem, len(n.presets))
-	selected, width := -1, n.width
-	for i, v := range n.presets {
+	items := make([]MenuItem, len(presets))
+	selected := -1
+	for i, v := range presets {
 		label := n.owner.exact(v)
 		if n.unit != "" {
 			label += " " + n.unit
 		}
-		width = max(width, textWidth(label)+2)
 		items[i] = MenuItem{Label: label, Disabled: n.validate(v) != nil, Action: func() {
+			if n.validate(v) != nil || !currentMenu() {
+				return
+			}
 			n.unlock()
 			n.change(v)
 		}}
@@ -460,19 +513,18 @@ func (n *stepInput[T, F]) Open() {
 			selected = i
 		}
 	}
-	m := &presetMenu{menu: n.app.newMenu(items), width: width}
-	m.styleLabel = n.styleText
-	if selected >= 0 {
-		m.cursor = selected
+	if !currentMenu() {
+		return
 	}
-	m.keymap.Bind("close", n.app.Pop, "f2")
+	m := n.app.newPresetMenu(items, n.width, selected)
+	m.styleLabel = n.styleText
 	locked := n.ReadOnly()
 	n.unlock()
-	n.popup = true
-	n.app.Push(m, LayerOptions{Anchor: n.owner, OnClose: func() {
-		n.popup = false
+	n.popup = m
+	m.open(anchor, func() {
+		n.popup = nil
 		if locked {
 			n.original = nil
 		}
-	}})
+	})
 }

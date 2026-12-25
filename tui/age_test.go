@@ -93,6 +93,49 @@ func TestAgeInput(t *testing.T) {
 	}
 }
 
+func TestAgeTabCompletion(t *testing.T) {
+	age := tui.NewAgeInput(0).SetStep(time.Hour).SetBounds(0, 72*time.Hour).SetMaxUnits(2)
+	next := tui.NewNumberInput(0)
+	app := tui.New(tui.VBox(tui.Fit(age), tui.Fit(next)))
+	h := tui.NewHeadless(app, 60, 3)
+	age.OnSubmit = func(time.Duration) { t.Fatal("Tab submitted the age") }
+	for _, tc := range []struct {
+		input, want string
+		value       time.Duration
+	}{
+		{"2", "2h", 2 * time.Hour},
+		{"2d4h", "2d 4h", 52 * time.Hour},
+		{"2d4h5m", "2d 4h", 52*time.Hour + 5*time.Minute},
+	} {
+		h.Feed(tc.input + "\t")
+		if app.Focused() != age || age.Editing() || age.Text() != tc.want || age.Value() != tc.value {
+			t.Fatalf("after %q and Tab: %s (%s)", tc.input, h.Screen(), age.Value())
+		}
+	}
+	h.Press("tab")
+	if app.Focused() != next {
+		t.Fatal("second Tab did not advance")
+	}
+	h.Press("shift+tab")
+	for _, invalid := range []string{"2x", "4d"} {
+		h.Feed(invalid + "\t")
+		if app.Focused() != age || !age.Editing() || age.Err() == nil || age.Text() != invalid {
+			t.Fatalf("lost invalid edit %q: %s", invalid, h.Screen())
+		}
+		h.Press("esc")
+	}
+	age.SetReadOnly(true).SetTypeToEdit(true).SetFormat(tui.AgeLong)
+	h.Paste("90m")
+	h.Press("tab")
+	if age.ReadOnly() || age.Text() != "1 hour, 30 minutes" || app.Focused() != age {
+		t.Fatal(h.Screen())
+	}
+	h.Press("esc")
+	if !age.ReadOnly() || age.Value() != 52*time.Hour+5*time.Minute {
+		t.Fatal("Tab lost the original value for undo")
+	}
+}
+
 func TestAgeStepsAndOverflow(t *testing.T) {
 	for _, step := range []time.Duration{time.Second, time.Minute, time.Hour, 24 * time.Hour, 9223372036 * time.Second} {
 		n := tui.NewAgeInput(0).SetStep(step)

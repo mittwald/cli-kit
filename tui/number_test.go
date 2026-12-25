@@ -357,7 +357,11 @@ func TestNumberPresets(t *testing.T) {
 	if !n.ReadOnly() || n.Value() != 100 {
 		t.Fatal(h.Screen())
 	}
+	h.Press("f2")
 	n.SetPresets()
+	if app.Layers() != 0 || !n.ReadOnly() || n.Value() != 100 {
+		t.Fatal("clearing presets left a menu or changed the value")
+	}
 	h.Press("f2")
 	if app.Layers() != 0 || strings.Contains(h.Screen(), "▾") {
 		t.Fatal(h.Screen())

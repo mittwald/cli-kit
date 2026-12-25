@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -21,11 +20,12 @@ func newAgeCommand() *cobra.Command {
 		Use:   "age",
 		Short: "Pick an elapsed duration inline (needs a terminal)",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			var ok bool
 			if opts.Scheme, ok = theme.ParseScheme(scheme); !ok {
 				return fmt.Errorf("invalid --theme %q, choose from %v", scheme, theme.Schemes)
 			}
+			opts.ThemeCycle = &opts.Scheme
 			opts.Format = tui.AgeFormat(style)
 			opts.TypeToEdit = true
 			for _, arg := range []struct {
@@ -48,21 +48,15 @@ func newAgeCommand() *cobra.Command {
 				}
 				opts.Presets = append(opts.Presets, v)
 			}
-			v, err := pick.Age(os.Stdin, os.Stderr, opts)
-			if errors.Is(err, pick.ErrNotATerminal) {
-				fmt.Fprintln(os.Stderr, "demo: age needs a terminal")
-				return nil
-			}
-			if err != nil {
-				return ignoreAbort(err)
-			}
-			fmt.Println(tui.FormatAge(v, opts.Format, 0))
-			return nil
+			return runResultDemo(cmd, &opts.Scheme, func() (string, error) {
+				v, err := pick.Age(os.Stdin, os.Stderr, opts)
+				return tui.FormatAge(v, opts.Format, 0), err
+			})
 		},
 	}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.Prompt, "prompt", "Retention", "inline prompt")
-	flags.StringVar(&scheme, "theme", string(theme.SchemeNexus), "color scheme")
+	demoThemeFlag(cmd, &scheme)
 	flags.StringVar(&value, "value", "2d3h15m", "initial age")
 	flags.StringVar(&minimum, "min", "0s", "minimum age")
 	flags.StringVar(&maximum, "max", "1y", "maximum age")

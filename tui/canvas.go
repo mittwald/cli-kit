@@ -117,11 +117,11 @@ func (b *buffer) diff(prev *buffer, color bool) string {
 				out.WriteString("\x1b[" + strconv.Itoa(y+1) + ";" + strconv.Itoa(x+1) + "H")
 			}
 			if style := attributes(c.style, color); style != current {
-				out.WriteString("\x1b[0")
-				if style != "" {
-					out.WriteString(";" + string(style))
+				if style == "" {
+					out.WriteString(theme.Reset)
+				} else {
+					writeSGR(&out, "0;"+string(style))
 				}
-				out.WriteString("m")
 				current = style
 			}
 			out.WriteString(c.text)
@@ -132,6 +132,37 @@ func (b *buffer) diff(prev *buffer, color bool) string {
 		out.WriteString("\x1b[0m")
 	}
 	return out.String()
+}
+
+// Some terminals discard long SGR sequences. Split layered styles between
+// attributes, keeping each indexed or RGB color together with its arguments.
+func writeSGR(out *strings.Builder, params string) {
+	const limit = 16
+	write := func(s string) {
+		out.WriteString("\x1b[")
+		out.WriteString(s)
+		out.WriteByte('m')
+	}
+	if strings.Count(params, ";") < limit {
+		write(params)
+		return
+	}
+	fields := strings.Split(params, ";")
+	start := 0
+	for i := 0; i < len(fields); {
+		end := i + 1
+		switch fields[i] {
+		case "38", "48", "58":
+			_, skip := extended(fields[end:])
+			end += skip
+		}
+		if end-start > limit {
+			write(strings.Join(fields[start:i], ";"))
+			start = i
+		}
+		i = end
+	}
+	write(strings.Join(fields[start:], ";"))
 }
 
 // attributes is style as written: whole where color is allowed, its 24-bit
@@ -493,7 +524,7 @@ func (c Canvas) Draw(w Widget) {
 }
 
 // Focused reports whether w has the focus.
-func (c Canvas) Focused(w Widget) bool { return same(c.f.focus, w) }
+func (c Canvas) Focused(w Widget) bool { return ownsField(c.f.focus, w) }
 
 // HasFocus reports whether w or a widget inside it has the focus.
 func (c Canvas) HasFocus(w Widget) bool { return contains(c.f.focusPath, w) }

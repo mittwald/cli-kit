@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -22,23 +21,17 @@ func newNumberCommand() *cobra.Command {
 		Use:   "number",
 		Short: "Adjust numbers with bounds, steps and units (needs a terminal)",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			scheme, ok := theme.ParseScheme(name)
 			if !ok {
 				return fmt.Errorf("invalid --theme %q, choose from %v", name, theme.Schemes)
 			}
 			if inline {
-				opts.Scheme = scheme
-				v, err := pick.Number(os.Stdin, os.Stderr, opts)
-				if errors.Is(err, pick.ErrNotATerminal) {
-					fmt.Fprintln(os.Stderr, "demo: number needs a terminal")
-					return nil
-				}
-				if err != nil {
-					return ignoreAbort(err)
-				}
-				fmt.Println(v)
-				return nil
+				opts.ThemeCycle = &scheme
+				return runResultDemo(cmd, &scheme, func() (string, error) {
+					v, err := pick.Number(os.Stdin, os.Stderr, opts)
+					return fmt.Sprint(v), err
+				})
 			}
 			err := newNumberApp(scheme, opts.ReadOnly, opts.Hint).Run()
 			if errors.Is(err, tui.ErrNotATerminal) {
@@ -49,7 +42,7 @@ func newNumberCommand() *cobra.Command {
 		},
 	}
 	flags := cmd.Flags()
-	flags.StringVar(&name, "theme", string(theme.SchemeNexus), "color scheme")
+	demoThemeFlag(cmd, &name)
 	flags.BoolVar(&inline, "inline", false, "prompt for one number in place")
 	flags.Float64Var(&opts.Value, "value", 1, "initial inline value")
 	flags.Float64Var(&opts.Min, "min", 0, "inline minimum")
@@ -126,6 +119,9 @@ func newNumberApp(scheme theme.Scheme, locked bool, hint string) *tui.App {
 		if app.Layers() > 0 {
 			return tui.Text("Enter choose · Esc close", "")
 		}
+		if app.Focused() == age && age.Editing() {
+			return tui.Text("Tab complete · Enter save · Esc undo", "")
+		}
 		if locked {
 			if f, ok := app.Focused().(interface{ ReadOnly() bool }); ok && !f.ReadOnly() {
 				return tui.Text("Enter save · Esc undo", "")
@@ -159,10 +155,7 @@ func newNumberApp(scheme theme.Scheme, locked bool, hint string) *tui.App {
 	app.Keymap().Bind("age units", func() { units = (units + 1) % 4; updateAge() }, "f6")
 	app.Keymap().Bind("age step", func() { step = (step + 1) % len(steps); updateAge() }, "f7")
 	app.Keymap().Bind("toggle read-only", func() { setLocked(!locked) }, "f8")
-	app.Keymap().Bind("theme", func() {
-		scheme = theme.Schemes[(slices.Index(theme.Schemes, scheme)+1)%len(theme.Schemes)]
-		tui.WithScheme(scheme)(app)
-	}, "f4")
+	bindTheme(app, &scheme)
 	app.Keymap().Bind("quit", app.Quit, "esc")
 	return app
 }

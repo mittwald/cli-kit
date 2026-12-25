@@ -87,9 +87,12 @@ type LayerOptions struct {
 
 // layer is the root widget or a widget pushed over it.
 type layer struct {
-	w     Widget
-	opts  LayerOptions
-	focus Focusable
+	w          Widget
+	opts       LayerOptions
+	focus      Focusable
+	announced  Focusable // Last widget sent FocusChanged(true).
+	suspending bool
+	closing    bool
 }
 
 // Option configures an App.
@@ -172,12 +175,13 @@ func WithBusySpinner(animation spinner.Animation) Option {
 // goroutine that runs it. Work that blocks, such as a request, goes through
 // [App.Go]; other goroutines reach the application through [App.Post].
 type App struct {
-	root   *layer
-	layers []*layer
-	keymap *Keymap
-	theme  Theme
-	themed bool
-	mouse  bool
+	root         *layer
+	layers       []*layer
+	layerVersion uint64
+	keymap       *Keymap
+	theme        Theme
+	themed       bool
+	mouse        bool
 	// altScreen draws on the alternate screen rather than the main one.
 	altScreen bool
 	noHelp    bool
@@ -262,13 +266,9 @@ func (a *App) Root() Widget { return a.root.w }
 // focusable widget.
 func (a *App) SetRoot(w Widget) {
 	a.root.w = w
+	a.layerVersion++
+	a.setFocus(a.root, nil)
 	attach(a, w)
-	// The widget that had the focus learns it lost it, then the new tree
-	// gets its first focusable widget.
-	if a.top() == a.root {
-		notifyFocus(a.root.focus, false)
-	}
-	a.root.focus = nil
 	a.ensureFocus(a.root)
 }
 
@@ -391,10 +391,34 @@ func (a *App) top() *layer { return a.layers[len(a.layers)-1] }
 // Push shows w over everything else, until Esc or Pop closes it. Keys go
 // to the layer only.
 func (a *App) Push(w Widget, opts LayerOptions) {
-	notifyFocus(a.top().focus, false)
+	a.push(w, opts, nil)
+}
+
+func (a *App) push(w Widget, opts LayerOptions, ready func() bool) {
 	l := &layer{w: w, opts: opts}
 	attach(a, w)
+	a.top().blur()
+	// A blur callback can move focus or push another popup. Suspend the
+	// actual replacement. Further redirects on that layer only take
+	// effect when uncovered, so two blur handlers cannot bounce focus.
+	for a.top().announced != nil {
+		covered := a.top()
+		covered.suspending = true
+		covered.blur()
+		covered.suspending = false
+	}
+	// A blur callback can invalidate a dropdown before it has a layer
+	// to dismiss. Cancel it without ever handing it the keyboard.
+	if ready != nil && !ready() {
+		if opts.OnClose != nil {
+			opts.OnClose()
+		}
+		a.ensureFocus(a.top())
+		a.top().gain()
+		return
+	}
 	a.layers = append(a.layers, l)
+	a.layerVersion++
 	if opts.Focus != nil {
 		a.setFocus(l, opts.Focus)
 	}
@@ -409,25 +433,47 @@ func notifyFocus(w Focusable, focused bool) {
 	}
 }
 
+// Keep notifications separate from the focus target. A callback can read
+// or redirect focus, or push a popup, before the next field gains focus.
+func (l *layer) blur() {
+	prev := l.announced
+	l.announced = nil
+	notifyFocus(prev, false)
+}
+
+func (l *layer) gain() {
+	if !l.closing && !l.suspending && l.announced == nil && l.focus != nil {
+		l.announced = l.focus
+		notifyFocus(l.focus, true)
+	}
+}
+
 // Pop closes the topmost layer. The root widget is never closed.
 func (a *App) Pop() {
-	if len(a.layers) <= 1 {
+	a.dismiss(a.top())
+}
+
+// Focus and edit callbacks can close this layer again, or push a new
+// one. Remove only the original layer and restore focus only if exposed.
+func (a *App) dismiss(l *layer) {
+	if l == a.root || l.closing {
 		return
 	}
-	l := a.top()
-	notifyFocus(l.focus, false)
-	a.layers = a.layers[:len(a.layers)-1]
-	below := a.top()
-	kept := below.focus
-	if !contains(focusables(below.w), kept) {
-		// The widget was told it lost the focus when the layer was pushed.
-		below.focus = nil
+	l.closing = true
+	a.setFocus(l, nil)
+	// Resolve any lost focus while the layer is still covered. This ends
+	// discarded edits without sending a second blur to the old field.
+	if l == a.top() {
+		a.ensureFocus(a.layers[len(a.layers)-2])
 	}
-	a.ensureFocus(below)
-	// ensureFocus told a new widget it has the focus; one that kept it is
-	// told here.
-	if same(kept, below.focus) {
-		notifyFocus(below.focus, true)
+	i := slices.Index(a.layers, l)
+	if i <= 0 {
+		return
+	}
+	a.layers = slices.Delete(a.layers, i, i+1)
+	a.layerVersion++
+	if i == len(a.layers) {
+		a.top().gain()
 	}
 	if l.opts.OnClose != nil {
 		l.opts.OnClose()
@@ -438,8 +484,9 @@ func (a *App) Pop() {
 func (a *App) Close(w Widget) {
 	for i := len(a.layers) - 1; i > 0; i-- {
 		if same(a.layers[i].w, w) {
-			for len(a.layers) > i {
-				a.Pop()
+			// Callbacks may change the stack while closing these layers.
+			for _, l := range slices.Backward(slices.Clone(a.layers[i:])) {
+				a.dismiss(l)
 			}
 			return
 		}
@@ -451,9 +498,25 @@ func (a *App) Layers() int { return len(a.layers) - 1 }
 
 // Focused returns the widget with the focus, nil if none can take it.
 func (a *App) Focused() Focusable {
-	l := a.top()
-	a.ensureFocus(l)
-	return l.focus
+	if l := a.focusedLayer(); l != nil {
+		return l.focus
+	}
+	return nil
+}
+
+// Repairing focus can finish an edit and run callbacks that change the
+// layer stack, visible page or enabled fields. After a repair, traverse
+// the current tree again before dispatching input.
+func (a *App) focusedLayer() *layer {
+	// A container can return a fresh, unidentifiable widget on every
+	// traversal. Drop the unstable target instead of blocking the loop.
+	for range 8 {
+		l, version := a.top(), a.layerVersion
+		if !a.ensureFocus(l) && version == a.layerVersion {
+			return l
+		}
+	}
+	return nil
 }
 
 // Focus gives the focus to w, which must be part of the topmost layer.
@@ -461,39 +524,98 @@ func (a *App) Focus(w Focusable) {
 	a.setFocus(a.top(), w)
 }
 
+// An embedding widget inherits the field's bindings and this method.
+// The wrapper owns focus and its screen region anchors the dropdown.
+func ownsField(owner, field Widget) bool {
+	if same(owner, field) {
+		return true
+	}
+	f, ok := owner.(interface{ dropdownField() Focusable })
+	return ok && same(f.dropdownField(), field)
+}
+
+// A dropdown belongs to the field, its possibly embedded focus owner,
+// and the layer in which it was opened. Callbacks can replace any of them.
+type dropdownAnchor struct {
+	app          *App
+	layer        *layer
+	owner, field Focusable
+}
+
+func (d *dropdownAnchor) valid() bool {
+	return !d.layer.closing && same(d.layer.focus, d.owner) && ownsField(d.owner, d.field) &&
+		d.field.CanFocus() && d.owner.CanFocus() && pathTo(d.layer.w, d.owner) != nil
+}
+
+func (d *dropdownAnchor) active() bool {
+	return d.app.top() == d.layer && d.valid()
+}
+
+func (a *App) focusAnchor(field Focusable) *dropdownAnchor {
+	if !field.CanFocus() {
+		return nil
+	}
+	l := a.top()
+	for _, owner := range focusables(l.w) {
+		if ownsField(owner, field) {
+			anchor := &dropdownAnchor{a, l, owner, field}
+			a.Focus(owner)
+			if anchor.active() {
+				return anchor
+			}
+			break
+		}
+	}
+	return nil
+}
+
 func (a *App) setFocus(l *layer, w Focusable) {
 	if same(l.focus, w) {
 		return
 	}
-	// Only the focus of the topmost layer is felt; a layer below learns it
-	// has the focus once it is the topmost again.
-	active := l == a.top()
-	if active {
-		// Moving within a layer can finish a field edit. Temporarily
-		// covering the field with a popup must leave that edit intact.
-		if prev, ok := l.focus.(interface{ leaveFocus(Focusable) }); ok {
-			prev.leaveFocus(w)
-		}
-		notifyFocus(l.focus, false)
-	}
+	// Publish the incoming focus before any callback can inspect it.
+	previous := l.focus
 	l.focus = w
-	if active {
-		notifyFocus(w, true)
+	// A key can expose a new page and focus a child before the next
+	// frame. Initialize its focus path before dispatching more input.
+	for _, node := range pathTo(l.w, w) {
+		if at, ok := node.(Attached); ok {
+			at.Attach(a)
+		}
+		if parent, ok := node.(interface{ rememberFocus(Focusable) }); ok {
+			parent.rememberFocus(w)
+		}
+	}
+	// Changing a covered layer's focus ends its edit. Covering it alone
+	// keeps the edit alive and only suspends focus notifications.
+	if prev, ok := previous.(interface{ leaveFocus(Focusable) }); ok {
+		prev.leaveFocus(w)
+	}
+	if l == a.top() && same(l.focus, w) {
+		l.blur()
+		if l == a.top() {
+			l.gain()
+		}
 	}
 }
 
 // ensureFocus moves the focus of l to its first focusable widget when the
-// widget that had it went or cannot take it any more.
-func (a *App) ensureFocus(l *layer) {
+// widget that had it went or cannot take it any more. It reports whether
+// a focus transition was needed.
+func (a *App) ensureFocus(l *layer) bool {
+	if l.closing {
+		return false
+	}
 	list := focusables(l.w)
-	if contains(list, l.focus) {
-		return
+	if contains(list, l.focus) || len(list) == 0 && l.focus == nil {
+		return false
 	}
 	if len(list) == 0 {
 		a.setFocus(l, nil)
-		return
+	} else {
+		a.setFocus(l, list[0])
 	}
-	a.setFocus(l, list[0])
+	return true
 }
 
 // FocusNext moves the focus to the next focusable widget of the topmost
@@ -518,8 +640,10 @@ func (a *App) FocusNext(delta int) {
 // focusPath is the widgets from the root of the topmost layer down to the
 // focused one.
 func (a *App) focusPath() []Widget {
-	l := a.top()
-	a.ensureFocus(l)
+	l := a.focusedLayer()
+	if l == nil {
+		return []Widget{a.top().w}
+	}
 	if l.focus == nil {
 		return []Widget{l.w}
 	}
@@ -548,13 +672,14 @@ func (a *App) ActiveBindings() []*Binding {
 	path := a.focusPath()
 	focused := path[len(path)-1]
 	text := takesText(focused)
+	reserved, _ := focused.(interface{ reservesKey(string) bool })
 	seen := map[string]bool{}
 	var out []*Binding
-	add := func(km *Keymap) {
+	add := func(km *Keymap, own bool) {
 		for _, b := range km.Bindings() {
 			var keys []string
 			for _, k := range b.Keys {
-				if !seen[k] && (!text || !printableKey(k)) {
+				if !seen[k] && (!text || !printableKey(k) || own && reserved != nil && reserved.reservesKey(k)) {
 					keys = append(keys, k)
 				}
 			}
@@ -573,17 +698,17 @@ func (a *App) ActiveBindings() []*Binding {
 			out = append(out, b)
 		}
 	}
-	for _, w := range slices.Backward(path) {
+	for i, w := range slices.Backward(path) {
 		if b, ok := w.(Bindings); ok {
-			add(b.Keymap())
+			add(b.Keymap(), i == len(path)-1)
 		}
 	}
 	if len(a.layers) == 1 {
-		add(a.keymap)
+		add(a.keymap, false)
 	} else {
 		for _, b := range a.keymap.Bindings() {
 			if b.Keys[0] == "ctrl+c" {
-				add(&Keymap{bindings: []*Binding{b}})
+				add(&Keymap{bindings: []*Binding{b}}, false)
 			}
 		}
 	}
@@ -620,7 +745,15 @@ func (a *App) HandleKey(k Key) bool {
 		f, ok := focused.(Focusable)
 		return ok && f.CanFocus() && f.HandleKey(k)
 	}
-	if takesText(focused) {
+	// Extended terminals distinguish these editing keys. Let explicit
+	// bindings use the modifiers before falling back to the editor.
+	text := takesText(focused)
+	fallback := text && (name == "shift+enter" || name == "ctrl+backspace")
+	if fallback {
+		if own() {
+			return true
+		}
+	} else if text {
 		if typed() || own() {
 			return true
 		}
@@ -648,12 +781,17 @@ func (a *App) HandleKey(k Key) bool {
 			return true
 		}
 	}
-	if len(a.layers) > 1 && name != "ctrl+c" {
-		return false
+	if len(a.layers) == 1 || name == "ctrl+c" {
+		if bind := a.keymap.Lookup(k); bind != nil {
+			bind.Action()
+			return true
+		}
 	}
-	if bind := a.keymap.Lookup(k); bind != nil {
-		bind.Action()
+	if fallback && typed() {
 		return true
+	}
+	if name == "shift+enter" {
+		return a.HandleKey(Key{Code: KeyEnter})
 	}
 	return false
 }
@@ -680,22 +818,35 @@ func (a *App) handlePaste(text string) {
 // widgets of the topmost layer take the mouse: a click beside a dialog
 // reaches nothing.
 func (a *App) handleMouse(m Mouse) {
-	top := a.top().w
+	layer, version := a.top(), a.layerVersion
 	for _, r := range slices.Backward(a.regions) {
+		if version != a.layerVersion {
+			return
+		}
 		if m.X < r.x || m.Y < r.y || m.X >= r.x+r.w2 || m.Y >= r.y+r.h {
 			continue
 		}
-		if pathTo(top, r.w) == nil {
+		if pathTo(layer.w, r.w) == nil {
+			continue
+		}
+		rel := m
+		rel.X, rel.Y = m.X-r.x, m.Y-r.y
+		// A focusable container may only own part of its rectangle.
+		// Check before moving focus, even if a child declined the click.
+		if hit, ok := r.w.(interface{ mouseHit(x, y int) bool }); ok && !hit.mouseHit(rel.X, rel.Y) {
 			continue
 		}
 		if m.Action == MousePress && m.Button == MouseLeft {
 			if f, ok := r.w.(Focusable); ok && f.CanFocus() {
-				a.setFocus(a.top(), f)
+				a.setFocus(layer, f)
+				// Leaving the previous field can open a popup or switch
+				// pages. Do not deliver this click to a covered or removed target.
+				if version != a.layerVersion || pathTo(layer.w, f) == nil || !f.CanFocus() {
+					return
+				}
 			}
 		}
 		if c, ok := r.w.(Clicker); ok {
-			rel := m
-			rel.X, rel.Y = m.X-r.x, m.Y-r.y
 			if c.HandleMouse(rel) {
 				return
 			}
@@ -826,15 +977,17 @@ func layerRect(l *layer, w, h int, regions []region) (x, y, lw, lh int) {
 
 // render draws a frame of the whole application.
 func (a *App) render(w, h int) (*buffer, *frame) {
-	buf, f := a.renderOnce(w, h)
-	if f.settle() {
-		// A title was drawn before what sets its guide: once more, now
-		// that the guide is known.
+	// Allow each popup to disappear during layout and one extra pass
+	// for guides. A widget that keeps changing layers must not stall input.
+	for retries := len(a.layers); ; retries-- {
+		version := a.layerVersion
+		buf, f := a.renderOnce(w, h)
+		moved := f.settle()
+		if retries == 0 || version == a.layerVersion && !moved {
+			return buf, f
+		}
 		a.spare = buf
-		buf, f = a.renderOnce(w, h)
-		f.settle()
 	}
-	return buf, f
 }
 
 // clearRegions is regions emptied for a new frame, its widgets let go of
@@ -846,6 +999,7 @@ func clearRegions(regions []region) []region {
 
 // renderOnce draws a frame, its titles aligned to the guides of the last.
 func (a *App) renderOnce(w, h int) (*buffer, *frame) {
+	version := a.layerVersion
 	buf := a.spare.reuse(w, h)
 	a.spare = nil
 	if a.readable == nil || len(a.readable) > 4096 {
@@ -858,6 +1012,11 @@ func (a *App) renderOnce(w, h int) (*buffer, *frame) {
 	f.app = a
 	app := Canvas{f: f, w: w, h: h}
 	for i, l := range a.layers {
+		// Drawing a field can invalidate its menu and shift or clear
+		// the remaining slots. Rebuild the focus path and regions afresh.
+		if version != a.layerVersion {
+			break
+		}
 		// A widget shown now, such as on a page just switched to, has
 		// its application before it is sized.
 		attach(a, l.w)

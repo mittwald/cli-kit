@@ -71,15 +71,37 @@ func (f DateFormat) ParseDateTime(text string, mode DateTimeMode, ref time.Time)
 	return f.parseDateTime(text, mode, ref, ref, false)
 }
 
+func dateText(text string) string {
+	s := strings.ToLower(strings.Join(strings.Fields(text), " "))
+	if after, ok := strings.CutPrefix(s, "in "); ok {
+		return "+" + after
+	}
+	return s
+}
+
+// Relative clocks measure elapsed time from the supplied reference.
+func clockDelta(s string) (time.Duration, bool) {
+	if s == "now" || s == "jetzt" {
+		return 0, true
+	}
+	m := clockOffset.FindStringSubmatch(s)
+	if m == nil {
+		return 0, false
+	}
+	n, _ := strconv.Atoi(m[1])
+	unit := time.Minute
+	if m[2][0] != 'm' {
+		unit = time.Hour
+	}
+	return time.Duration(n) * unit, true
+}
+
 // base supplies the untouched part when replacing only the date or time
 // of an existing value. Relative expressions always count from ref.
 func (f DateFormat) parseDateTime(text string, mode DateTimeMode, ref, base time.Time, rangeEnd bool) (time.Time, error) {
-	s := strings.ToLower(strings.Join(strings.Fields(text), " "))
+	s := dateText(text)
 	if s == "" {
 		return time.Time{}, errors.New("enter a value")
-	}
-	if after, ok := strings.CutPrefix(s, "in "); ok {
-		s = "+" + after
 	}
 	if mode == DateTime && len(s) >= len("2006-01-02T15:04:05Z") && s[10] == 't' {
 		if stamp, err := time.Parse(time.RFC3339, strings.ToUpper(s)); err == nil {
@@ -91,17 +113,9 @@ func (f DateFormat) parseDateTime(text string, mode DateTimeMode, ref, base time
 	}
 	ref = ref.Truncate(time.Second)
 	if mode != DateOnly {
-		if s == "now" || s == "jetzt" {
-			return normalizeTime(ref, mode), nil
-		}
-		if m := clockOffset.FindStringSubmatch(s); m != nil {
-			n, _ := strconv.Atoi(m[1])
-			unit := time.Minute
-			if m[2][0] != 'm' {
-				unit = time.Hour
-			}
+		if delta, ok := clockDelta(s); ok {
 			start := normalizeTime(ref, mode)
-			t := start.Add(time.Duration(n) * unit)
+			t := start.Add(delta)
 			if mode == TimeOnly && rangeEnd && !civilDay(t).Equal(civilDay(start)) {
 				return time.Time{}, errors.New("time range crosses midnight, use a date and time range")
 			}
