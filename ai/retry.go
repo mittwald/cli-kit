@@ -58,19 +58,15 @@ func Retryable(status int) bool {
 func (r *Retrier) Backoff(attempt int, resp *http.Response) time.Duration {
 	if resp != nil {
 		now := r.timeNow()
-		limit := r.MaxRetryAfter
 		var d time.Duration
 		var ok bool
-		if resp.StatusCode == http.StatusTooManyRequests && limit > 0 {
+		if resp.StatusCode == http.StatusTooManyRequests && r.MaxRetryAfter > 0 {
 			d, ok = retryafter.Header(resp.Header, now)
 		} else {
 			d, ok = retryafter.Parse(resp.Header.Get("Retry-After"), now)
 		}
 		if ok {
-			if limit <= 0 {
-				limit = r.MaxBackoff
-			}
-			return min(max(d, r.InitialBackoff), limit)
+			return r.boundHeaderDelay(d)
 		}
 	}
 	backoff := r.InitialBackoff
@@ -90,12 +86,22 @@ func (r *Retrier) Backoff(attempt int, resp *http.Response) time.Duration {
 	return time.Duration(float64(backoff) * (0.8 + 0.4*random()))
 }
 
-// RateLimitBackoff returns the wait before retrying a call rate limited for
-// the attempt-th time in a row (0-based): until the soonest reset time the
-// provider's message names ("Try again at 2026-05-18 18:18:30 UTC", "Please
-// try again in 20s") when it is within MaxRetryAfter, else as Backoff.
+func (r *Retrier) boundHeaderDelay(d time.Duration) time.Duration {
+	limit := r.MaxRetryAfter
+	if limit <= 0 {
+		limit = r.MaxBackoff
+	}
+	return min(max(d, r.InitialBackoff), limit)
+}
+
+// RateLimitBackoff honors an explicit Retry-After before considering reset
+// hints in the message. Without either hint it falls back to Backoff.
 func (r *Retrier) RateLimitBackoff(attempt int, e *Error) time.Duration {
-	if d, ok := resetIn(e.Message, r.timeNow(), r.MaxRetryAfter); ok {
+	now := r.timeNow()
+	if d, ok := retryafter.Parse(e.header.Get("Retry-After"), now); ok {
+		return r.boundHeaderDelay(d)
+	}
+	if d, ok := resetIn(e.Message, now, r.MaxRetryAfter); ok {
 		return max(d, r.InitialBackoff)
 	}
 	return r.Backoff(attempt, e.Response())
