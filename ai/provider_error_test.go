@@ -75,3 +75,29 @@ func TestBareJSONErrorOnSuccessfulStream(t *testing.T) {
 		})
 	}
 }
+
+func TestMixedIndentationStream(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: "+delta("first", "")+"\n\n  data: "+delta(" middle", "")+"\n\ndata: "+delta(" last", "")+"\n\n\tdata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	c := NewOpenAI(Config{BaseURL: srv.URL, Retrier: fastRetrier()})
+	resp, err := c.Complete(t.Context(), &Request{Model: "m", Messages: []Message{User("hello")}})
+	if err != nil || resp.Text != "first middle last" {
+		t.Fatalf("resp=%+v err=%v", resp, err)
+	}
+}
+
+func TestStreamArrayErrorMessage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		sse(w, `{"error":{"message":["private", "invalid parameter"],"input":"secret"}}`)
+	}))
+	defer srv.Close()
+	c := NewOpenAI(Config{BaseURL: srv.URL, Retrier: fastRetrier()})
+	_, err := c.Complete(t.Context(), &Request{Model: "m", Messages: []Message{User("hello")}})
+	e, ok := errors.AsType[*Error](err)
+	if !ok || e.Message != "private, invalid parameter" || strings.Contains(err.Error(), "private") {
+		t.Fatalf("got %v, want a redacted provider error", err)
+	}
+}

@@ -39,6 +39,15 @@ func NewScanner(r io.Reader) *Scanner {
 	return s
 }
 
+// Data returns the current SSE payload. Some gateways indent data lines.
+func (s *Scanner) Data() (string, bool) {
+	data, ok := bytes.CutPrefix(bytes.TrimLeft(s.Bytes(), " \t"), []byte("data:"))
+	if !ok {
+		return "", false
+	}
+	return string(bytes.TrimSpace(data)), true
+}
+
 // Decode parses the current event. ScanLines returns an unfinished line
 // before Scanner.Err surfaces the transport failure that cut it short.
 func (s *Scanner) Decode(data string, v any) error {
