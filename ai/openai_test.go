@@ -49,6 +49,12 @@ func TestHTTPErrorDetails(t *testing.T) {
 		{`{"message":"invalid value","detail":[{"loc":["body","reasoning_effort"],"input":"private"}]}`, "reasoning_effort: invalid value"},
 		{`{"error":{"code":"context_length_exceeded","message":"too many tokens","input":"private"}}`, "context_length_exceeded: too many tokens"},
 		{`{"error":{"code":"context_length_exceeded"}}`, "context_length_exceeded"},
+		{`{"code":"context_length_exceeded","error":"bad request","input":"private"}`, "context_length_exceeded: bad request"},
+		{`{"error":{"param":"reasoning_effort","message":"unsupported","input":"private"}}`, "reasoning_effort: unsupported"},
+		{`{"error":{"param":"reasoning_effort"},"message":"Bad request"}`, "reasoning_effort: Bad request"},
+		{`{"code":"CONTEXT_LENGTH_EXCEEDED","message":"context_length_exceeded: too long"}`, "context_length_exceeded: too long"},
+		{`{"code":"private","error":{"param":"private","message":"invalid"}}`, "invalid"},
+		{`{"code":400,"error":{"param":["private"],"message":"invalid"}}`, "invalid"},
 		{`{"error":{"code":"private"},"detail":[{"loc":["body","private"],"input":"reasoning_effort"}]}`, ""},
 		{`{"detail":[{"loc":["body","messages",0,"reasoning_effort"]}]}`, ""},
 		{"  ", ""},
@@ -287,6 +293,7 @@ func TestDropsReasoningEffortWhenRejected(t *testing.T) {
 		body   string
 	}{
 		{http.StatusBadRequest, `{"error":{"message":"Unrecognized request argument: reasoning_effort"}}`},
+		{http.StatusBadRequest, `{"error":{"message":"unsupported","param":"reasoning_effort","input":"private"}}`},
 		{http.StatusUnprocessableEntity, `{"detail":[{"loc":["body","reasoning_effort"],"msg":"invalid value","input":"private"}]}`},
 	} {
 		t.Run(http.StatusText(rejection.status), func(t *testing.T) {
