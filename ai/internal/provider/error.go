@@ -17,6 +17,7 @@ type ErrorFields struct {
 	Type        any `json:"type"`
 	Param       any `json:"param"`
 	Message     any `json:"message"`
+	Msg         any `json:"msg"`
 	Detail      any `json:"detail"`
 	Description any `json:"error_description"`
 }
@@ -92,6 +93,11 @@ func (e ErrorFields) message() string {
 			return message
 		}
 	}
+	// Some gateways use msg for the diagnostic and error for a generic
+	// label. Only accept text here, never a nested copy of the input.
+	if msg, ok := e.Msg.(string); ok && strings.TrimSpace(msg) != "" {
+		return trimMessage(msg)
+	}
 	if !isObject {
 		return providerMessage(e.Error)
 	}
@@ -149,15 +155,10 @@ func providerMessage(value any) string {
 		return trimMessage(v)
 	case map[string]any:
 		fields := ErrorFields{
-			Error: v["error"], Message: v["message"],
+			Error: v["error"], Message: v["message"], Msg: v["msg"],
 			Detail: v["detail"], Description: v["error_description"],
 		}
-		if message := fields.Diagnostic(); message != "" {
-			return message
-		}
-		// Validation entries use "msg" alongside potentially private input.
-		msg, _ := v["msg"].(string)
-		return trimMessage(msg)
+		return fields.Diagnostic()
 	case []any:
 		var messages []string
 		for _, item := range v {
