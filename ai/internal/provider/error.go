@@ -103,16 +103,12 @@ func (e ErrorFields) message() string {
 	if explicit, _ := nested["message"].(string); strings.TrimSpace(explicit) == "" {
 		message = withDetail(providerMessage(e.Message), message)
 	}
-	if message != "" {
-		if _, ok := e.Detail.([]any); ok {
-			return withDetail(message, providerMessage(e.Detail))
-		}
+	// A string detail can carry the same retry hint as a validation list.
+	if message = withDetail(message, providerMessage(e.Detail)); message != "" {
 		return message
 	}
-	for _, field := range []any{e.Detail, e.Description} {
-		if message := providerMessage(field); message != "" {
-			return message
-		}
+	if description := providerMessage(e.Description); description != "" {
+		return description
 	}
 	// Some gateways use msg for the diagnostic and error for a generic
 	// label. Only accept text here, never a nested copy of the input.

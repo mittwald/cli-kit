@@ -47,6 +47,28 @@ func TestRateLimitBackoffReadsTheReset(t *testing.T) {
 	}
 }
 
+func TestRateLimitBackoffPrefersRetryAfterToMessage(t *testing.T) {
+	now := time.Date(2026, 5, 18, 18, 18, 0, 0, time.UTC)
+	r := DefaultRetrier()
+	r.Now = func() time.Time { return now }
+	for _, tc := range []struct {
+		header, message string
+		want            time.Duration
+	}{
+		{"120", "Try again in 1s", 2 * time.Minute},
+		{now.Add(time.Minute).Format(http.TimeFormat), "Try again in 1s", time.Minute},
+		{"600", "Try again in 1s", r.MaxRetryAfter},
+		{"0", "Try again in 20s", r.InitialBackoff},
+		{"invalid", "Try again in 20s", 20 * time.Second},
+	} {
+		e := &Error{Status: http.StatusTooManyRequests, Message: tc.message}
+		e.SetResponse(&http.Response{Header: http.Header{"Retry-After": {tc.header}}})
+		if got := r.RateLimitBackoff(0, e); got != tc.want {
+			t.Errorf("Retry-After %q and %q: wait %s, want %s", tc.header, tc.message, got, tc.want)
+		}
+	}
+}
+
 func TestKeepWaitingIsBoundedByCountAndTime(t *testing.T) {
 	r := DefaultRetrier()
 	if !r.KeepWaiting(3, 9*time.Minute, time.Minute) || r.KeepWaiting(20, 0, time.Second) || r.KeepWaiting(1, 9*time.Minute, 61*time.Second) {
