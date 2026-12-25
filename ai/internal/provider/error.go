@@ -24,6 +24,11 @@ type ErrorFields struct {
 
 // Diagnostic returns the most specific recognized error message.
 func (e ErrorFields) Diagnostic() string {
+	// Gateways can send a single validation entry instead of an array.
+	// Use the same message and retry rules for both shapes.
+	if entry, ok := e.Detail.(map[string]any); ok {
+		e.Detail = []any{entry}
+	}
 	msg := e.message()
 	// Keep recognized retry hints ahead of potentially long messages.
 	// Never copy arbitrary location segments or error codes into diagnostics.
@@ -65,7 +70,7 @@ func (e ErrorFields) retryHint() string {
 		if len(loc) == 2 && loc[0] == "body" {
 			loc = loc[1:]
 		}
-		if len(loc) == 1 && loc[0] == "reasoning_effort" {
+		if matchesHint(field["param"], "reasoning_effort") || (len(loc) == 1 && loc[0] == "reasoning_effort") {
 			effort = true
 		}
 	}
