@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -124,6 +125,8 @@ func (e ErrorFields) message() string {
 	return ""
 }
 
+var bracketedErrorLabel = regexp.MustCompile(`^\[[A-Za-z][A-Za-z0-9_.-]*\]\s+`)
+
 // ReadErrorMessage reads at most one bounded error response. A JSON prefix
 // can include private input before the actual diagnostic, so never use it
 // as a plain-text fallback.
@@ -134,6 +137,13 @@ func ReadErrorMessage(r io.Reader) string {
 		return ""
 	}
 	raw = bytes.TrimSpace(bytes.TrimPrefix(bytes.TrimSpace(raw), []byte("\xef\xbb\xbf")))
+	plain := raw
+	// A gateway may prefix text or JSON with a label such as [BadRequest].
+	// Keep the label for plain text, but decode a JSON payload normally.
+	// An actual array such as [true] is never a label.
+	if label := bracketedErrorLabel.Find(raw); label != nil && !json.Valid(label) {
+		raw = bytes.TrimSpace(bytes.TrimPrefix(raw[len(label):], []byte("\xef\xbb\xbf")))
+	}
 	if len(raw) == 0 {
 		return ""
 	}
@@ -151,7 +161,7 @@ func ReadErrorMessage(r io.Reader) string {
 		}
 		return providerMessage(value)
 	default:
-		return string(raw[:min(len(raw), 64<<10)])
+		return string(plain[:min(len(plain), 64<<10)])
 	}
 }
 

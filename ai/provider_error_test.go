@@ -18,6 +18,14 @@ func TestHTTPErrorLargeAndIncompleteJSON(t *testing.T) {
 	for _, tt := range []struct{ name, body, want string }{
 		{"large", prefix + `","detail":"prompt too long"}`, "prompt too long"},
 		{"incomplete", prefix, ""},
+		{"bracketed text", "[BadRequest] prompt too long", "[BadRequest] prompt too long"},
+		{"bracketed code", "[rate_limit-429] try again in 1s", "[rate_limit-429] try again in 1s"},
+		{"bracketed JSON", `[BadRequest] {"input":"private","message":"prompt too long"}`, "prompt too long"},
+		{"bracketed incomplete JSON", "[BadRequest] " + prefix, ""},
+		{"array", `[{"input":"private","message":"invalid"}]`, "invalid"},
+		{"incomplete array", `[{"input":"private"`, ""},
+		{"array with trailing data", `[true] private`, ""},
+		{"malformed array", `[BadRequest, "private"]`, ""},
 		{"unknown", `{"input":"private"}`, ""},
 		{"over limit", prefix + strings.Repeat("x", 16<<20) + `","detail":"invalid"}`, ""},
 	} {
