@@ -3,6 +3,7 @@ package ai
 import (
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -354,6 +355,25 @@ func TestReasoningLoopDetectorProviderRepeatedChunkErrorIncludesPartialLine(t *t
 	}
 	if got, want := outputLoopError(t, d).LoopStartContent, "completed reasoning\npartial reasoning before provider error"; got != want {
 		t.Fatalf("loop start content = %q, want %q", got, want)
+	}
+}
+
+func TestRepeatedNewlinesInProviderStream(t *testing.T) {
+	for _, body := range []string{
+		`data: {"error":{"message":"The model is repeating the same chunk = \n\n\n"}}`,
+		`{"error":{"message":"The model is repeating the same chunk = \n\n\n"}}`,
+		`data: {"error":{"message":[{"msg":"The model is repeating the same chunk = \n\n\n","input":"private"}]}}`,
+	} {
+		stream := openai.NewStream(io.NopCloser(strings.NewReader(body)))
+		_, err := stream.Recv()
+		_ = stream.Close()
+		d, _, _ := newTestReasoningLoopDetector()
+		if !d.RepeatedChunk(err) {
+			t.Fatalf("missed repeated newlines in %s, got %v", body, err)
+		}
+		if got := outputLoopError(t, d).RepeatedContent; got != "\n\n\n" {
+			t.Fatalf("repeated content = %q, want three newlines", got)
+		}
 	}
 }
 

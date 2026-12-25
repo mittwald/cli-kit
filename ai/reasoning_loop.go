@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/mittwald/cli-kit/ai/internal/provider"
 	"github.com/mittwald/cli-kit/ai/openai"
 )
 
@@ -125,8 +126,6 @@ func stageFor(fraction float64) loopStage {
 	}
 	return loopStages[len(loopStages)-1]
 }
-
-const liteLLMRepeatedChunkMarker = "The model is repeating the same chunk = "
 
 // ReasoningLoopDetectedError is returned when the model's streaming reasoning
 // content repeats itself, indicating it has entered an infinite loop. Lowering
@@ -677,7 +676,7 @@ func repeatedChunkFromError(err error) (string, bool) {
 	if streamErr, ok := errors.AsType[*openai.StreamError](err); ok {
 		message = streamErr.Message
 	}
-	_, after, ok := strings.Cut(message, liteLLMRepeatedChunkMarker)
+	_, after, ok := strings.Cut(message, provider.RepeatedChunkMarker)
 	if !ok {
 		return "", false
 	}
