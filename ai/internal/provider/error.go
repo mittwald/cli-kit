@@ -42,29 +42,35 @@ func matchesHint(value any, hint string) bool {
 	return strings.EqualFold(strings.TrimSpace(s), hint)
 }
 
+func contextLengthExceeded(code, typ any) bool {
+	return matchesHint(code, "context_length_exceeded") || matchesHint(typ, "context_length_exceeded")
+}
+
 func (e ErrorFields) retryHint() string {
 	nested, _ := e.Error.(map[string]any)
 	// Gateways can flatten the error object or use type instead of code.
-	for _, value := range []any{e.Code, e.Type, nested["code"], nested["type"]} {
-		if matchesHint(value, "context_length_exceeded") {
-			return "context_length_exceeded"
-		}
+	if contextLengthExceeded(e.Code, e.Type) || contextLengthExceeded(nested["code"], nested["type"]) {
+		return "context_length_exceeded"
 	}
-	if matchesHint(e.Param, "reasoning_effort") || matchesHint(nested["param"], "reasoning_effort") {
-		return "reasoning_effort"
-	}
-	// A validation failure can identify the rejected request field only
-	// by its location. Ignore deeper paths inside the submitted content.
+	effort := matchesHint(e.Param, "reasoning_effort") || matchesHint(nested["param"], "reasoning_effort")
+	// Check every validation entry for a context limit before falling back
+	// to an effort hint. Ignore echoed input and deeper request paths.
 	details, _ := e.Detail.([]any)
 	for _, item := range details {
 		field, _ := item.(map[string]any)
+		if contextLengthExceeded(field["code"], field["type"]) {
+			return "context_length_exceeded"
+		}
 		loc, _ := field["loc"].([]any)
 		if len(loc) == 2 && loc[0] == "body" {
 			loc = loc[1:]
 		}
 		if len(loc) == 1 && loc[0] == "reasoning_effort" {
-			return "reasoning_effort"
+			effort = true
 		}
+	}
+	if effort {
+		return "reasoning_effort"
 	}
 	return ""
 }
