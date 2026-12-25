@@ -315,15 +315,13 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 	sc := events.NewScanner(hresp.Body)
 	for sc.Scan() {
 		idle.Reset(c.cfg.IdleTimeout)
-		line := sc.Text()
-		data, ok := strings.CutPrefix(line, "data:")
+		data, ok := sc.Data()
 		if !ok {
 			if msg, ok := sc.BareError(); ok {
 				return nil, &Error{Provider: c.Name(), Message: msg, Unsupported: unsupported(msg)}
 			}
 			continue // comments (": keep-alive"), event: lines, blank separators
 		}
-		data = strings.TrimSpace(data)
 		if data == "" || data == ": keep-alive" || data == ": keepalive" {
 			continue
 		}
@@ -336,7 +334,8 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 			return failed(fmt.Errorf("%s: reading stream event: %w", c.cfg.Name, err))
 		}
 		if ev.Error != nil {
-			return nil, &Error{Provider: c.cfg.Name, Message: ev.Error.Message, Unsupported: unsupported(ev.Error.Message)}
+			msg := ev.Error.Diagnostic()
+			return nil, &Error{Provider: c.cfg.Name, Message: msg, Unsupported: unsupported(msg)}
 		}
 		if ev.Model != "" {
 			out.Model = ev.Model
@@ -649,7 +648,11 @@ func (c *Endpoint) Models(ctx context.Context) ([]ModelInfo, error) {
 	return out, nil
 }
 
-type chunkEvent = openai.Event
+type chunkEvent struct {
+	openai.Event
+	Error *provider.ErrorFields `json:"error"`
+}
+
 type usage = openai.Usage
 
 func toUsage(u *usage) Usage {

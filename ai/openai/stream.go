@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"strings"
 
+	"github.com/mittwald/cli-kit/ai/internal/provider"
 	"github.com/mittwald/cli-kit/ai/internal/sse"
 )
 
@@ -108,10 +108,12 @@ type Event struct {
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Usage *Usage `json:"usage"`
-	Error *struct {
-		Message string `json:"message"`
-	} `json:"error"`
+	Usage *Usage      `json:"usage"`
+	Error *eventError `json:"error"`
+}
+
+type eventError = struct {
+	Message string `json:"message"`
 }
 
 // Usage carries provider token counts.
@@ -154,7 +156,7 @@ func (s *Stream) Close() error { return s.body.Close() }
 // Recv reads the next delta or returns io.EOF after the last event.
 func (s *Stream) Recv() (Event, error) {
 	for !s.done && s.sc.Scan() {
-		line, ok := strings.CutPrefix(s.sc.Text(), "data:")
+		data, ok := s.sc.Data()
 		if !ok {
 			if msg, ok := s.sc.BareError(); ok {
 				s.done = true
@@ -162,7 +164,6 @@ func (s *Stream) Recv() (Event, error) {
 			}
 			continue
 		}
-		data := strings.TrimSpace(line)
 		if data == "" || data == ": keep-alive" || data == ": keepalive" {
 			continue
 		}
@@ -170,11 +171,18 @@ func (s *Stream) Recv() (Event, error) {
 			s.done = true
 			break
 		}
-		var ev Event
-		if err := s.sc.Decode(data, &ev); err != nil {
-			return ev, err
+		// Decode flexible provider errors without changing Event's public
+		// string message or how callers unmarshal their own embedded events.
+		var wire struct {
+			Event
+			Error *provider.ErrorFields `json:"error"`
 		}
-		if ev.Error != nil {
+		if err := s.sc.Decode(data, &wire); err != nil {
+			return wire.Event, err
+		}
+		ev := wire.Event
+		if wire.Error != nil {
+			ev.Error = &eventError{Message: wire.Error.Diagnostic()}
 			return ev, &StreamError{Message: ev.Error.Message}
 		}
 		for _, ch := range ev.Choices {

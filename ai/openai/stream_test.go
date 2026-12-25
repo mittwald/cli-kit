@@ -40,8 +40,8 @@ func TestRecv(t *testing.T) {
 	s := NewStream(io.NopCloser(strings.NewReader(`: keepalive
 data:
 data: {"choices":[{"delta":{"content":"hi"}}]}
-data: {"usage":{"completion_tokens":2}}
-data: [DONE]
+   data: {"usage":{"completion_tokens":2}}
+	data: [DONE]
 data: invalid
 `)))
 	defer s.Close()
@@ -65,6 +65,18 @@ func TestStreamErrorRedactsProviderMessage(t *testing.T) {
 	var provider *StreamError
 	if !errors.As(err, &provider) || strings.Contains(err.Error(), "private") || provider.Message != "private prompt" || event.Error.Message != provider.Message {
 		t.Fatal(event, err)
+	}
+}
+
+func TestRecvArrayErrorMessage(t *testing.T) {
+	const peer = "stream error: stream ID 57; INTERNAL_ERROR; received from peer"
+	body := `data: {"error":{"message":["private",{"message":"` + peer + `","input":"secret"}],"input":"secret"}}`
+	s := NewStream(io.NopCloser(strings.NewReader(body)))
+	defer s.Close()
+	event, err := s.Recv()
+	e, ok := errors.AsType[*StreamError](err)
+	if !ok || e.Message != "private, "+peer || strings.Contains(err.Error(), "private") || event.Error == nil || event.Error.Message != e.Message {
+		t.Fatalf("got event=%+v err=%v, want a redacted stream error with the peer diagnostic", event, err)
 	}
 }
 

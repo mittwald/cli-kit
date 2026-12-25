@@ -63,17 +63,30 @@ func (e ErrorFields) retryHint() string {
 }
 
 func (e ErrorFields) message() string {
-	if nested, ok := e.Error.(map[string]any); ok {
-		if message := providerMessage(nested); message != "" {
-			return message
+	nested, isObject := e.Error.(map[string]any)
+	var message string
+	if isObject {
+		message = providerMessage(nested)
+	}
+	if message == "" {
+		message = providerMessage(e.Message)
+	}
+	// A gateway may pair a generic message with specific validation errors.
+	// Retain both so neither can hide a retry diagnostic in the other.
+	if _, ok := e.Detail.([]any); ok && message != "" {
+		if detail := providerMessage(e.Detail); detail != "" && detail != message {
+			return message + ", " + detail
 		}
 	}
-	for _, field := range []any{e.Message, e.Detail, e.Description} {
+	if message != "" {
+		return message
+	}
+	for _, field := range []any{e.Detail, e.Description} {
 		if message := providerMessage(field); message != "" {
 			return message
 		}
 	}
-	if _, ok := e.Error.(map[string]any); !ok {
+	if !isObject {
 		return providerMessage(e.Error)
 	}
 	return ""
@@ -117,10 +130,16 @@ func providerMessage(value any) string {
 	case string:
 		return strings.TrimSpace(v)
 	case map[string]any:
-		return ErrorFields{
+		fields := ErrorFields{
 			Error: v["error"], Message: v["message"],
 			Detail: v["detail"], Description: v["error_description"],
-		}.Diagnostic()
+		}
+		if message := fields.Diagnostic(); message != "" {
+			return message
+		}
+		// Validation entries use "msg" alongside potentially private input.
+		msg, _ := v["msg"].(string)
+		return strings.TrimSpace(msg)
 	case []any:
 		var messages []string
 		for _, item := range v {

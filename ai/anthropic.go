@@ -129,7 +129,7 @@ func (c *Endpoint) claude(ctx context.Context, r *Request, on func(Chunk) error)
 	started := false
 	for sc.Scan() {
 		idle.Reset(c.cfg.IdleTimeout)
-		data, ok := strings.CutPrefix(sc.Text(), "data:")
+		data, ok := sc.Data()
 		if !ok {
 			if msg, ok := sc.BareError(); ok {
 				return nil, &Error{Provider: c.Name(), Message: msg}
