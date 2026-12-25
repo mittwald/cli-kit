@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"unicode"
 )
 
 // ErrorFields limits decoding to diagnostic fields. Responses may also
@@ -128,12 +129,24 @@ func ReadErrorMessage(r io.Reader) string {
 	}
 }
 
+// RepeatedChunkMarker introduces the repeated output in LiteLLM errors.
+const RepeatedChunkMarker = "The model is repeating the same chunk = "
+
+func trimMessage(s string) string {
+	// Without a model-group suffix, trailing newlines may be the entire
+	// repeated chunk. Leave the payload for the loop detector to parse.
+	if strings.Contains(s, RepeatedChunkMarker) {
+		return strings.TrimLeftFunc(s, unicode.IsSpace)
+	}
+	return strings.TrimSpace(s)
+}
+
 // An OpenAI error object carries its own message. A string "error" is
 // often just a label, with the actual retry hint in a sibling field.
 func providerMessage(value any) string {
 	switch v := value.(type) {
 	case string:
-		return strings.TrimSpace(v)
+		return trimMessage(v)
 	case map[string]any:
 		fields := ErrorFields{
 			Error: v["error"], Message: v["message"],
@@ -144,7 +157,7 @@ func providerMessage(value any) string {
 		}
 		// Validation entries use "msg" alongside potentially private input.
 		msg, _ := v["msg"].(string)
-		return strings.TrimSpace(msg)
+		return trimMessage(msg)
 	case []any:
 		var messages []string
 		for _, item := range v {
