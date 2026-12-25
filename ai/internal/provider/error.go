@@ -80,23 +80,32 @@ func (e ErrorFields) retryHint() string {
 	return ""
 }
 
+// Gateways can put a retry diagnostic in either the message or the detail.
+func withDetail(message, detail string) string {
+	if message == "" {
+		return detail
+	}
+	if detail == "" || detail == message {
+		return message
+	}
+	return message + ", " + detail
+}
+
 func (e ErrorFields) message() string {
 	nested, isObject := e.Error.(map[string]any)
 	var message string
 	if isObject {
 		message = providerMessage(nested)
 	}
-	if message == "" {
-		message = providerMessage(e.Message)
-	}
-	// A gateway may pair a generic message with specific validation errors.
-	// Retain both so neither can hide a retry diagnostic in the other.
-	if _, ok := e.Detail.([]any); ok && message != "" {
-		if detail := providerMessage(e.Detail); detail != "" && detail != message {
-			return message + ", " + detail
-		}
+	// An explicit OpenAI error.message takes precedence. A fallback such
+	// as error.detail must not hide a sibling message from the gateway.
+	if explicit, _ := nested["message"].(string); strings.TrimSpace(explicit) == "" {
+		message = withDetail(providerMessage(e.Message), message)
 	}
 	if message != "" {
+		if _, ok := e.Detail.([]any); ok {
+			return withDetail(message, providerMessage(e.Detail))
+		}
 		return message
 	}
 	for _, field := range []any{e.Detail, e.Description} {
