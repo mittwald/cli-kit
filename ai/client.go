@@ -221,7 +221,7 @@ func (b Binding) run(ctx context.Context, req Request, on func(Chunk) error) (*R
 		}
 		var loop *ReasoningLoopDetectedError
 		var le *Error
-		recoverable := (errors.Is(err, errReasoningBudget) || errors.As(err, &loop) || errors.As(err, &le) && le.Status == 400 && mentions(le.Message, "effort"))
+		recoverable := (errors.Is(err, errReasoningBudget) || errors.As(err, &loop) || errors.As(err, &le) && le.parameterRejection() && mentions(le.Message, "effort"))
 		if i == len(attempts)-1 || delivered || ctx.Err() != nil || !recoverable {
 			return out, err
 		}

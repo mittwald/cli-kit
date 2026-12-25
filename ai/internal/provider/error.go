@@ -19,6 +19,42 @@ type ErrorFields struct {
 
 // Diagnostic returns the most specific recognized error message.
 func (e ErrorFields) Diagnostic() string {
+	msg := e.message()
+	// Keep recognized retry hints ahead of potentially long messages.
+	// Never copy arbitrary location segments or error codes into diagnostics.
+	hint := e.retryHint()
+	if hint == "" || strings.HasPrefix(strings.ToLower(msg), hint) {
+		return msg
+	}
+	if msg == "" {
+		return hint
+	}
+	return hint + ": " + msg
+}
+
+func (e ErrorFields) retryHint() string {
+	if nested, ok := e.Error.(map[string]any); ok {
+		if code, ok := nested["code"].(string); ok && strings.EqualFold(code, "context_length_exceeded") {
+			return "context_length_exceeded"
+		}
+	}
+	// A validation failure can identify the rejected request field only
+	// by its location. Ignore deeper paths inside the submitted content.
+	details, _ := e.Detail.([]any)
+	for _, item := range details {
+		field, _ := item.(map[string]any)
+		loc, _ := field["loc"].([]any)
+		if len(loc) == 2 && loc[0] == "body" {
+			loc = loc[1:]
+		}
+		if len(loc) == 1 && loc[0] == "reasoning_effort" {
+			return "reasoning_effort"
+		}
+	}
+	return ""
+}
+
+func (e ErrorFields) message() string {
 	if nested, ok := e.Error.(map[string]any); ok {
 		if message := providerMessage(nested); message != "" {
 			return message

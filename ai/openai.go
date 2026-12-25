@@ -164,7 +164,7 @@ func (c *Endpoint) Stream(ctx context.Context, req *Request, on func(Chunk) erro
 		}
 		if le, ok := errors.AsType[*Error](err); ok {
 			// a server that rejects reasoning_effort gets the request without it
-			if !r.Reasoning.Fallback && !r.Probe && le.Status == http.StatusBadRequest && c.reject(&r, le.Message) {
+			if !r.Reasoning.Fallback && !r.Probe && le.parameterRejection() && c.reject(&r, le.Message) {
 				emit(ctx, Event{Kind: "reasoning_fallback", Tag: req.Tag})
 
 				continue
@@ -282,9 +282,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 		reason  strings.Builder
 		split   thinkSplitter
 		started bool
-		// complete is set by [DONE] or a finish reason; a stream that ends
-		// without either was cut off
-		complete bool
+		done    bool // received the terminal [DONE] marker
 	)
 	emit := func(ch Chunk) error {
 		if ch.Text == "" && ch.Reasoning == "" {
@@ -330,7 +328,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 			continue
 		}
 		if data == "[DONE]" {
-			complete = true
+			done = true
 			break
 		}
 		var ev chunkEvent
@@ -355,7 +353,6 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 			}
 			if ch.FinishReason != "" {
 				out.Finish = ch.FinishReason
-				complete = true
 			}
 			out.ToolCalls = mergeCalls(out.ToolCalls, ch.Delta.ToolCalls)
 			if len(ch.Delta.ToolCalls) > 0 || ch.Delta.Content != "" {
@@ -368,7 +365,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 			}
 		}
 	}
-	if err := sc.Err(); err != nil {
+	if err := sc.Err(); !done && err != nil {
 		if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 			err = cause
 		}
@@ -377,7 +374,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 	if ctx.Err() != nil {
 		return failed(context.Cause(ctx))
 	}
-	if !complete {
+	if !done && out.Finish == "" {
 		return failed(fmt.Errorf("%s: stream ended before the reply was complete", c.cfg.Name))
 	}
 	t, tr := split.flush()
@@ -565,10 +562,14 @@ func (c *Endpoint) headers(r *http.Request) {
 	}
 }
 
+func (e *Error) parameterRejection() bool {
+	return e.Status == http.StatusBadRequest || e.Status == http.StatusUnprocessableEntity
+}
+
 func (c *Endpoint) httpError(resp *http.Response) error {
 	msg := provider.ReadErrorMessage(resp.Body)
 	e := &Error{Provider: c.cfg.Name, Status: resp.StatusCode, Message: msg}
-	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
+	if e.parameterRejection() {
 		e.Unsupported = unsupported(msg)
 	}
 	e.SetResponse(resp)
