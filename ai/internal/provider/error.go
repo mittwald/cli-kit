@@ -101,19 +101,18 @@ func (e ErrorFields) message() string {
 	// An explicit OpenAI error.message takes precedence. A fallback such
 	// as error.detail must not hide a sibling message from the gateway.
 	if explicit, _ := nested["message"].(string); strings.TrimSpace(explicit) == "" {
-		message = withDetail(providerMessage(e.Message), message)
+		outer := providerMessage(e.Message)
+		// Only accept text for msg, never a nested copy of the input.
+		if msg, ok := e.Msg.(string); ok && outer == "" {
+			outer = trimMessage(msg)
+		}
+		message = withDetail(outer, message)
 	}
-	// A string detail can carry the same retry hint as a validation list.
-	if message = withDetail(message, providerMessage(e.Detail)); message != "" {
+	// Any of these fields may contain the specific retry diagnostic.
+	message = withDetail(message, providerMessage(e.Detail))
+	message = withDetail(message, providerMessage(e.Description))
+	if message != "" {
 		return message
-	}
-	if description := providerMessage(e.Description); description != "" {
-		return description
-	}
-	// Some gateways use msg for the diagnostic and error for a generic
-	// label. Only accept text here, never a nested copy of the input.
-	if msg, ok := e.Msg.(string); ok && strings.TrimSpace(msg) != "" {
-		return trimMessage(msg)
 	}
 	if !isObject {
 		return providerMessage(e.Error)
@@ -150,12 +149,19 @@ func ReadErrorMessage(r io.Reader) string {
 			return ""
 		}
 		return fields.Diagnostic()
-	case '[', '"':
-		var value any
+	case '[':
+		// Some gateways return the validation list without a detail wrapper.
+		var details []any
+		if json.Unmarshal(raw, &details) != nil {
+			return ""
+		}
+		return ErrorFields{Detail: details}.Diagnostic()
+	case '"':
+		var value string
 		if json.Unmarshal(raw, &value) != nil {
 			return ""
 		}
-		return providerMessage(value)
+		return trimMessage(value)
 	default:
 		return string(plain[:min(len(plain), 64<<10)])
 	}
