@@ -12,6 +12,7 @@ import (
 // contain an entire echoed request, which must stay out of error messages.
 type ErrorFields struct {
 	Error       any `json:"error"`
+	Code        any `json:"code"`
 	Message     any `json:"message"`
 	Detail      any `json:"detail"`
 	Description any `json:"error_description"`
@@ -32,11 +33,18 @@ func (e ErrorFields) Diagnostic() string {
 	return hint + ": " + msg
 }
 
+func matchesHint(value any, hint string) bool {
+	s, _ := value.(string)
+	return strings.EqualFold(strings.TrimSpace(s), hint)
+}
+
 func (e ErrorFields) retryHint() string {
-	if nested, ok := e.Error.(map[string]any); ok {
-		if code, ok := nested["code"].(string); ok && strings.EqualFold(code, "context_length_exceeded") {
-			return "context_length_exceeded"
-		}
+	nested, _ := e.Error.(map[string]any)
+	if matchesHint(e.Code, "context_length_exceeded") || matchesHint(nested["code"], "context_length_exceeded") {
+		return "context_length_exceeded"
+	}
+	if matchesHint(nested["param"], "reasoning_effort") {
+		return "reasoning_effort"
 	}
 	// A validation failure can identify the rejected request field only
 	// by its location. Ignore deeper paths inside the submitted content.
