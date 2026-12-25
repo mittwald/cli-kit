@@ -13,6 +13,8 @@ import (
 type ErrorFields struct {
 	Error       any `json:"error"`
 	Code        any `json:"code"`
+	Type        any `json:"type"`
+	Param       any `json:"param"`
 	Message     any `json:"message"`
 	Detail      any `json:"detail"`
 	Description any `json:"error_description"`
@@ -40,10 +42,13 @@ func matchesHint(value any, hint string) bool {
 
 func (e ErrorFields) retryHint() string {
 	nested, _ := e.Error.(map[string]any)
-	if matchesHint(e.Code, "context_length_exceeded") || matchesHint(nested["code"], "context_length_exceeded") {
-		return "context_length_exceeded"
+	// Gateways can flatten the error object or use type instead of code.
+	for _, value := range []any{e.Code, e.Type, nested["code"], nested["type"]} {
+		if matchesHint(value, "context_length_exceeded") {
+			return "context_length_exceeded"
+		}
 	}
-	if matchesHint(nested["param"], "reasoning_effort") {
+	if matchesHint(e.Param, "reasoning_effort") || matchesHint(nested["param"], "reasoning_effort") {
 		return "reasoning_effort"
 	}
 	// A validation failure can identify the rejected request field only
