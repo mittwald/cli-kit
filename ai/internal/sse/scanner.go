@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/mittwald/cli-kit/ai/internal/provider"
 )
@@ -61,6 +62,43 @@ func (s *Scanner) Decode(data string, v any) error {
 		}
 	}
 	return err
+}
+
+// TruncatedUsage identifies an incomplete final usage event after a
+// finished choice. Inspect top-level fields so a partial delta or error
+// containing the word "usage" cannot hide a stream failure.
+func (s *Scanner) TruncatedUsage(data string) bool {
+	if !s.unterminated || (s.Err() != nil && !errors.Is(s.Err(), io.ErrUnexpectedEOF)) {
+		return false
+	}
+	dec := json.NewDecoder(strings.NewReader(data))
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return false
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil || key == "error" {
+			return false
+		}
+		if key == "choices" {
+			var choices []json.RawMessage
+			if dec.Decode(&choices) != nil || len(choices) > 0 {
+				return false
+			}
+			continue
+		}
+		var value json.RawMessage
+		err = dec.Decode(&value)
+		if key == "usage" {
+			// The usage value or just the final closing brace can be missing.
+			return errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) ||
+				(err == nil && strings.TrimSpace(data[dec.InputOffset():]) == "")
+		}
+		if err != nil {
+			return false
+		}
+	}
+	return false
 }
 
 // BareError recognizes a JSON error envelope outside an SSE data field.

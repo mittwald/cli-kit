@@ -140,9 +140,10 @@ func (*StreamError) Error() string { return "openai: provider stream failed" }
 
 // Stream reads a bounded sequence of chat events. Close releases the body.
 type Stream struct {
-	body io.ReadCloser
-	sc   *sse.Scanner
-	done bool
+	body     io.ReadCloser
+	sc       *sse.Scanner
+	done     bool
+	finished bool // choice zero has a finish reason, usage can still follow
 }
 
 // NewStream takes ownership of an SSE response body.
@@ -178,6 +179,10 @@ func (s *Stream) Recv() (Event, error) {
 			Error *provider.ErrorFields `json:"error"`
 		}
 		if err := s.sc.Decode(data, &wire); err != nil {
+			if s.finished && s.sc.TruncatedUsage(data) {
+				s.done = true
+				break
+			}
 			return wire.Event, err
 		}
 		ev := wire.Event
@@ -186,14 +191,20 @@ func (s *Stream) Recv() (Event, error) {
 			return ev, &StreamError{Message: ev.Error.Message}
 		}
 		for _, ch := range ev.Choices {
-			if ch.Index == 0 && ch.Delta.Refusal != "" {
+			if ch.Index != 0 {
+				continue
+			}
+			if ch.Delta.Refusal != "" {
 				return ev, ErrRefusal
+			}
+			if ch.FinishReason != "" {
+				s.finished = true
 			}
 		}
 		return ev, nil
 	}
-	// A read can return [DONE] and a transport error together. The
-	// terminal marker already completed the stream.
+	// A read error accompanying [DONE] or a truncated usage trailer
+	// does not invalidate a completed response.
 	if err := s.sc.Err(); !s.done && err != nil {
 		return Event{}, err
 	}

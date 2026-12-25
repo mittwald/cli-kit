@@ -109,3 +109,20 @@ func TestStreamArrayErrorMessage(t *testing.T) {
 		t.Fatalf("got %v, want a redacted provider error", err)
 	}
 }
+
+func TestStreamKeepsFinishedReplyWithTruncatedUsage(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+data: {"id":"id","choices":[],"usage":{"total_tokens":`)
+	}))
+	defer srv.Close()
+	c := NewOpenAI(Config{BaseURL: srv.URL, Retrier: fastRetrier()})
+	resp, err := c.Complete(t.Context(), &Request{Model: "m"})
+	if err != nil || resp == nil || resp.Text != "ok" || resp.Finish != "stop" || calls.Load() != 1 {
+		t.Fatalf("resp=%+v err=%v calls=%d", resp, err, calls.Load())
+	}
+}

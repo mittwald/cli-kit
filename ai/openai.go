@@ -282,7 +282,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 		reason  strings.Builder
 		split   thinkSplitter
 		started bool
-		done    bool // received the terminal [DONE] marker
+		done    bool // received [DONE] or lost only trailing usage
 	)
 	emit := func(ch Chunk) error {
 		if ch.Text == "" && ch.Reasoning == "" {
@@ -331,6 +331,10 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 		}
 		var ev chunkEvent
 		if err := sc.Decode(data, &ev); err != nil {
+			if out.Finish != "" && sc.TruncatedUsage(data) {
+				done = true
+				break
+			}
 			return failed(fmt.Errorf("%s: reading stream event: %w", c.cfg.Name, err))
 		}
 		if ev.Error != nil {

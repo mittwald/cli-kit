@@ -125,3 +125,47 @@ func TestRecvDoneWithReadError(t *testing.T) {
 		_ = s.Close()
 	}
 }
+
+func TestRecvTruncatedUsageAfterFinish(t *testing.T) {
+	const finished = "data: " + `{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}` + "\n\n"
+	const partial = `data: {"choices":[],"usage":{"total_tokens":`
+	for _, tc := range []struct {
+		name, first, last string
+		want              error
+	}{
+		{"usage", finished, partial, io.EOF},
+		{"missing brace", finished, `data: {"choices":[ ],"usage":{"total_tokens":4}`, io.EOF},
+		{"nonempty choice", finished, `data: {"choices":[{}],"usage":{`, io.ErrUnexpectedEOF},
+		{"usage before finish", "data: {}\n", partial, io.ErrUnexpectedEOF},
+		{"other choice", "data: " + `{"choices":[{"index":1,"finish_reason":"stop"}]}` + "\n", partial, io.ErrUnexpectedEOF},
+		{"provider error", finished, `data: {"error":{"message":"usage`, io.ErrUnexpectedEOF},
+		{"more output", finished, `data: {"choices":[{"delta":{"content":"usage`, io.ErrUnexpectedEOF},
+		{"broken usage", finished, `data: {"usage":oops`, io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewStream(io.NopCloser(strings.NewReader(tc.first + tc.last)))
+			defer s.Close()
+			if _, err := s.Recv(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Recv(); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRecvUsageReadErrorAfterFinish(t *testing.T) {
+	const wire = "data: " + `{"choices":[{"finish_reason":"stop"}]}` + "\n\n" + `data: {"usage":{`
+	body := io.MultiReader(strings.NewReader(wire), iotest.ErrReader(io.ErrUnexpectedEOF))
+	s := NewStream(io.NopCloser(iotest.DataErrReader(body)))
+	defer s.Close()
+	if _, err := s.Recv(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := s.Recv(); !errors.Is(err, io.EOF) {
+			t.Fatalf("got %v, want EOF", err)
+		}
+	}
+}
