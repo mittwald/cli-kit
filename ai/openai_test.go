@@ -39,6 +39,11 @@ func TestHTTPErrorDetails(t *testing.T) {
 	c := NewOpenAI(Config{})
 	for _, tt := range []struct{ body, want string }{
 		{`{"error":"Bad Request","message":"prompt too long"}`, "prompt too long"},
+		{`{"msg":"prompt too long"}`, "prompt too long"},
+		{`{"error":"Bad Request","msg":" prompt too long ","input":"private"}`, "prompt too long"},
+		{`{"message":"specific","msg":"other"}`, "specific"},
+		{`{"msg":{"message":"private"},"input":{"msg":"private"}}`, ""},
+		{`{"msg":42,"detail":"invalid parameter"}`, "invalid parameter"},
 		{`{"message":"Bad Request","error":{"message":"nested"}}`, "nested"},
 		{`{"detail":"invalid parameter","input":"private"}`, "invalid parameter"},
 		{`{"detail":[{"message":"first"},{"message":"second"}]}`, "first, second"},
