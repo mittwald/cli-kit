@@ -134,7 +134,7 @@ func (s *Scanner) TruncatedTrailer(data string, expectUsage bool) bool {
 	}
 }
 
-var stringFields = []string{"model", "id", "object", "service_tier", "system_fingerprint"}
+var stringFields = []string{"model", "id", "object", "service_tier", "system_fingerprint", "obfuscation"}
 
 func stringMetadata(key string) bool {
 	return slices.Contains(stringFields, key)
