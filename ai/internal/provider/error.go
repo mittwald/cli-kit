@@ -28,6 +28,7 @@ type ErrorFields struct {
 	Detail      any `json:"detail"`
 	Description any `json:"error_description"`
 	ResetAt     any `json:"reset_at"`
+	RetryAfter  any `json:"retry_after"`
 }
 
 // Diagnostic returns the most specific recognized error message.
@@ -38,7 +39,11 @@ func (e ErrorFields) Diagnostic() string {
 		e.Detail = []any{entry}
 	}
 	msg := e.message()
-	if reset := resetHint(e.ResetAt); reset != "" && !strings.Contains(msg, reset) {
+	for _, value := range []any{e.ResetAt, e.RetryAfter} {
+		reset := resetHint(value)
+		if reset == "" || strings.Contains(msg, reset) {
+			continue
+		}
 		if msg == "" {
 			msg = reset
 		} else {
@@ -112,16 +117,24 @@ func effortErrors(value any) bool {
 
 // Field-keyed validation errors may include the whole prompt. Extract
 // only the known context-limit phrase from direct validation strings.
-func messageLimit(value any) string {
+func messageLimit(key string, value any) string {
 	entries, ok := value.([]any)
 	if !ok {
 		entries = []any{value}
 	}
 	for _, entry := range entries {
+		text, _ := entry.(string)
+		// An input field can also echo user text. Only recognize an
+		// input-specific diagnostic at the start of a validation string.
+		if key == "input" {
+			if match := inputLimitText.FindStringSubmatch(strings.TrimSpace(text)); match != nil {
+				return strings.ToLower(match[1])
+			}
+			continue
+		}
 		if matchesHint(entry, "context_length_exceeded") {
 			return "context_length_exceeded"
 		}
-		text, _ := entry.(string)
 		if hint := contextLimitText.FindString(text); hint != "" {
 			return strings.ToLower(hint)
 		}
@@ -153,8 +166,8 @@ func (e ErrorFields) retryHint() string {
 		}
 	}
 	fields, _ := e.Errors.(map[string]any)
-	for _, key := range []string{"messages", "prompt"} {
-		if hint := messageLimit(fields[key]); hint != "" {
+	for _, key := range []string{"messages", "prompt", "input"} {
+		if hint := messageLimit(key, fields[key]); hint != "" {
 			return hint
 		}
 	}
@@ -178,6 +191,10 @@ func withDetail(message, detail string) string {
 // A scalar error beside a generic gateway message can carry retry hints.
 // Keep only recognized phrases, never arbitrary labels or input.
 var contextLimitText = regexp.MustCompile(`(?i)\b(prompt (is )?too long|prompt length exceeded|maximum context length|context length exceeded|input is too long|input too large|request exceeds maximum length)\b`)
+
+var inputLimitText = regexp.MustCompile(`(?i)^(?:(?:the|your) )?(input (?:is too long|too large))\b`)
+
+var reasoningUnsupported = regexp.MustCompile(`(?i)\b(?:reasoning (?:is )?(?:not supported|unsupported)|(?:does not support|unsupported) reasoning)\b`)
 
 var parameterValidation = regexp.MustCompile(`(?i)\bfailed to validate (?:[0-9]{1,6} )?parameters?\b`)
 
@@ -230,11 +247,10 @@ func (e ErrorFields) message() string {
 	if effortText.MatchString(label) && !effortText.MatchString(message) {
 		message = "reasoning_effort: " + message
 	}
-	if hint := parameterValidation.FindString(label); hint != "" && !parameterValidation.MatchString(message) {
-		message = hint + ": " + message
-	}
-	if hint := effortVariant.FindString(label); hint != "" && !effortVariant.MatchString(message) {
-		message = hint + ": " + message
+	for _, pattern := range []*regexp.Regexp{parameterValidation, effortVariant, reasoningUnsupported} {
+		if hint := pattern.FindString(label); hint != "" && !pattern.MatchString(message) {
+			message = hint + ": " + message
+		}
 	}
 	if hints := retryafter.Hints(label); hints != "" && !strings.Contains(message, hints) {
 		message = hints + ": " + message
@@ -310,7 +326,8 @@ func providerMessage(value any) string {
 	case map[string]any:
 		fields := ErrorFields{
 			Error: v["error"], Errors: v["errors"], Message: v["message"], Msg: v["msg"],
-			Detail: v["detail"], Description: v["error_description"], ResetAt: v["reset_at"],
+			Detail: v["detail"], Description: v["error_description"],
+			ResetAt: v["reset_at"], RetryAfter: v["retry_after"],
 		}
 		return fields.Diagnostic()
 	case []any:
