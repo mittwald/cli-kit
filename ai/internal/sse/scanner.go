@@ -68,7 +68,7 @@ func (s *Scanner) Decode(data string, v any) error {
 
 // TruncatedTrailer recognizes a final [DONE] marker or metadata event cut
 // short by EOF. Callers must have already received a finish reason.
-func (s *Scanner) TruncatedTrailer(data string) bool {
+func (s *Scanner) TruncatedTrailer(data string, expectUsage bool) bool {
 	if !s.unterminated || (s.Err() != nil && !errors.Is(s.Err(), io.ErrUnexpectedEOF)) {
 		return false
 	}
@@ -81,8 +81,9 @@ func (s *Scanner) TruncatedTrailer(data string) bool {
 	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
 		return false
 	}
-	// Metadata also appears in ordinary chunks. Only a usage field or
-	// empty choices distinguishes a trailer from a partial new chunk.
+	// For a single finished choice with usage requested, a final chat
+	// chunk can start with metadata before its empty choices and usage.
+	// Still reject any evidence of more output or a provider error.
 	trailer := false
 	for {
 		rest := strings.TrimSpace(data[dec.InputOffset():])
@@ -125,7 +126,7 @@ func (s *Scanner) TruncatedTrailer(data string) bool {
 		if err != nil || !validMetadata(name, value) {
 			return false
 		}
-		if name == "usage" {
+		if name == "usage" || (expectUsage && name == "object" && string(value) == `"chat.completion.chunk"`) {
 			trailer = true
 		}
 	}

@@ -117,6 +117,7 @@ func TestStreamKeepsFinishedReplyWithTruncatedTrailer(t *testing.T) {
 		`{"usage":{},"model":"cut`,
 		`{"usage":{},"created":1734`,
 		`{"choices":[],"model":"cut`,
+		`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1734,"model":"cut`,
 		"[DON",
 	} {
 		t.Run(trailer, func(t *testing.T) {
@@ -133,6 +134,50 @@ data: `+trailer)
 			resp, err := c.Complete(t.Context(), &Request{Model: "m"})
 			if err != nil || resp == nil || resp.Text != "ok" || resp.Finish != "stop" || calls.Load() != 1 {
 				t.Fatalf("resp=%+v err=%v calls=%d", resp, err, calls.Load())
+			}
+		})
+	}
+}
+
+func TestOpenStreamTruncatedUsageHeader(t *testing.T) {
+	const prefix = `data: {"id":"id","object":"chat.completion.chunk","created":1734,`
+	const model = prefix + `"model":"cut`
+	for _, tc := range []struct {
+		name  string
+		usage bool
+		extra map[string]any
+		last  string
+		want  error
+	}{
+		{"model before choices", true, nil, model, io.EOF},
+		{"no usage requested", false, nil, model, io.ErrUnexpectedEOF},
+		{"multiple choices", true, map[string]any{"n": 2}, model, io.ErrUnexpectedEOF},
+		{"disabled via extra", true, map[string]any{"stream_options": map[string]any{"include_usage": false}}, model, io.ErrUnexpectedEOF},
+		{"unknown object", true, nil, strings.Replace(model, "chat.completion.chunk", "error", 1), io.ErrUnexpectedEOF},
+		{"partial error", true, nil, prefix + `"error":{"message":"cut`, io.ErrUnexpectedEOF},
+		{"partial choice", true, nil, prefix + `"choices":[{"index":1`, io.ErrUnexpectedEOF},
+		{"unidentified header", true, nil, `data: {"model":"cut`, io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = io.WriteString(w, `data: {"choices":[{"finish_reason":"stop"}]}
+
+`+tc.last)
+			}))
+			defer srv.Close()
+			c := NewOpenAI(Config{BaseURL: srv.URL})
+			req := openai.ChatCompletionRequest{StreamOptions: &openai.StreamOptions{IncludeUsage: tc.usage}}
+			stream, err := c.OpenStreamWith(t.Context(), req, tc.extra)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stream.Close()
+			if _, err := stream.Recv(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := stream.Recv(); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 		})
 	}

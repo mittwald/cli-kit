@@ -312,6 +312,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 		out.Usage.Calls = 1
 		return &out, se
 	}
+	expectUsage := singleChoiceUsage(!c.cfg.NoStreamUsage, req.Extra)
 	sc := events.NewScanner(hresp.Body)
 	for sc.Scan() {
 		idle.Reset(c.cfg.IdleTimeout)
@@ -331,7 +332,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 		}
 		var ev chunkEvent
 		if err := sc.Decode(data, &ev); err != nil {
-			if out.Finish != "" && sc.TruncatedTrailer(data) {
+			if out.Finish != "" && sc.TruncatedTrailer(data, expectUsage) {
 				done = true
 				break
 			}
@@ -349,6 +350,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 		}
 		for _, ch := range ev.Choices {
 			if ch.Index != 0 {
+				expectUsage = false
 				continue
 			}
 			if ch.Delta.Refusal != "" {
@@ -783,5 +785,21 @@ func (c *Endpoint) OpenStreamWith(ctx context.Context, payload openai.ChatComple
 		defer res.Body.Close()
 		return nil, c.httpError(res)
 	}
+	if singleChoiceUsage(payload.StreamOptions != nil && payload.StreamOptions.IncludeUsage, extra) {
+		return openai.NewStreamWithUsage(res.Body), nil
+	}
 	return openai.NewStream(res.Body), nil
+}
+
+// Extra parameters override request defaults. Require explicit trailer
+// evidence if the effective options are unknown or request multiple choices.
+func singleChoiceUsage(include bool, extra map[string]any) bool {
+	if n, ok := extra["n"]; ok && n != 1 && n != float64(1) {
+		return false
+	}
+	if options, ok := extra["stream_options"]; ok {
+		fields, _ := options.(map[string]any)
+		include, _ = fields["include_usage"].(bool)
+	}
+	return include
 }
