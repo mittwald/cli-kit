@@ -14,6 +14,8 @@ import (
 // contain an entire echoed request, which must stay out of error messages.
 type ErrorFields struct {
 	Error       any `json:"error"`
+	Errors      any `json:"errors"`
+	Loc         any `json:"loc"`
 	Code        any `json:"code"`
 	Type        any `json:"type"`
 	Param       any `json:"param"`
@@ -52,6 +54,14 @@ func contextLengthExceeded(code, typ any) bool {
 	return matchesHint(code, "context_length_exceeded") || matchesHint(typ, "context_length_exceeded")
 }
 
+func reasoningEffort(param, location any) bool {
+	loc, _ := location.([]any)
+	if len(loc) == 2 && loc[0] == "body" {
+		loc = loc[1:]
+	}
+	return matchesHint(param, "reasoning_effort") || (len(loc) == 1 && loc[0] == "reasoning_effort")
+}
+
 func (e ErrorFields) retryHint() string {
 	nested, _ := e.Error.(map[string]any)
 	// Gateways can flatten the error object or use type instead of code.
@@ -59,22 +69,18 @@ func (e ErrorFields) retryHint() string {
 		contextLengthExceeded(nested["code"], nested["type"]) {
 		return "context_length_exceeded"
 	}
-	effort := matchesHint(e.Error, "reasoning_effort") || matchesHint(e.Param, "reasoning_effort") ||
-		matchesHint(nested["param"], "reasoning_effort")
+	effort := matchesHint(e.Error, "reasoning_effort") || reasoningEffort(e.Param, e.Loc) ||
+		reasoningEffort(nested["param"], nested["loc"])
 	// Check every validation entry for a context limit before falling back
 	// to an effort hint. Ignore echoed input and deeper request paths.
-	for _, group := range []any{e.Detail, e.Error} {
+	for _, group := range []any{e.Detail, e.Error, e.Errors} {
 		entries, _ := group.([]any)
 		for _, item := range entries {
 			field, _ := item.(map[string]any)
 			if contextLengthExceeded(field["code"], field["type"]) {
 				return "context_length_exceeded"
 			}
-			loc, _ := field["loc"].([]any)
-			if len(loc) == 2 && loc[0] == "body" {
-				loc = loc[1:]
-			}
-			if matchesHint(field["param"], "reasoning_effort") || (len(loc) == 1 && loc[0] == "reasoning_effort") {
+			if reasoningEffort(field["param"], field["loc"]) {
 				effort = true
 			}
 		}
@@ -96,6 +102,10 @@ func withDetail(message, detail string) string {
 	return message + ", " + detail
 }
 
+// A scalar error beside a generic gateway message can carry a context
+// limit. Keep only the recognized phrase, never arbitrary labels or input.
+var contextLimitText = regexp.MustCompile(`(?i)\b(prompt (is )?too long|prompt length exceeded|maximum context length|context length exceeded|input is too long|input too large|request exceeds maximum length)\b`)
+
 func (e ErrorFields) message() string {
 	nested, _ := e.Error.(map[string]any)
 	var message string
@@ -116,11 +126,16 @@ func (e ErrorFields) message() string {
 	// Any of these fields may contain the specific retry diagnostic.
 	message = withDetail(message, providerMessage(e.Detail))
 	message = withDetail(message, providerMessage(e.Description))
-	if message != "" {
-		return message
-	}
+	entries, _ := e.Errors.([]any)
+	message = withDetail(message, providerMessage(entries))
 	label, _ := e.Error.(string)
-	return trimMessage(label)
+	if message == "" {
+		return trimMessage(label)
+	}
+	if hint := contextLimitText.FindString(label); hint != "" && !contextLimitText.MatchString(message) {
+		return hint + ": " + message
+	}
+	return message
 }
 
 var bracketedErrorLabel = regexp.MustCompile(`^\[[A-Za-z][A-Za-z0-9_.-]*\]\s+`)
@@ -190,7 +205,7 @@ func providerMessage(value any) string {
 		return trimMessage(v)
 	case map[string]any:
 		fields := ErrorFields{
-			Error: v["error"], Message: v["message"], Msg: v["msg"],
+			Error: v["error"], Errors: v["errors"], Message: v["message"], Msg: v["msg"],
 			Detail: v["detail"], Description: v["error_description"],
 		}
 		return fields.Diagnostic()
