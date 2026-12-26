@@ -81,7 +81,13 @@ func (s *Scanner) TruncatedTrailer(data string) bool {
 	}
 	for dec.More() {
 		key, err := dec.Token()
-		if err != nil || key == "error" {
+		if errors.Is(err, io.ErrUnexpectedEOF) {
+			// The unread key can include the preceding comma and
+			// whitespace. A quote alone identifies no field.
+			partial := strings.TrimLeft(strings.TrimPrefix(data[dec.InputOffset():], ","), " \t\r\n")
+			return len(partial) > 1 && strings.HasPrefix(`"usage`, partial)
+		}
+		if err != nil || key == "error" || key == "errors" {
 			return false
 		}
 		if key == "choices" {

@@ -134,6 +134,17 @@ func TestRecvTruncatedTrailerAfterFinish(t *testing.T) {
 		want              error
 	}{
 		{"usage", finished, partial, io.EOF},
+		{"partial usage key", finished, `data: {"choices":[],"usag`, io.EOF},
+		{"truncated key with spaces", finished, `data: {"id":"id", "choices": [ ], "u`, io.EOF},
+		{"usage missing quote", finished, `data: {"choices":[],"usage`, io.EOF},
+		{"usage missing colon", finished, `data: {"choices":[],"usage"`, io.EOF},
+		{"partial key before finish", "data: {}\n", `data: {"choices":[],"usag`, io.ErrUnexpectedEOF},
+		{"other key", finished, `data: {"choices":[],"user`, io.ErrUnexpectedEOF},
+		{"unknown key", finished, `data: {"choices":[],"`, io.ErrUnexpectedEOF},
+		{"nested key", finished, `data: {"choices":[],"meta":{"usag`, io.ErrUnexpectedEOF},
+		{"earlier error", finished, `data: {"error":{},"usag`, io.ErrUnexpectedEOF},
+		{"nonempty choice before key", finished, `data: {"choices":[{}],"usag`, io.ErrUnexpectedEOF},
+		{"missing comma", finished, `data: {"choices":[]"usag`, io.ErrUnexpectedEOF},
 		{"short marker", finished, "data: [D", io.EOF},
 		{"partial marker", finished, "data: [DON", io.EOF},
 		{"missing bracket", finished, "data: [DONE", io.EOF},
