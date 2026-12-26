@@ -140,15 +140,25 @@ func (*StreamError) Error() string { return "openai: provider stream failed" }
 
 // Stream reads a bounded sequence of chat events. Close releases the body.
 type Stream struct {
-	body     io.ReadCloser
-	sc       *sse.Scanner
-	done     bool
-	finished bool // choice zero has a finish reason, usage can still follow
+	body        io.ReadCloser
+	sc          *sse.Scanner
+	done        bool
+	finished    bool // choice zero has a finish reason, usage can still follow
+	expectUsage bool
 }
 
 // NewStream takes ownership of an SSE response body.
 func NewStream(body io.ReadCloser) *Stream {
 	return &Stream{body: body, sc: sse.NewScanner(body)}
+}
+
+// NewStreamWithUsage takes ownership of a single-choice SSE response
+// requested with include_usage. After the choice finishes, a truncated
+// chat chunk header can only affect the expected usage trailer.
+func NewStreamWithUsage(body io.ReadCloser) *Stream {
+	s := NewStream(body)
+	s.expectUsage = true
+	return s
 }
 
 // Close releases the response.
@@ -179,7 +189,7 @@ func (s *Stream) Recv() (Event, error) {
 			Error *provider.ErrorFields `json:"error"`
 		}
 		if err := s.sc.Decode(data, &wire); err != nil {
-			if s.finished && s.sc.TruncatedTrailer(data) {
+			if s.finished && s.sc.TruncatedTrailer(data, s.expectUsage) {
 				s.done = true
 				break
 			}
@@ -192,6 +202,7 @@ func (s *Stream) Recv() (Event, error) {
 		}
 		for _, ch := range ev.Choices {
 			if ch.Index != 0 {
+				s.expectUsage = false
 				continue
 			}
 			if ch.Delta.Refusal != "" {

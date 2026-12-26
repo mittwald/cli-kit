@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/mittwald/cli-kit/ai/retryafter"
@@ -25,6 +27,7 @@ type ErrorFields struct {
 	Msg         any `json:"msg"`
 	Detail      any `json:"detail"`
 	Description any `json:"error_description"`
+	ResetAt     any `json:"reset_at"`
 }
 
 // Diagnostic returns the most specific recognized error message.
@@ -35,6 +38,13 @@ func (e ErrorFields) Diagnostic() string {
 		e.Detail = []any{entry}
 	}
 	msg := e.message()
+	if reset := resetHint(e.ResetAt); reset != "" && !strings.Contains(msg, reset) {
+		if msg == "" {
+			msg = reset
+		} else {
+			msg = reset + ": " + msg
+		}
+	}
 	// Keep recognized retry hints ahead of potentially long messages.
 	// Never copy arbitrary location segments or error codes into diagnostics.
 	hint := e.retryHint()
@@ -45,6 +55,29 @@ func (e ErrorFields) Diagnostic() string {
 		return hint
 	}
 	return hint + ": " + msg
+}
+
+// Preserve the absolute reset time for the caller's clock and wait budget.
+// Only return recognized timestamps or waits, never arbitrary field text.
+func resetHint(value any) string {
+	var text string
+	switch v := value.(type) {
+	case string:
+		text = strings.TrimSpace(v)
+	case float64:
+		text = strconv.FormatFloat(v, 'f', -1, 64)
+	default:
+		return ""
+	}
+	if n, err := strconv.ParseInt(text, 10, 64); err == nil && n > 0 {
+		switch len(text) {
+		case 10:
+			return time.Unix(n, 0).UTC().Format(time.RFC3339)
+		case 13:
+			return time.UnixMilli(n).UTC().Format(time.RFC3339Nano)
+		}
+	}
+	return retryafter.Hints(text)
 }
 
 func matchesHint(value any, hint string) bool {
@@ -77,13 +110,12 @@ func effortErrors(value any) bool {
 	return false
 }
 
-// A field-keyed messages error may include the whole prompt. Extract
+// Field-keyed validation errors may include the whole prompt. Extract
 // only the known context-limit phrase from direct validation strings.
 func messageLimit(value any) string {
-	fields, _ := value.(map[string]any)
-	entries, ok := fields["messages"].([]any)
+	entries, ok := value.([]any)
 	if !ok {
-		entries = []any{fields["messages"]}
+		entries = []any{value}
 	}
 	for _, entry := range entries {
 		if matchesHint(entry, "context_length_exceeded") {
@@ -120,8 +152,11 @@ func (e ErrorFields) retryHint() string {
 			}
 		}
 	}
-	if hint := messageLimit(e.Errors); hint != "" {
-		return hint
+	fields, _ := e.Errors.(map[string]any)
+	for _, key := range []string{"messages", "prompt"} {
+		if hint := messageLimit(fields[key]); hint != "" {
+			return hint
+		}
 	}
 	if effort {
 		return "reasoning_effort"
@@ -143,6 +178,8 @@ func withDetail(message, detail string) string {
 // A scalar error beside a generic gateway message can carry retry hints.
 // Keep only recognized phrases, never arbitrary labels or input.
 var contextLimitText = regexp.MustCompile(`(?i)\b(prompt (is )?too long|prompt length exceeded|maximum context length|context length exceeded|input is too long|input too large|request exceeds maximum length)\b`)
+
+var parameterValidation = regexp.MustCompile(`(?i)\bfailed to validate (?:[0-9]{1,6} )?parameters?\b`)
 
 var effortText = regexp.MustCompile(`(?i)\breasoning[ _]effort\b`)
 
@@ -192,6 +229,9 @@ func (e ErrorFields) message() string {
 	}
 	if effortText.MatchString(label) && !effortText.MatchString(message) {
 		message = "reasoning_effort: " + message
+	}
+	if hint := parameterValidation.FindString(label); hint != "" && !parameterValidation.MatchString(message) {
+		message = hint + ": " + message
 	}
 	if hint := effortVariant.FindString(label); hint != "" && !effortVariant.MatchString(message) {
 		message = hint + ": " + message
@@ -270,7 +310,7 @@ func providerMessage(value any) string {
 	case map[string]any:
 		fields := ErrorFields{
 			Error: v["error"], Errors: v["errors"], Message: v["message"], Msg: v["msg"],
-			Detail: v["detail"], Description: v["error_description"],
+			Detail: v["detail"], Description: v["error_description"], ResetAt: v["reset_at"],
 		}
 		return fields.Diagnostic()
 	case []any:
