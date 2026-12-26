@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/mittwald/cli-kit/ai/retryafter"
 )
 
 // ErrorFields limits decoding to diagnostic fields. Responses may also
@@ -62,6 +64,19 @@ func reasoningEffort(param, location any) bool {
 	return matchesHint(param, "reasoning_effort") || (len(loc) == 1 && loc[0] == "reasoning_effort")
 }
 
+// Some validators key their errors by parameter. Use only the known key,
+// as validation messages can contain the submitted value.
+func effortErrors(value any) bool {
+	fields, _ := value.(map[string]any)
+	switch v := fields["reasoning_effort"].(type) {
+	case []any:
+		return len(v) > 0
+	case string:
+		return strings.TrimSpace(v) != ""
+	}
+	return false
+}
+
 func (e ErrorFields) retryHint() string {
 	nested, _ := e.Error.(map[string]any)
 	// Gateways can flatten the error object or use type instead of code.
@@ -70,7 +85,7 @@ func (e ErrorFields) retryHint() string {
 		return "context_length_exceeded"
 	}
 	effort := matchesHint(e.Error, "reasoning_effort") || reasoningEffort(e.Param, e.Loc) ||
-		reasoningEffort(nested["param"], nested["loc"])
+		reasoningEffort(nested["param"], nested["loc"]) || effortErrors(e.Errors)
 	// Check every validation entry for a context limit before falling back
 	// to an effort hint. Ignore echoed input and deeper request paths.
 	for _, group := range []any{e.Detail, e.Error, e.Errors} {
@@ -102,9 +117,11 @@ func withDetail(message, detail string) string {
 	return message + ", " + detail
 }
 
-// A scalar error beside a generic gateway message can carry a context
-// limit. Keep only the recognized phrase, never arbitrary labels or input.
+// A scalar error beside a generic gateway message can carry retry hints.
+// Keep only recognized phrases, never arbitrary labels or input.
 var contextLimitText = regexp.MustCompile(`(?i)\b(prompt (is )?too long|prompt length exceeded|maximum context length|context length exceeded|input is too long|input too large|request exceeds maximum length)\b`)
+
+var effortText = regexp.MustCompile(`(?i)\breasoning[ _]effort\b`)
 
 func (e ErrorFields) message() string {
 	nested, _ := e.Error.(map[string]any)
@@ -132,8 +149,17 @@ func (e ErrorFields) message() string {
 	if message == "" {
 		return trimMessage(label)
 	}
+	if label == "" {
+		return message
+	}
 	if hint := contextLimitText.FindString(label); hint != "" && !contextLimitText.MatchString(message) {
-		return hint + ": " + message
+		message = hint + ": " + message
+	}
+	if effortText.MatchString(label) && !effortText.MatchString(message) {
+		message = "reasoning_effort: " + message
+	}
+	if hints := retryafter.Hints(label); hints != "" && !strings.Contains(message, hints) {
+		message = hints + ": " + message
 	}
 	return message
 }
