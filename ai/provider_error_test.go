@@ -117,6 +117,7 @@ func TestStreamKeepsFinishedReplyWithTruncatedTrailer(t *testing.T) {
 		`{"usage":{},"model":"cut`,
 		`{"usage":{},"created":1734`,
 		`{"usage":{"total_tokens":4},"choices":`,
+		`{"usage":{"total_tokens":4},"obfuscation":"cut`,
 		`{"choices":[],"usage":{"total_tokens":4},"system_fingerprint":nu`,
 		`{"choices":[],"model":"cut`,
 		`{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1734,"model":"cut`,

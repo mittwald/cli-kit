@@ -32,6 +32,10 @@ type ErrorFields struct {
 	Reset       any `json:"reset"`
 	RetryAfter  any `json:"retry_after"`
 	RetryAt     any `json:"retry_at"`
+	// Some gateways use camelCase for the same reset timestamps.
+	ResetAtCamel    any `json:"resetAt"`
+	RetryAfterCamel any `json:"retryAfter"`
+	RetryAtCamel    any `json:"retryAt"`
 }
 
 // Diagnostic returns the most specific recognized error message.
@@ -44,7 +48,10 @@ func (e ErrorFields) diagnostic(effort string) string {
 		e.Detail = []any{entry}
 	}
 	msg := e.message(effort)
-	for _, value := range []any{e.ResetAt, e.RetryAfter, e.Reset, e.RetryAt} {
+	for _, value := range []any{
+		e.ResetAt, e.ResetAtCamel, e.RetryAfter, e.RetryAfterCamel,
+		e.Reset, e.RetryAt, e.RetryAtCamel,
+	} {
 		reset := resetHint(value)
 		if reset == "" || strings.Contains(msg, reset) {
 			continue
@@ -195,9 +202,13 @@ func withDetail(message, detail string) string {
 
 // A scalar error beside a generic gateway message can carry retry hints.
 // Keep only recognized phrases, never arbitrary labels or input.
-var contextLimitText = regexp.MustCompile(`(?i)\b(prompt (is )?too long|prompt length exceeded|maximum context length|context length exceeded|input is too long|input too large|request exceeds maximum length)\b`)
+const contextLimitPattern = `prompt (?:is )?too long|prompt length exceeded|maximum context length|context length exceeded|input is too long|input too large|request exceeds maximum length`
 
-var inputLimitText = regexp.MustCompile(`(?i)^(?:(?:the|your) )?((?:input|prompt) is too long|input too large|(?:maximum )?context length exceeded)\b`)
+var contextLimitText = regexp.MustCompile(`(?i)\b(?:` + contextLimitPattern + `)\b`)
+
+var inputLimitText = regexp.MustCompile(`(?i)^(?:(?:the|your) )?(maximum context length exceeded|` + contextLimitPattern + `)\b`)
+
+var quotedReasoning = regexp.MustCompile("(?i)'reasoning'|\"reasoning\"|`reasoning`")
 
 var reasoningRejection = regexp.MustCompile(`(?i)\b(?:` +
 	`invalid reasoning value|reasoning (?:value )?(?:is )?invalid|` +
@@ -272,6 +283,8 @@ func (e ErrorFields) message(effort string) string {
 	if hint := variantHint(label, effort); hint != "" && !strings.Contains(message, hint) {
 		message = hint + ": " + message
 	}
+	// Normalize only the known parameter name, never its rejected value.
+	label = quotedReasoning.ReplaceAllString(label, "reasoning")
 	for _, pattern := range []*regexp.Regexp{parameterValidation, reasoningRejection} {
 		if hint := pattern.FindString(label); hint != "" && !pattern.MatchString(message) {
 			message = hint + ": " + message
@@ -354,6 +367,7 @@ func providerMessage(value any) string {
 			Detail: v["detail"], Description: v["error_description"],
 			ResetAt: v["reset_at"], Reset: v["reset"],
 			RetryAfter: v["retry_after"], RetryAt: v["retry_at"],
+			ResetAtCamel: v["resetAt"], RetryAfterCamel: v["retryAfter"], RetryAtCamel: v["retryAt"],
 		}
 		return fields.Diagnostic()
 	case []any:
