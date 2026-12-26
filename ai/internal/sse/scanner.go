@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/mittwald/cli-kit/ai/internal/provider"
@@ -64,7 +66,7 @@ func (s *Scanner) Decode(data string, v any) error {
 	return err
 }
 
-// TruncatedTrailer recognizes a final [DONE] marker or usage event cut
+// TruncatedTrailer recognizes a final [DONE] marker or metadata event cut
 // short by EOF. Callers must have already received a finish reason.
 func (s *Scanner) TruncatedTrailer(data string) bool {
 	if !s.unterminated || (s.Err() != nil && !errors.Is(s.Err(), io.ErrUnexpectedEOF)) {
@@ -79,67 +81,88 @@ func (s *Scanner) TruncatedTrailer(data string) bool {
 	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
 		return false
 	}
-	sawUsage := false
+	// Metadata also appears in ordinary chunks. Only a usage field or
+	// empty choices distinguishes a trailer from a partial new chunk.
+	trailer := false
 	for {
-		if sawUsage && strings.TrimSpace(data[dec.InputOffset():]) == "" {
-			return true
+		rest := strings.TrimSpace(data[dec.InputOffset():])
+		if rest == "" || rest == "," {
+			return trailer
 		}
 		if !dec.More() {
 			return false
 		}
 		key, err := dec.Token()
 		if errors.Is(err, io.ErrUnexpectedEOF) {
-			// The unread key can include the preceding comma and
-			// whitespace. A quote alone identifies no field.
-			partial := strings.TrimLeft(strings.TrimPrefix(data[dec.InputOffset():], ","), " \t\r\n")
-			return len(partial) > 1 && ((!sawUsage && strings.HasPrefix(`"usage`, partial)) ||
-				(sawUsage && trailerMetadata(partial[1:], true)))
+			partial := strings.TrimSpace(strings.TrimPrefix(rest, ","))
+			return partialTrailerKey(partial, trailer)
 		}
-		if err != nil || key == "error" || key == "errors" {
+		name, ok := key.(string)
+		if err != nil || !ok {
 			return false
 		}
-		if key == "choices" {
+		if name == "choices" {
 			var choices []json.RawMessage
-			if dec.Decode(&choices) != nil || len(choices) > 0 {
+			if dec.Decode(&choices) != nil || choices == nil || len(choices) > 0 {
 				return false
 			}
+			trailer = true
 			continue
 		}
-		name, _ := key.(string)
-		if sawUsage && !trailerMetadata(name, false) {
+		if name != "usage" && name != "created" && !stringMetadata(name) {
 			return false
 		}
 		var value json.RawMessage
 		start := dec.InputOffset()
 		err = dec.Decode(&value)
 		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
-			if key == "usage" {
-				return true
-			}
-			// After usage, a provider may still be writing a model ID
-			// or another string field. Never swallow a partial object.
 			tail := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(data[start:]), ":"))
-			return sawUsage && (tail == "" || strings.HasPrefix(tail, `"`))
+			if name == "usage" {
+				return tail == "" || tail[0] == '{'
+			}
+			return trailer && (tail == "" || (stringMetadata(name) && tail[0] == '"'))
 		}
-		if err != nil {
+		if err != nil || !validMetadata(name, value) {
 			return false
 		}
-		if sawUsage && value[0] != '"' && string(value) != "null" {
-			return false
-		}
-		if key == "usage" {
-			sawUsage = len(value) > 0 && value[0] == '{'
+		if name == "usage" {
+			trailer = true
 		}
 	}
 }
 
-func trailerMetadata(key string, partial bool) bool {
-	for _, name := range []string{"model", "id", "object", "service_tier", "system_fingerprint"} {
-		if name == key || (partial && strings.HasPrefix(name, key)) {
-			return true
-		}
+var stringFields = []string{"model", "id", "object", "service_tier", "system_fingerprint"}
+
+func stringMetadata(key string) bool {
+	return slices.Contains(stringFields, key)
+}
+
+func partialTrailerKey(partial string, trailer bool) bool {
+	key, ok := strings.CutPrefix(partial, `"`)
+	// A single "c" or "m" could also begin choices or message.
+	if !ok || key == "" || key == "c" || key == "m" {
+		return false
 	}
-	return false
+	if strings.HasPrefix("usage", key) {
+		return true
+	}
+	if !trailer {
+		return false
+	}
+	return strings.HasPrefix("created", key) ||
+		slices.ContainsFunc(stringFields, func(name string) bool { return strings.HasPrefix(name, key) })
+}
+
+func validMetadata(name string, value json.RawMessage) bool {
+	switch name {
+	case "usage":
+		return value[0] == '{'
+	case "created":
+		_, err := strconv.ParseUint(string(value), 10, 64)
+		return err == nil
+	default:
+		return value[0] == '"' || string(value) == "null"
+	}
 }
 
 // BareError recognizes a JSON error envelope outside an SSE data field.
