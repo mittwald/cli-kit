@@ -79,13 +79,21 @@ func (s *Scanner) TruncatedTrailer(data string) bool {
 	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
 		return false
 	}
-	for dec.More() {
+	sawUsage := false
+	for {
+		if sawUsage && strings.TrimSpace(data[dec.InputOffset():]) == "" {
+			return true
+		}
+		if !dec.More() {
+			return false
+		}
 		key, err := dec.Token()
 		if errors.Is(err, io.ErrUnexpectedEOF) {
 			// The unread key can include the preceding comma and
 			// whitespace. A quote alone identifies no field.
 			partial := strings.TrimLeft(strings.TrimPrefix(data[dec.InputOffset():], ","), " \t\r\n")
-			return len(partial) > 1 && strings.HasPrefix(`"usage`, partial)
+			return len(partial) > 1 && ((!sawUsage && strings.HasPrefix(`"usage`, partial)) ||
+				(sawUsage && trailerMetadata(partial[1:], true)))
 		}
 		if err != nil || key == "error" || key == "errors" {
 			return false
@@ -97,15 +105,38 @@ func (s *Scanner) TruncatedTrailer(data string) bool {
 			}
 			continue
 		}
+		name, _ := key.(string)
+		if sawUsage && !trailerMetadata(name, false) {
+			return false
+		}
 		var value json.RawMessage
+		start := dec.InputOffset()
 		err = dec.Decode(&value)
-		if key == "usage" {
-			// The usage value or just the final closing brace can be missing.
-			return errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) ||
-				(err == nil && strings.TrimSpace(data[dec.InputOffset():]) == "")
+		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+			if key == "usage" {
+				return true
+			}
+			// After usage, a provider may still be writing a model ID
+			// or another string field. Never swallow a partial object.
+			tail := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(data[start:]), ":"))
+			return sawUsage && (tail == "" || strings.HasPrefix(tail, `"`))
 		}
 		if err != nil {
 			return false
+		}
+		if sawUsage && value[0] != '"' && string(value) != "null" {
+			return false
+		}
+		if key == "usage" {
+			sawUsage = len(value) > 0 && value[0] == '{'
+		}
+	}
+}
+
+func trailerMetadata(key string, partial bool) bool {
+	for _, name := range []string{"model", "id", "object", "service_tier", "system_fingerprint"} {
+		if name == key || (partial && strings.HasPrefix(name, key)) {
+			return true
 		}
 	}
 	return false

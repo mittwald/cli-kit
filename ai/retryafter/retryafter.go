@@ -78,6 +78,24 @@ var (
 	unitRe = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(` + units + `)`)
 )
 
+// Hints extracts reset timestamps and relative waits recognized by Text
+// without including surrounding provider text. The caller can apply its
+// own clock and wait budget later.
+func Hints(msg string) string {
+	var hints []string
+	for _, re := range timeRes {
+		for _, s := range re.FindAllString(msg, -1) {
+			if _, ok := parseTime(s); ok {
+				hints = append(hints, s)
+			}
+		}
+	}
+	for _, s := range inRe.FindAllString(msg, -1) {
+		hints = append(hints, strings.TrimSpace(s))
+	}
+	return strings.Join(hints, ", ")
+}
+
 // Text returns the soonest wait, at most limit, until a time a message
 // says to try again at, or in. A message may name several windows (per
 // minute, per day): the soonest is when requests work again.

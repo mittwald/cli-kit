@@ -57,3 +57,14 @@ func TestText(t *testing.T) {
 		t.Error("a wait longer than the limit was taken")
 	}
 }
+
+func TestHints(t *testing.T) {
+	msg := "private at 2026-05-18T18:04:00Z, try again in 30s. private 2026-99-99T12:00:00Z"
+	got := Hints(msg)
+	if got != "2026-05-18T18:04:00Z, try again in 30s" {
+		t.Fatalf("hints = %q", got)
+	}
+	if d, ok := Text(got, now, time.Minute); !ok || d != 30*time.Second {
+		t.Fatalf("wait = %v, ok = %v", d, ok)
+	}
+}
