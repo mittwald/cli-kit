@@ -121,7 +121,9 @@ func (s *Scanner) TruncatedTrailer(data string, expectUsage bool) bool {
 			if name == "usage" {
 				return tail == "" || tail[0] == '{'
 			}
-			return trailer && (tail == "" || (stringMetadata(name) && tail[0] == '"'))
+			// Nullable string fields may be cut inside the null literal.
+			return trailer && (tail == "" || (stringMetadata(name) &&
+				(tail[0] == '"' || strings.HasPrefix("null", tail))))
 		}
 		if err != nil || !validMetadata(name, value) {
 			return false
