@@ -77,6 +77,26 @@ func effortErrors(value any) bool {
 	return false
 }
 
+// A field-keyed messages error may include the whole prompt. Extract
+// only the known context-limit phrase from direct validation strings.
+func messageLimit(value any) string {
+	fields, _ := value.(map[string]any)
+	entries, ok := fields["messages"].([]any)
+	if !ok {
+		entries = []any{fields["messages"]}
+	}
+	for _, entry := range entries {
+		if matchesHint(entry, "context_length_exceeded") {
+			return "context_length_exceeded"
+		}
+		text, _ := entry.(string)
+		if hint := contextLimitText.FindString(text); hint != "" {
+			return strings.ToLower(hint)
+		}
+	}
+	return ""
+}
+
 func (e ErrorFields) retryHint() string {
 	nested, _ := e.Error.(map[string]any)
 	// Gateways can flatten the error object or use type instead of code.
@@ -100,6 +120,9 @@ func (e ErrorFields) retryHint() string {
 			}
 		}
 	}
+	if hint := messageLimit(e.Errors); hint != "" {
+		return hint
+	}
 	if effort {
 		return "reasoning_effort"
 	}
@@ -122,6 +145,18 @@ func withDetail(message, detail string) string {
 var contextLimitText = regexp.MustCompile(`(?i)\b(prompt (is )?too long|prompt length exceeded|maximum context length|context length exceeded|input is too long|input too large|request exceeds maximum length)\b`)
 
 var effortText = regexp.MustCompile(`(?i)\breasoning[ _]effort\b`)
+
+// Efforts returns recognized reasoning settings in descending order.
+func Efforts() []string {
+	return []string{"max", "xhigh", "high", "medium", "low", "minimal", "none", "off"}
+}
+
+// Keep the rejected variant so callers can compare it with the requested
+// effort. Never copy a custom value or the list of expected alternatives.
+var effortVariant = func() *regexp.Regexp {
+	names := "(?:" + strings.Join(Efforts(), "|") + ")"
+	return regexp.MustCompile("(?i)\\bunknown variant (?:\"" + names + "\"|`" + names + "`)")
+}()
 
 func (e ErrorFields) message() string {
 	nested, _ := e.Error.(map[string]any)
@@ -157,6 +192,9 @@ func (e ErrorFields) message() string {
 	}
 	if effortText.MatchString(label) && !effortText.MatchString(message) {
 		message = "reasoning_effort: " + message
+	}
+	if hint := effortVariant.FindString(label); hint != "" && !effortVariant.MatchString(message) {
+		message = hint + ": " + message
 	}
 	if hints := retryafter.Hints(label); hints != "" && !strings.Contains(message, hints) {
 		message = hints + ": " + message

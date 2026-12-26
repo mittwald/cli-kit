@@ -111,7 +111,14 @@ func TestStreamArrayErrorMessage(t *testing.T) {
 }
 
 func TestStreamKeepsFinishedReplyWithTruncatedTrailer(t *testing.T) {
-	for _, trailer := range []string{`{"id":"id","choices":[],"usage":{"total_tokens":`, `{"choices":[],"usag`, `{"usage":{},"model":"cut`, "[DON"} {
+	for _, trailer := range []string{
+		`{"id":"id","choices":[],"usage":{"total_tokens":`,
+		`{"choices":[],"usag`,
+		`{"usage":{},"model":"cut`,
+		`{"usage":{},"created":1734`,
+		`{"choices":[],"model":"cut`,
+		"[DON",
+	} {
 		t.Run(trailer, func(t *testing.T) {
 			var calls atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

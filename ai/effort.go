@@ -4,9 +4,11 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/mittwald/cli-kit/ai/internal/provider"
 )
 
-var reasoningEffortFallbackOrder = []string{"max", "xhigh", "high", "medium", "low", "minimal", "none", "off"}
+var reasoningEffortFallbackOrder = provider.Efforts()
 
 // Efforts returns the known effort names, highest first.
 func Efforts() []string { return slices.Clone(reasoningEffortFallbackOrder) }
