@@ -282,7 +282,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 		reason  strings.Builder
 		split   thinkSplitter
 		started bool
-		done    bool // received [DONE] or lost only trailing usage
+		done    bool // received [DONE] or lost only the trailer
 	)
 	emit := func(ch Chunk) error {
 		if ch.Text == "" && ch.Reasoning == "" {
@@ -331,7 +331,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 		}
 		var ev chunkEvent
 		if err := sc.Decode(data, &ev); err != nil {
-			if out.Finish != "" && sc.TruncatedUsage(data) {
+			if out.Finish != "" && sc.TruncatedTrailer(data) {
 				done = true
 				break
 			}

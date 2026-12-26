@@ -179,7 +179,7 @@ func (s *Stream) Recv() (Event, error) {
 			Error *provider.ErrorFields `json:"error"`
 		}
 		if err := s.sc.Decode(data, &wire); err != nil {
-			if s.finished && s.sc.TruncatedUsage(data) {
+			if s.finished && s.sc.TruncatedTrailer(data) {
 				s.done = true
 				break
 			}
@@ -203,7 +203,7 @@ func (s *Stream) Recv() (Event, error) {
 		}
 		return ev, nil
 	}
-	// A read error accompanying [DONE] or a truncated usage trailer
+	// A read error accompanying [DONE] or a truncated trailer
 	// does not invalidate a completed response.
 	if err := s.sc.Err(); !s.done && err != nil {
 		return Event{}, err

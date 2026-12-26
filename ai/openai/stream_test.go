@@ -126,7 +126,7 @@ func TestRecvDoneWithReadError(t *testing.T) {
 	}
 }
 
-func TestRecvTruncatedUsageAfterFinish(t *testing.T) {
+func TestRecvTruncatedTrailerAfterFinish(t *testing.T) {
 	const finished = "data: " + `{"choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}` + "\n\n"
 	const partial = `data: {"choices":[],"usage":{"total_tokens":`
 	for _, tc := range []struct {
@@ -134,6 +134,11 @@ func TestRecvTruncatedUsageAfterFinish(t *testing.T) {
 		want              error
 	}{
 		{"usage", finished, partial, io.EOF},
+		{"short marker", finished, "data: [D", io.EOF},
+		{"partial marker", finished, "data: [DON", io.EOF},
+		{"missing bracket", finished, "data: [DONE", io.EOF},
+		{"marker before finish", "data: {}\n", "data: [DON", io.ErrUnexpectedEOF},
+		{"invalid marker", finished, "data: [DONEoops", io.ErrUnexpectedEOF},
 		{"missing brace", finished, `data: {"choices":[ ],"usage":{"total_tokens":4}`, io.EOF},
 		{"nonempty choice", finished, `data: {"choices":[{}],"usage":{`, io.ErrUnexpectedEOF},
 		{"usage before finish", "data: {}\n", partial, io.ErrUnexpectedEOF},
@@ -149,6 +154,36 @@ func TestRecvTruncatedUsageAfterFinish(t *testing.T) {
 				t.Fatal(err)
 			}
 			if _, err := s.Recv(); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRecvInvalidDoneAfterFinish(t *testing.T) {
+	const wire = "data: " + `{"choices":[{"finish_reason":"stop"}]}` + "\n\ndata: [DON"
+	reset := errors.New("connection reset")
+	for _, tc := range []struct {
+		name string
+		body io.Reader
+		want error
+	}{
+		{"unexpected EOF", io.MultiReader(strings.NewReader(wire), iotest.ErrReader(io.ErrUnexpectedEOF)), io.EOF},
+		{"reset", io.MultiReader(strings.NewReader(wire), iotest.ErrReader(reset)), reset},
+		{"terminated line", strings.NewReader(wire + "\n\n"), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewStream(io.NopCloser(iotest.DataErrReader(tc.body)))
+			defer s.Close()
+			if _, err := s.Recv(); err != nil {
+				t.Fatal(err)
+			}
+			_, err := s.Recv()
+			if tc.want == nil {
+				if _, ok := errors.AsType[*json.SyntaxError](err); !ok {
+					t.Fatalf("got %v, want syntax error", err)
+				}
+			} else if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
 		})

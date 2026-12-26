@@ -55,24 +55,28 @@ func contextLengthExceeded(code, typ any) bool {
 func (e ErrorFields) retryHint() string {
 	nested, _ := e.Error.(map[string]any)
 	// Gateways can flatten the error object or use type instead of code.
-	if contextLengthExceeded(e.Code, e.Type) || contextLengthExceeded(nested["code"], nested["type"]) {
+	if matchesHint(e.Error, "context_length_exceeded") || contextLengthExceeded(e.Code, e.Type) ||
+		contextLengthExceeded(nested["code"], nested["type"]) {
 		return "context_length_exceeded"
 	}
-	effort := matchesHint(e.Param, "reasoning_effort") || matchesHint(nested["param"], "reasoning_effort")
+	effort := matchesHint(e.Error, "reasoning_effort") || matchesHint(e.Param, "reasoning_effort") ||
+		matchesHint(nested["param"], "reasoning_effort")
 	// Check every validation entry for a context limit before falling back
 	// to an effort hint. Ignore echoed input and deeper request paths.
-	details, _ := e.Detail.([]any)
-	for _, item := range details {
-		field, _ := item.(map[string]any)
-		if contextLengthExceeded(field["code"], field["type"]) {
-			return "context_length_exceeded"
-		}
-		loc, _ := field["loc"].([]any)
-		if len(loc) == 2 && loc[0] == "body" {
-			loc = loc[1:]
-		}
-		if matchesHint(field["param"], "reasoning_effort") || (len(loc) == 1 && loc[0] == "reasoning_effort") {
-			effort = true
+	for _, group := range []any{e.Detail, e.Error} {
+		entries, _ := group.([]any)
+		for _, item := range entries {
+			field, _ := item.(map[string]any)
+			if contextLengthExceeded(field["code"], field["type"]) {
+				return "context_length_exceeded"
+			}
+			loc, _ := field["loc"].([]any)
+			if len(loc) == 2 && loc[0] == "body" {
+				loc = loc[1:]
+			}
+			if matchesHint(field["param"], "reasoning_effort") || (len(loc) == 1 && loc[0] == "reasoning_effort") {
+				effort = true
+			}
 		}
 	}
 	if effort {
@@ -93,10 +97,11 @@ func withDetail(message, detail string) string {
 }
 
 func (e ErrorFields) message() string {
-	nested, isObject := e.Error.(map[string]any)
+	nested, _ := e.Error.(map[string]any)
 	var message string
-	if isObject {
-		message = providerMessage(nested)
+	switch e.Error.(type) {
+	case map[string]any, []any:
+		message = providerMessage(e.Error)
 	}
 	// An explicit OpenAI error.message takes precedence. A fallback such
 	// as error.detail must not hide a sibling message from the gateway.
@@ -114,10 +119,8 @@ func (e ErrorFields) message() string {
 	if message != "" {
 		return message
 	}
-	if !isObject {
-		return providerMessage(e.Error)
-	}
-	return ""
+	label, _ := e.Error.(string)
+	return trimMessage(label)
 }
 
 var bracketedErrorLabel = regexp.MustCompile(`^\[[A-Za-z][A-Za-z0-9_.-]*\]\s+`)

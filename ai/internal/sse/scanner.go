@@ -64,13 +64,17 @@ func (s *Scanner) Decode(data string, v any) error {
 	return err
 }
 
-// TruncatedUsage identifies an incomplete final usage event after a
-// finished choice. Inspect top-level fields so a partial delta or error
-// containing the word "usage" cannot hide a stream failure.
-func (s *Scanner) TruncatedUsage(data string) bool {
+// TruncatedTrailer recognizes a final [DONE] marker or usage event cut
+// short by EOF. Callers must have already received a finish reason.
+func (s *Scanner) TruncatedTrailer(data string) bool {
 	if !s.unterminated || (s.Err() != nil && !errors.Is(s.Err(), io.ErrUnexpectedEOF)) {
 		return false
 	}
+	if data != "" && strings.HasPrefix("[DONE]", data) {
+		return true
+	}
+	// Inspect top-level fields so a partial delta or error containing
+	// the word "usage" cannot hide a stream failure.
 	dec := json.NewDecoder(strings.NewReader(data))
 	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
 		return false
