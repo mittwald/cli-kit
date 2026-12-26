@@ -123,6 +123,9 @@ func messageLimit(key string, value any) string {
 		entries = []any{value}
 	}
 	for _, entry := range entries {
+		if matchesHint(entry, "context_length_exceeded") {
+			return "context_length_exceeded"
+		}
 		text, _ := entry.(string)
 		// An input field can also echo user text. Only recognize an
 		// input-specific diagnostic at the start of a validation string.
@@ -131,9 +134,6 @@ func messageLimit(key string, value any) string {
 				return strings.ToLower(match[1])
 			}
 			continue
-		}
-		if matchesHint(entry, "context_length_exceeded") {
-			return "context_length_exceeded"
 		}
 		if hint := contextLimitText.FindString(text); hint != "" {
 			return strings.ToLower(hint)
@@ -194,7 +194,10 @@ var contextLimitText = regexp.MustCompile(`(?i)\b(prompt (is )?too long|prompt l
 
 var inputLimitText = regexp.MustCompile(`(?i)^(?:(?:the|your) )?(input (?:is too long|too large))\b`)
 
-var reasoningUnsupported = regexp.MustCompile(`(?i)\b(?:reasoning (?:is )?(?:not supported|unsupported)|(?:does not support|unsupported) reasoning)\b`)
+var reasoningUnsupported = regexp.MustCompile(`(?i)\b(?:` +
+	`reasoning (?:(?:is )?(?:not supported|unsupported)|isn['’]t supported)|` +
+	`(?:do(?:es)?(?: not|n['’]t) support|unsupported) reasoning` +
+	`)\b`)
 
 var parameterValidation = regexp.MustCompile(`(?i)\bfailed to validate (?:[0-9]{1,6} )?parameters?\b`)
 
