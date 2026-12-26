@@ -31,6 +31,7 @@ type ErrorFields struct {
 	ResetAt     any `json:"reset_at"`
 	Reset       any `json:"reset"`
 	RetryAfter  any `json:"retry_after"`
+	RetryAt     any `json:"retry_at"`
 }
 
 // Diagnostic returns the most specific recognized error message.
@@ -43,7 +44,7 @@ func (e ErrorFields) diagnostic(effort string) string {
 		e.Detail = []any{entry}
 	}
 	msg := e.message(effort)
-	for _, value := range []any{e.ResetAt, e.RetryAfter, e.Reset} {
+	for _, value := range []any{e.ResetAt, e.RetryAfter, e.Reset, e.RetryAt} {
 		reset := resetHint(value)
 		if reset == "" || strings.Contains(msg, reset) {
 			continue
@@ -131,8 +132,8 @@ func messageLimit(key string, value any) string {
 			return "context_length_exceeded"
 		}
 		text, _ := entry.(string)
-		// An input field can also echo user text. Only recognize an
-		// input-specific diagnostic at the start of a validation string.
+		// An input field can echo user text. Only recognize a known
+		// validation phrase at the start of a direct string.
 		if key == "input" {
 			if match := inputLimitText.FindStringSubmatch(strings.TrimSpace(text)); match != nil {
 				return strings.ToLower(match[1])
@@ -196,9 +197,10 @@ func withDetail(message, detail string) string {
 // Keep only recognized phrases, never arbitrary labels or input.
 var contextLimitText = regexp.MustCompile(`(?i)\b(prompt (is )?too long|prompt length exceeded|maximum context length|context length exceeded|input is too long|input too large|request exceeds maximum length)\b`)
 
-var inputLimitText = regexp.MustCompile(`(?i)^(?:(?:the|your) )?(input (?:is too long|too large)|maximum context length exceeded|context length exceeded)\b`)
+var inputLimitText = regexp.MustCompile(`(?i)^(?:(?:the|your) )?((?:input|prompt) is too long|input too large|(?:maximum )?context length exceeded)\b`)
 
 var reasoningRejection = regexp.MustCompile(`(?i)\b(?:` +
+	`invalid reasoning value|reasoning (?:value )?(?:is )?invalid|` +
 	`reasoning (?:(?:is )?(?:not supported|unsupported)|isn['’]t supported)|` +
 	`(?:do(?:es)?(?: not|n['’]t) support|unsupported|invalid value for) reasoning` +
 	`)\b`)
@@ -350,7 +352,8 @@ func providerMessage(value any) string {
 		fields := ErrorFields{
 			Error: v["error"], Errors: v["errors"], Message: v["message"], Msg: v["msg"],
 			Detail: v["detail"], Description: v["error_description"],
-			ResetAt: v["reset_at"], RetryAfter: v["retry_after"], Reset: v["reset"],
+			ResetAt: v["reset_at"], Reset: v["reset"],
+			RetryAfter: v["retry_after"], RetryAt: v["retry_at"],
 		}
 		return fields.Diagnostic()
 	case []any:

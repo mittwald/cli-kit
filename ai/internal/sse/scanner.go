@@ -84,7 +84,7 @@ func (s *Scanner) TruncatedTrailer(data string, expectUsage bool) bool {
 	// For a single finished choice with usage requested, a final chat
 	// chunk can start with metadata before its empty choices and usage.
 	// Still reject any evidence of more output or a provider error.
-	trailer := false
+	trailer, sawUsage := false, false
 	for {
 		rest := strings.TrimSpace(data[dec.InputOffset():])
 		if rest == "" || rest == "," {
@@ -96,21 +96,13 @@ func (s *Scanner) TruncatedTrailer(data string, expectUsage bool) bool {
 		key, err := dec.Token()
 		if errors.Is(err, io.ErrUnexpectedEOF) {
 			partial := strings.TrimSpace(strings.TrimPrefix(rest, ","))
-			return partialTrailerKey(partial, trailer)
+			return partialTrailerKey(partial, trailer, sawUsage)
 		}
 		name, ok := key.(string)
 		if err != nil || !ok {
 			return false
 		}
-		if name == "choices" {
-			var choices []json.RawMessage
-			if dec.Decode(&choices) != nil || choices == nil || len(choices) > 0 {
-				return false
-			}
-			trailer = true
-			continue
-		}
-		if name != "usage" && name != "created" && !stringMetadata(name) {
+		if name != "usage" && name != "choices" && name != "created" && !stringMetadata(name) {
 			return false
 		}
 		var value json.RawMessage
@@ -121,6 +113,11 @@ func (s *Scanner) TruncatedTrailer(data string, expectUsage bool) bool {
 			if name == "usage" {
 				return tail == "" || tail[0] == '{'
 			}
+			// After complete usage, an empty choices array may be cut
+			// before its closing bracket. Never accept a partial element.
+			if name == "choices" {
+				return sawUsage && (tail == "" || tail == "[")
+			}
 			// Nullable string fields may be cut inside the null literal.
 			return trailer && (tail == "" || (stringMetadata(name) &&
 				(tail[0] == '"' || strings.HasPrefix("null", tail))))
@@ -128,7 +125,10 @@ func (s *Scanner) TruncatedTrailer(data string, expectUsage bool) bool {
 		if err != nil || !validMetadata(name, value) {
 			return false
 		}
-		if name == "usage" || (expectUsage && name == "object" && string(value) == `"chat.completion.chunk"`) {
+		if name == "usage" {
+			sawUsage = true
+		}
+		if sawUsage || name == "choices" || (expectUsage && name == "object" && string(value) == `"chat.completion.chunk"`) {
 			trailer = true
 		}
 	}
@@ -140,13 +140,13 @@ func stringMetadata(key string) bool {
 	return slices.Contains(stringFields, key)
 }
 
-func partialTrailerKey(partial string, trailer bool) bool {
+func partialTrailerKey(partial string, trailer, sawUsage bool) bool {
 	key, ok := strings.CutPrefix(partial, `"`)
 	// A single "c" or "m" could also begin choices or message.
 	if !ok || key == "" || key == "c" || key == "m" {
 		return false
 	}
-	if strings.HasPrefix("usage", key) {
+	if strings.HasPrefix("usage", key) || (sawUsage && strings.HasPrefix("choices", key)) {
 		return true
 	}
 	if !trailer {
@@ -160,6 +160,8 @@ func validMetadata(name string, value json.RawMessage) bool {
 	switch name {
 	case "usage":
 		return value[0] == '{'
+	case "choices":
+		return value[0] == '[' && len(bytes.TrimSpace(value[1:len(value)-1])) == 0
 	case "created":
 		_, err := strconv.ParseUint(string(value), 10, 64)
 		return err == nil
