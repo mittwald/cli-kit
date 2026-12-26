@@ -18,24 +18,26 @@ import (
 // ErrorFields limits decoding to diagnostic fields. Responses may also
 // contain an entire echoed request, which must stay out of error messages.
 type ErrorFields struct {
-	Error       any `json:"error"`
-	Errors      any `json:"errors"`
-	Loc         any `json:"loc"`
-	Code        any `json:"code"`
-	Type        any `json:"type"`
-	Param       any `json:"param"`
-	Message     any `json:"message"`
-	Msg         any `json:"msg"`
-	Detail      any `json:"detail"`
-	Description any `json:"error_description"`
-	ResetAt     any `json:"reset_at"`
-	Reset       any `json:"reset"`
-	RetryAfter  any `json:"retry_after"`
-	RetryAt     any `json:"retry_at"`
+	Error          any `json:"error"`
+	Errors         any `json:"errors"`
+	Loc            any `json:"loc"`
+	Code           any `json:"code"`
+	Type           any `json:"type"`
+	Param          any `json:"param"`
+	Message        any `json:"message"`
+	Msg            any `json:"msg"`
+	Detail         any `json:"detail"`
+	Description    any `json:"error_description"`
+	ResetAt        any `json:"reset_at"`
+	Reset          any `json:"reset"`
+	RetryAfter     any `json:"retry_after"`
+	RetryAt        any `json:"retry_at"`
+	RateLimitReset any `json:"rate_limit_reset"`
 	// Some gateways use camelCase for the same reset timestamps.
-	ResetAtCamel    any `json:"resetAt"`
-	RetryAfterCamel any `json:"retryAfter"`
-	RetryAtCamel    any `json:"retryAt"`
+	ResetAtCamel        any `json:"resetAt"`
+	RetryAfterCamel     any `json:"retryAfter"`
+	RetryAtCamel        any `json:"retryAt"`
+	RateLimitResetCamel any `json:"rateLimitReset"`
 }
 
 // Diagnostic returns the most specific recognized error message.
@@ -50,7 +52,7 @@ func (e ErrorFields) diagnostic(effort string) string {
 	msg := e.message(effort)
 	for _, value := range []any{
 		e.ResetAt, e.ResetAtCamel, e.RetryAfter, e.RetryAfterCamel,
-		e.Reset, e.RetryAt, e.RetryAtCamel,
+		e.Reset, e.RetryAt, e.RetryAtCamel, e.RateLimitReset, e.RateLimitResetCamel,
 	} {
 		reset := resetHint(value)
 		if reset == "" || strings.Contains(msg, reset) {
@@ -102,6 +104,14 @@ func matchesHint(value any, hint string) bool {
 	return strings.EqualFold(strings.TrimSpace(s), hint)
 }
 
+// A diagnostic can be followed by a colon and the rejected input.
+// Match only the complete label, leaving structured code fields exact.
+func matchesDiagnostic(value any, hint string) bool {
+	text, _ := value.(string)
+	label, _, _ := strings.Cut(text, ":")
+	return matchesHint(label, hint)
+}
+
 func contextLengthExceeded(code, typ any) bool {
 	return matchesHint(code, "context_length_exceeded") || matchesHint(typ, "context_length_exceeded")
 }
@@ -135,7 +145,7 @@ func messageLimit(key string, value any) string {
 		entries = []any{value}
 	}
 	for _, entry := range entries {
-		if matchesHint(entry, "context_length_exceeded") {
+		if matchesDiagnostic(entry, "context_length_exceeded") {
 			return "context_length_exceeded"
 		}
 		text, _ := entry.(string)
@@ -157,7 +167,7 @@ func messageLimit(key string, value any) string {
 func (e ErrorFields) retryHint() string {
 	nested, _ := e.Error.(map[string]any)
 	// Gateways can flatten the error object or use type instead of code.
-	if matchesHint(e.Error, "context_length_exceeded") || contextLengthExceeded(e.Code, e.Type) ||
+	if matchesDiagnostic(e.Error, "context_length_exceeded") || contextLengthExceeded(e.Code, e.Type) ||
 		contextLengthExceeded(nested["code"], nested["type"]) {
 		return "context_length_exceeded"
 	}
@@ -285,6 +295,9 @@ func (e ErrorFields) message(effort string) string {
 	}
 	// Normalize only the known parameter name, never its rejected value.
 	label = quotedReasoning.ReplaceAllString(label, "reasoning")
+	if matchesDiagnostic(label, "Invalid reasoning") && !matchesDiagnostic(message, "Invalid reasoning") {
+		message = "Invalid reasoning: " + message
+	}
 	for _, pattern := range []*regexp.Regexp{parameterValidation, reasoningRejection} {
 		if hint := pattern.FindString(label); hint != "" && !pattern.MatchString(message) {
 			message = hint + ": " + message
@@ -368,6 +381,7 @@ func providerMessage(value any) string {
 			ResetAt: v["reset_at"], Reset: v["reset"],
 			RetryAfter: v["retry_after"], RetryAt: v["retry_at"],
 			ResetAtCamel: v["resetAt"], RetryAfterCamel: v["retryAfter"], RetryAtCamel: v["retryAt"],
+			RateLimitReset: v["rate_limit_reset"], RateLimitResetCamel: v["rateLimitReset"],
 		}
 		return fields.Diagnostic()
 	case []any:
