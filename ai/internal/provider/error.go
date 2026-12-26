@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,18 +29,21 @@ type ErrorFields struct {
 	Detail      any `json:"detail"`
 	Description any `json:"error_description"`
 	ResetAt     any `json:"reset_at"`
+	Reset       any `json:"reset"`
 	RetryAfter  any `json:"retry_after"`
 }
 
 // Diagnostic returns the most specific recognized error message.
-func (e ErrorFields) Diagnostic() string {
+func (e ErrorFields) Diagnostic() string { return e.diagnostic("") }
+
+func (e ErrorFields) diagnostic(effort string) string {
 	// Gateways can send a single validation entry instead of an array.
 	// Use the same message and retry rules for both shapes.
 	if entry, ok := e.Detail.(map[string]any); ok {
 		e.Detail = []any{entry}
 	}
-	msg := e.message()
-	for _, value := range []any{e.ResetAt, e.RetryAfter} {
+	msg := e.message(effort)
+	for _, value := range []any{e.ResetAt, e.RetryAfter, e.Reset} {
 		reset := resetHint(value)
 		if reset == "" || strings.Contains(msg, reset) {
 			continue
@@ -192,11 +196,11 @@ func withDetail(message, detail string) string {
 // Keep only recognized phrases, never arbitrary labels or input.
 var contextLimitText = regexp.MustCompile(`(?i)\b(prompt (is )?too long|prompt length exceeded|maximum context length|context length exceeded|input is too long|input too large|request exceeds maximum length)\b`)
 
-var inputLimitText = regexp.MustCompile(`(?i)^(?:(?:the|your) )?(input (?:is too long|too large))\b`)
+var inputLimitText = regexp.MustCompile(`(?i)^(?:(?:the|your) )?(input (?:is too long|too large)|maximum context length exceeded|context length exceeded)\b`)
 
-var reasoningUnsupported = regexp.MustCompile(`(?i)\b(?:` +
+var reasoningRejection = regexp.MustCompile(`(?i)\b(?:` +
 	`reasoning (?:(?:is )?(?:not supported|unsupported)|isn['’]t supported)|` +
-	`(?:do(?:es)?(?: not|n['’]t) support|unsupported) reasoning` +
+	`(?:do(?:es)?(?: not|n['’]t) support|unsupported|invalid value for) reasoning` +
 	`)\b`)
 
 var parameterValidation = regexp.MustCompile(`(?i)\bfailed to validate (?:[0-9]{1,6} )?parameters?\b`)
@@ -208,14 +212,27 @@ func Efforts() []string {
 	return []string{"max", "xhigh", "high", "medium", "low", "minimal", "none", "off"}
 }
 
-// Keep the rejected variant so callers can compare it with the requested
-// effort. Never copy a custom value or the list of expected alternatives.
-var effortVariant = func() *regexp.Regexp {
-	names := "(?:" + strings.Join(Efforts(), "|") + ")"
-	return regexp.MustCompile("(?i)\\bunknown variant (?:\"" + names + "\"|`" + names + "`)")
-}()
+var effortVariant = regexp.MustCompile("(?i)\\bunknown variant (?:\"([^\"\\r\\n]+)\"|`([^`\\r\\n]+)`)")
 
-func (e ErrorFields) message() string {
+// Keep standard variants for callers that compare the rejected value.
+// Only classify a custom variant if it matches the sent effort, without
+// exposing the value or the list of expected alternatives.
+func variantHint(label, effort string) string {
+	match := effortVariant.FindStringSubmatch(label)
+	if match == nil {
+		return ""
+	}
+	variant := match[1] + match[2]
+	if slices.Contains(Efforts(), strings.ToLower(variant)) {
+		return match[0]
+	}
+	if strings.EqualFold(variant, strings.TrimSpace(effort)) {
+		return "reasoning_effort"
+	}
+	return ""
+}
+
+func (e ErrorFields) message(effort string) string {
 	nested, _ := e.Error.(map[string]any)
 	var message string
 	switch e.Error.(type) {
@@ -250,7 +267,10 @@ func (e ErrorFields) message() string {
 	if effortText.MatchString(label) && !effortText.MatchString(message) {
 		message = "reasoning_effort: " + message
 	}
-	for _, pattern := range []*regexp.Regexp{parameterValidation, effortVariant, reasoningUnsupported} {
+	if hint := variantHint(label, effort); hint != "" && !strings.Contains(message, hint) {
+		message = hint + ": " + message
+	}
+	for _, pattern := range []*regexp.Regexp{parameterValidation, reasoningRejection} {
 		if hint := pattern.FindString(label); hint != "" && !pattern.MatchString(message) {
 			message = hint + ": " + message
 		}
@@ -266,7 +286,7 @@ var bracketedErrorLabel = regexp.MustCompile(`^\[[A-Za-z][A-Za-z0-9_.-]*\]\s+`)
 // ReadErrorMessage reads at most one bounded error response. A JSON prefix
 // can include private input before the actual diagnostic, so never use it
 // as a plain-text fallback.
-func ReadErrorMessage(r io.Reader) string {
+func ReadErrorMessage(r io.Reader, effort string) string {
 	const limit = 16 << 20
 	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil || len(raw) > limit {
@@ -289,7 +309,7 @@ func ReadErrorMessage(r io.Reader) string {
 		if json.Unmarshal(raw, &fields) != nil {
 			return ""
 		}
-		return fields.Diagnostic()
+		return fields.diagnostic(effort)
 	case '[':
 		// Some gateways return the validation list without a detail wrapper.
 		var details []any
@@ -330,7 +350,7 @@ func providerMessage(value any) string {
 		fields := ErrorFields{
 			Error: v["error"], Errors: v["errors"], Message: v["message"], Msg: v["msg"],
 			Detail: v["detail"], Description: v["error_description"],
-			ResetAt: v["reset_at"], RetryAfter: v["retry_after"],
+			ResetAt: v["reset_at"], RetryAfter: v["retry_after"], Reset: v["reset"],
 		}
 		return fields.Diagnostic()
 	case []any:

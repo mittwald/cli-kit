@@ -259,7 +259,7 @@ func (c *Endpoint) streamOnce(ctx context.Context, req *Request, on func(Chunk) 
 	}
 	defer hresp.Body.Close()
 	if hresp.StatusCode/100 != 2 {
-		return nil, c.httpError(hresp)
+		return nil, c.chatHTTPError(hresp, req.ReasoningEffort, req.Extra)
 	}
 	mt, _, _ := mime.ParseMediaType(hresp.Header.Get("Content-Type"))
 	if mt == "application/json" || c.cfg.NonStreaming {
@@ -572,10 +572,21 @@ func (e *Error) parameterRejection() bool {
 }
 
 func (c *Endpoint) httpError(resp *http.Response) error {
-	msg := provider.ReadErrorMessage(resp.Body)
-	e := &Error{Provider: c.cfg.Name, Status: resp.StatusCode, Message: msg}
+	return c.chatHTTPError(resp, "", nil)
+}
+
+func (c *Endpoint) chatHTTPError(resp *http.Response, effort string, extra map[string]any) error {
+	// Extra fields override the typed payload on the wire.
+	if override, ok := extra["reasoning_effort"]; ok {
+		effort, _ = override.(string)
+	}
+	e := &Error{Provider: c.cfg.Name, Status: resp.StatusCode}
+	if !e.parameterRejection() {
+		effort = ""
+	}
+	e.Message = provider.ReadErrorMessage(resp.Body, effort)
 	if e.parameterRejection() {
-		e.Unsupported = unsupported(msg)
+		e.Unsupported = unsupported(e.Message)
 	}
 	e.SetResponse(resp)
 	return e
@@ -783,7 +794,7 @@ func (c *Endpoint) OpenStreamWith(ctx context.Context, payload openai.ChatComple
 	}
 	if res.StatusCode/100 != 2 {
 		defer res.Body.Close()
-		return nil, c.httpError(res)
+		return nil, c.chatHTTPError(res, payload.ReasoningEffort, extra)
 	}
 	if singleChoiceUsage(payload.StreamOptions != nil && payload.StreamOptions.IncludeUsage, extra) {
 		return openai.NewStreamWithUsage(res.Body), nil

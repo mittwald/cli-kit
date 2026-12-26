@@ -183,3 +183,33 @@ func TestOpenStreamTruncatedUsageHeader(t *testing.T) {
 		})
 	}
 }
+
+func TestMaskedCustomEffortVariant(t *testing.T) {
+	const rejection = `{"msg":"Bad request","error":"unknown variant \"provider-high\", expected private"}`
+	for _, tc := range []struct {
+		name, effort string
+		extra        map[string]any
+		body, want   string
+	}{
+		{"custom effort", "provider-high", nil, rejection, "reasoning_effort: Bad request"},
+		{"backticks", "provider-high", nil, strings.ReplaceAll(rejection, `\"`, "`"), "reasoning_effort: Bad request"},
+		{"different effort", "high", nil, rejection, "Bad request"},
+		{"unrelated variant", "provider", nil, rejection, "Bad request"},
+		{"no effort", "", nil, rejection, "Bad request"},
+		{"overridden", "provider-high", map[string]any{"reasoning_effort": "low"}, rejection, "Bad request"},
+		{"extra", "low", map[string]any{"reasoning_effort": "provider-high"}, rejection, "reasoning_effort: Bad request"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, tc.body, http.StatusUnprocessableEntity)
+			}))
+			defer srv.Close()
+			c := NewOpenAI(Config{BaseURL: srv.URL})
+			_, err := c.OpenStreamWith(t.Context(), openai.ChatCompletionRequest{ReasoningEffort: tc.effort}, tc.extra)
+			e, ok := errors.AsType[*Error](err)
+			if !ok || e.Message != tc.want || strings.Contains(err.Error(), "provider-high") {
+				t.Fatalf("got %#v, want %q and redacted error", err, tc.want)
+			}
+		})
+	}
+}
