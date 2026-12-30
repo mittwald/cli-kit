@@ -1,0 +1,85 @@
+#!/bin/bash
+# Source once. notice_info "Reading " path "$file" text " at " time "$start"
+# Writes to the caller's stderr, even when it changes between messages.
+# Save background job PIDs before logging. Starting the coprocess replaces $!.
+_cli_notice_file=${BASH_SOURCE[0]}
+[[ $_cli_notice_file == /* ]] || _cli_notice_file=$PWD/$_cli_notice_file
+_cli_notice_file=${_cli_notice_file%/*}/cli-notice
+
+notice_available() { [[ -f $_cli_notice_file && -x $_cli_notice_file ]]; }
+
+# Close before a bare 'wait' or to pick up changed settings. Otherwise Bash
+# closes the coprocess pipes automatically when this shell exits.
+notice_close() {
+    local pid=${_CLI_NOTICE_PID:-} fd=${_CLI_NOTICE[1]:-}
+    if [[ ${_cli_notice_owner:-} == "$BASHPID" && -n $pid ]]; then
+        [[ -z $fd ]] || exec {fd}>&-
+        wait "$pid" || :
+    fi
+    unset _cli_notice_owner
+}
+
+_cli_notice_start() {
+    local ready
+    if ! notice_available; then
+        printf '%s\n' 'cli-notice missing. Extract cli-notice beside lib-notice.' >&2
+        return 1
+    fi
+    coproc _CLI_NOTICE { exec "$_cli_notice_file" --stream; }
+    _cli_notice_owner=$BASHPID
+    if ! IFS= read -r -d '' -u "${_CLI_NOTICE[0]}" ready || [[ $ready != ready/1 ]]; then
+        notice_close
+        return 1
+    fi
+}
+
+# One NUL-delimited request and reply per call. Bash strings cannot contain
+# NUL, so newlines, tabs, backslashes and percent signs need no quoting.
+_cli_notice() {
+    local level=$1 tty=0 reply role
+    # Count bytes, including every field terminator and the final empty role.
+    local LC_ALL=C
+    local size=$(( ${#level} + 4 ))
+    shift
+    if (( $# % 2 != 1 )); then
+        printf '%s\n' "usage: notice_$level MESSAGE [ROLE VALUE]..." >&2
+        return 2
+    fi
+    if (( $# > 2049 )); then
+        printf '%s\n' 'notice: too many values' >&2
+        return 2
+    fi
+    size=$(( size + ${#1} + 1 ))
+    local -a fields=("$1")
+    shift
+    while (( $# )); do
+        role=$1
+        case $role in
+            text|date|time|detail|ref|path) fields+=("$role" "$2") ;;
+            *) printf '%s\n' 'notice: expected text, date, time, detail, ref or path' >&2; return 2 ;;
+        esac
+        size=$(( size + ${#1} + ${#2} + 2 ))
+        shift 2
+    done
+    if (( size > 1048576 )); then
+        printf '%s\n' 'notice: message exceeds 1 MiB' >&2
+        return 2
+    fi
+    # Coprocess descriptors are private to the shell that opened them.
+    if [[ ${_cli_notice_owner:-} != "$BASHPID" || -z ${_CLI_NOTICE_PID:-} ]]; then
+        _cli_notice_start || return 1
+    fi
+    [[ -t 2 ]] && tty=1
+    if ! printf '%s\0' "$level" "$tty" "${fields[@]}" '' >&"${_CLI_NOTICE[1]}" ||
+       ! IFS= read -r -d '' -u "${_CLI_NOTICE[0]}" reply; then
+        notice_close
+        return 1
+    fi
+    printf '%s' "$reply" >&2
+}
+
+notice_error() { _cli_notice error "$@"; }
+notice_warn()  { _cli_notice warn "$@"; }
+notice_info()  { _cli_notice info "$@"; }
+notice_ok()    { _cli_notice ok "$@"; }
+notice_debug() { _cli_notice debug "$@"; }

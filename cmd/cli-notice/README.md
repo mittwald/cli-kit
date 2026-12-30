@@ -1,0 +1,117 @@
+# cli-notice
+
+Print messages from scripts with the same themes, value colors and redaction
+as [cli-kit/notice](https://github.com/mittwald/cli-kit/tree/main/notice).
+The command writes a single notice to stderr. For repeated calls the Bash
+and Python bindings start one child on first use and reuse it over private
+pipes. There is no service to install.
+
+## Install
+
+Download the archive for your system and `checksums.txt` from the same
+[release](https://github.com/mittwald/cli-kit/releases). Compare the archive's
+SHA-256 digest with its entry in that file. Extract it into its own directory.
+Keep the executable, `lib-notice` and `cli_notice.py` together. The examples
+below run in that directory.
+
+| Platform | Architectures | Archive |
+|---|---|---|
+| Linux | amd64, arm64, armv7 | tar.gz |
+| macOS (darwin) | amd64, arm64 | tar.gz |
+| FreeBSD | amd64, arm64 | tar.gz |
+| Windows | amd64, arm64 | zip |
+
+The file name is `cli-notice-<version>-<os>-<arch>.<archive>`, with no
+leading `v` in the version. Windows uses `cli-notice.exe`. The two bindings
+use only Bash 5 or Python 3.8+ and the executable. On macOS, use a recent
+Bash for the coprocess support. The command alone can also be built with
+`go build ./cmd/cli-notice` in a checkout.
+
+## One message
+
+```sh
+./cli-notice info "Starting backup"
+./cli-notice warn --theme badge --scheme pastel "Retrying"
+./cli-notice error -- "$message"
+```
+
+The levels are `error`, `warn`, `info`, `ok` and `debug`. The command joins
+message arguments with spaces. Use `--` before arbitrary text. The level
+does not determine the exit status. Invalid arguments produce an error.
+Run `./cli-notice --help` for the flags and `./cli-notice --version` for the
+build version. Avoid secrets in command arguments, which can be visible in
+process listings. All modes strip terminal controls and redact recognizable
+credentials, including those split across marked values. Keep secrets out
+of logs even with redaction.
+
+## Bash
+
+```bash
+export CLI_NOTICE_THEME=bar CLI_NOTICE_SCHEME=pastel CLI_NOTICE_DEBUG=1
+source ./lib-notice
+notice_info "Reading " path "$HOME/data.csv" text " on " ref "main"
+notice_warn "Retry at " time "09:30"
+notice_debug "Second attempt"
+notice_ok "Saved " detail 12 text " rows"
+notice_close
+```
+
+Pass a message followed by pairs of role and value. The roles are `text`,
+`date`, `time`, `detail`, `ref` and `path`. Use `notice_available` to check
+for the executable. Starting the coprocess changes `$!`. Save any background
+job's PID with `job=$!` before logging and use `wait "$job"`. Call
+`notice_close` before a bare `wait`, which also waits for the renderer.
+
+## Python
+
+```python
+import cli_notice as notice
+
+notice.info("Reading ", notice.path("data.csv"), " on ", notice.ref("main"))
+notice.warn("Retry at ", notice.time("09:30"))
+notice.error("Missing entry for ", notice.date("2026-12-30"))
+notice.ok("Saved ", notice.detail(12), " rows")
+```
+
+Put the extracted directory on `sys.path` when running from elsewhere.
+Pass ordinary arguments or values marked with the five role functions.
+Use `notice.available()` to check for the executable. Threads share one
+renderer. Forked processes start their own.
+
+## Settings
+
+Both bindings concatenate parts literally, including spaces, percent signs
+and newlines. Each call waits for the reply and writes it to the caller's
+current stderr. Export settings before the first call. Closing is optional.
+Call `notice_close` or `notice.close()` to pick up changed settings on the
+next message. Command flags take precedence over the environment.
+
+| Variable | Flag | Choices | Default |
+|---|---|---|---|
+| `CLI_NOTICE_THEME` | `--theme` | line, badge, bar, block | line |
+| `CLI_NOTICE_SCHEME` | `--scheme` | default, muted, deep, pastel, nexus | default |
+| `CLI_NOTICE_BACKGROUND` | `--background` | auto (reads COLORFGBG), dark, light | auto |
+| `CLI_NOTICE_COLOR` | `--color` | auto, always, never | auto |
+| `CLI_NOTICE_DEBUG` | `--debug` | 1 enables debug messages | 0 |
+| `CLI_NOTICE_PADDING` | `--padding` | left,right columns, each 0 to 255 | 1,1 |
+| `CLI_NOTICE_NO_FILL` | `--no-fill` | 1 stops bar and block backgrounds at the text | 0 |
+
+Automatic color requires terminal stderr and respects `NO_COLOR` and
+`TERM=dumb`. Set `COLORTERM=truecolor` or `24bit` for RGB. Other terminals
+get the nearest 256-color equivalents.
+
+## Stream protocol v1
+
+`cli-notice --stream` sends `ready/1` on stdout at startup. All fields
+and replies, including the greeting, end in one NUL byte. Send UTF-8 fields
+on stdin in this order.
+
+1. Lowercase level and terminal flag (`1` if current stderr is a terminal, `0` otherwise).
+2. Initial plain text, which may be empty.
+3. Zero or more role and value pairs, followed by an empty role.
+
+Each request is limited to 1 MiB including delimiters and 1,024 pairs.
+Read one reply before sending the next request. It contains the rendered
+message including its final newline, or an empty string for suppressed debug
+output. Diagnostics go to stderr. Invalid frames end the process with an
+error. Close stdin between requests to stop the renderer.

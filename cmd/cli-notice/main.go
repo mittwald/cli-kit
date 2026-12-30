@@ -1,0 +1,161 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/pflag"
+
+	"github.com/mittwald/cli-kit/buildinfo"
+	"github.com/mittwald/cli-kit/notice"
+	"github.com/mittwald/cli-kit/term"
+	"github.com/mittwald/cli-kit/theme"
+)
+
+type settings struct {
+	layout, scheme, background, color, padding string
+	debug, noFill                              bool
+}
+
+func setting(name, fallback string) string {
+	if s := os.Getenv("CLI_NOTICE_" + name); s != "" {
+		return s
+	}
+	return fallback
+}
+
+func (s settings) options() (notice.Options, error) {
+	opts := notice.Options{Debug: s.debug}
+	for _, t := range notice.Themes {
+		if t.Name == s.layout {
+			opts.Theme = t
+			break
+		}
+	}
+	if opts.Theme.Name == "" {
+		return opts, errors.New("invalid theme (use line, badge, bar or block)")
+	}
+	scheme, ok := theme.ParseScheme(s.scheme)
+	if !ok {
+		return opts, errors.New("invalid scheme (use default, muted, deep, pastel or nexus)")
+	}
+	opts.Theme = opts.Theme.WithColors(notice.Schemes[scheme])
+	switch s.background {
+	case "dark":
+		opts.Background = notice.BackgroundDark
+	case "light":
+		opts.Background = notice.BackgroundLight
+	case "auto":
+	default:
+		return opts, errors.New("invalid background (use auto, dark or light)")
+	}
+	if s.padding != "" {
+		l, r, _ := strings.Cut(s.padding, ",")
+		left, errL := strconv.ParseUint(l, 10, 8)
+		right, errR := strconv.ParseUint(r, 10, 8)
+		if errL != nil || errR != nil {
+			return opts, errors.New("invalid padding (use left,right in 0..255)")
+		}
+		opts.Theme = opts.Theme.WithPadding(int(left), int(right))
+	}
+	opts.Theme.NoFill = s.noFill
+	return opts, nil
+}
+
+func parseLevel(name string) (notice.Level, bool) {
+	for _, level := range notice.Levels {
+		if strings.ToLower(level.String()) == name {
+			return level, true
+		}
+	}
+	return 0, false
+}
+
+func run(args []string, in io.Reader, out, stderr io.Writer) error {
+	var s settings
+	var stream, help, version bool
+	flags := pflag.NewFlagSet("cli-notice", pflag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	flags.StringVar(&s.layout, "theme", "line", "line, badge, bar or block")
+	flags.StringVar(&s.scheme, "scheme", "default", "default, muted, deep, pastel or nexus")
+	flags.StringVar(&s.background, "background", "auto", "auto, dark or light")
+	flags.StringVar(&s.color, "color", "auto", "auto, always or never")
+	flags.StringVar(&s.padding, "padding", "1,1", "left,right badge padding")
+	flags.BoolVar(&s.debug, "debug", false, "show debug messages")
+	flags.BoolVar(&s.noFill, "no-fill", false, "stop backgrounds at the text")
+	flags.BoolVar(&stream, "stream", false, "read framed notices from stdin and reply on stdout")
+	flags.BoolVarP(&help, "help", "h", false, "show this help")
+	flags.BoolVar(&version, "version", false, "show the version")
+	if err := flags.Parse(args); err != nil {
+		// Flag parser errors can contain arbitrary message text.
+		return errors.New("invalid flag, see --help (use -- before literal messages)")
+	}
+	if help {
+		_, err := fmt.Fprint(out, "Usage: cli-notice [flags] error|warn|info|ok|debug [--] MESSAGE...\n"+
+			"       cli-notice --stream [flags]\n\nPrint a notice on stderr. Flags override CLI_NOTICE_* settings.\n\n"+flags.FlagUsages())
+		return err
+	}
+	if version {
+		_, err := fmt.Fprintln(out, "cli-notice", buildinfo.Get())
+		return err
+	}
+	// Keep flag defaults independent of the environment so --help never
+	// copies arbitrary values from it into terminal output.
+	flags.VisitAll(func(f *pflag.Flag) {
+		if f.Changed {
+			return
+		}
+		switch f.Name {
+		case "theme", "scheme", "background", "color", "padding":
+			_ = f.Value.Set(setting(strings.ToUpper(f.Name), f.DefValue))
+		case "debug":
+			s.debug = setting("DEBUG", "0") == "1"
+		case "no-fill":
+			s.noFill = setting("NO_FILL", "0") == "1"
+		}
+	})
+	opts, err := s.options()
+	if err != nil {
+		if !stream {
+			return err
+		}
+		// Bad environment settings should not silence a script's diagnostics.
+		fmt.Fprintln(stderr, "cli-notice:", err, "- using line/default")
+		opts = notice.Options{Debug: s.debug}
+	}
+	mode, err := term.ParseColorMode(s.color)
+	if err != nil {
+		if !stream {
+			return errors.New("invalid color mode (use auto, always or never)")
+		}
+		fmt.Fprintln(stderr, "cli-notice: invalid color mode - using auto")
+		mode = term.ColorAuto
+	}
+	previous := term.CurrentColorMode()
+	defer term.SetColorMode(previous)
+	if stream {
+		if flags.NArg() != 0 {
+			return errors.New("--stream takes no positional arguments")
+		}
+		return serve(in, out, opts, mode)
+	}
+	level, ok := parseLevel(flags.Arg(0))
+	if !ok || flags.NArg() < 2 {
+		return errors.New("expected a level and a message, see --help")
+	}
+	term.SetColorMode(mode)
+	opts.Writer = stderr
+	notice.New(opts).Notify(level, "%s", strings.Join(flags.Args()[1:], " "))
+	return nil
+}
+
+func main() {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "cli-notice:", err)
+		os.Exit(1)
+	}
+}
