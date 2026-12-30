@@ -98,7 +98,7 @@ jobs:
           go-version: stable
       - name: Check shell scripts
         run: shellcheck bindings/bash/lib-notice bindings/check-archives.sh
-      - uses: goreleaser/goreleaser-action@v6
+      - uses: goreleaser/goreleaser-action@v7
         with:
           version: v2.20.7
           args: release --snapshot --clean

@@ -24,7 +24,7 @@ jobs:
           go vet ./...
           go test -race ./...
       - name: Package cli-notice
-        uses: goreleaser/goreleaser-action@v6
+        uses: goreleaser/goreleaser-action@v7
         with:
           version: v2.20.7
           args: release --clean --skip=publish
