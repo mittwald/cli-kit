@@ -8,3 +8,8 @@ coverage.*
 .vscode/
 .DS_Store
 /demo
+/cli-notice
+/cli-notice.exe
+/dist/
+__pycache__/
+.pytest_cache/

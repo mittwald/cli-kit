@@ -668,6 +668,10 @@ logger.Debug("response", "body", redact.Values(body, token))   // the token the 
 
 ### Notices
 
+For shell scripts and Python programs, [cli-notice](cmd/cli-notice/README.md)
+ships this same printer and both bindings together in each platform archive
+on the [releases page](https://github.com/mittwald/cli-kit/releases).
+
 ```go
 notice.Use(notice.New(notice.Options{
 	Theme:  notice.Badge.WithColors(notice.Schemes[theme.SchemeDeep]), // or Line, Bar, Block; any theme.Scheme

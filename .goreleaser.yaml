@@ -1,0 +1,45 @@
+version: 2
+project_name: cli-notice
+
+builds:
+  - main: ./cmd/cli-notice
+    binary: cli-notice
+    env:
+      - CGO_ENABLED=0
+    targets:
+      - linux_amd64_v1
+      - linux_arm64
+      - linux_arm_7
+      - darwin_amd64_v1
+      - darwin_arm64
+      - windows_amd64_v1
+      - windows_arm64
+      - freebsd_amd64_v1
+      - freebsd_arm64
+    flags: [-trimpath]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    ldflags:
+      - -s -w
+      - -X github.com/mittwald/cli-kit/buildinfo.Version={{ .Version }}
+      - -X github.com/mittwald/cli-kit/buildinfo.Commit={{ .FullCommit }}
+      - -X github.com/mittwald/cli-kit/buildinfo.Date={{ .CommitDate }}
+
+archives:
+  - name_template: '{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}'
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - src: cmd/cli-notice/README.md
+        strip_parent: true
+      - src: bindings/bash/lib-notice
+        strip_parent: true
+      - src: bindings/python/cli_notice.py
+        strip_parent: true
+
+checksum:
+  name_template: checksums.txt
+changelog:
+  disable: true

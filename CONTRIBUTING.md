@@ -78,6 +78,16 @@ GitHub release with generated notes, and asks the Go module proxy to fetch
 the version so it appears on pkg.go.dev. Tags are never moved or deleted;
 a broken release is withdrawn with a `retract` directive in `go.mod`.
 
+Each release includes cli-notice and the Bash and Python bindings in
+platform archives with SHA-256 checksums. Run `python3 bindings/test_notice.py`
+on Linux with Bash 5 to exercise both bindings, or build and check the same
+archives as CI with GoReleaser v2, tar and unzip:
+
+```shell
+goreleaser release --snapshot --clean
+bash bindings/check-archives.sh
+```
+
 ## Reporting security issues
 
 Please do not open public issues for vulnerabilities. See
