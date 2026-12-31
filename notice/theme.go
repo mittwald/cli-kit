@@ -41,17 +41,17 @@ func (l Level) String() string {
 	return "NOTICE"
 }
 
-// labelWidth is the width of the longest label, the width every badge is
-// padded to.
+// labelWidth is the minimum badge width, set by the longest built-in label.
 const labelWidth = 5
 
-// Layout is how a notice is laid out.
+// Layout controls the appearance of notices other than debug lines.
+// Debug always uses a muted "+ …" line.
 type Layout int
 
 // The layouts.
 const (
 	// LayoutLine writes the label in its level's color, a colon and the
-	// message: "WARN: …". A debug notice is a muted "+ …" line.
+	// message: "WARN: …".
 	LayoutLine Layout = iota
 	// LayoutBadge writes the label as a badge, on its level's background,
 	// padded to one width so the messages line up, and the message after it.
@@ -79,7 +79,8 @@ type Padding struct{ Left, Right int }
 type Theme struct {
 	// Name says what the theme is, for messages and tests.
 	Name string
-	// Layout is how a notice is laid out.
+	// Layout controls the appearance of notices other than debug lines.
+	// Debug always uses a muted "+ …" line.
 	Layout Layout
 	// Colors are the colors for dark and light terminals.
 	Colors Colors

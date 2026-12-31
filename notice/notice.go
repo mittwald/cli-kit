@@ -30,6 +30,9 @@ type Options struct {
 	// Theme is how notices look. The zero Theme is [Line]; a Theme without
 	// dark colors of its own takes [Default].
 	Theme Theme
+	// Labels replaces the default words for individual levels, preserving case.
+	// An empty label uses the built-in word. A debug label follows the "+".
+	Labels map[Level]string
 	// Background picks the theme's dark or light colors.
 	Background Background
 	// Colors are set over the theme's colors, one color at a time: a color
@@ -67,8 +70,9 @@ type Options struct {
 // Printer writes notices. It is safe for concurrent use; notices from
 // several goroutines never interleave.
 type Printer struct {
-	options Options
-	mu      sync.Mutex
+	options    Options
+	badgeWidth int
+	mu         sync.Mutex
 }
 
 // New returns a Printer with options.
@@ -83,7 +87,18 @@ func New(options Options) *Printer {
 	case t.Colors.Dark.Levels == nil:
 		options.Theme.Colors = Default // a theme that sets no colors of its own
 	}
-	return &Printer{options: options}
+	p := &Printer{options: options, badgeWidth: labelWidth}
+	if options.Labels != nil {
+		p.options.Labels = make(map[Level]string, len(options.Labels))
+		for level, word := range options.Labels {
+			label := term.PlainLine(word)
+			p.options.Labels[level] = label
+			if level != LevelDebug {
+				p.badgeWidth = max(p.badgeWidth, term.VisibleWidth(p.displayLabel(label)))
+			}
+		}
+	}
+	return p
 }
 
 var active atomic.Pointer[Printer]
@@ -139,11 +154,22 @@ func (p *Printer) Warn(err error) {
 
 // Notify writes a notice of level; see [Printer.Errorf].
 func (p *Printer) Notify(level Level, format string, args ...any) {
+	p.Labelf(level, "", format, args...)
+}
+
+// Labelf writes a notice with a one-off label, keeping the level's colors
+// and debug behavior. The label is literal, case-sensitive text on one line,
+// limited to 128 display columns. An empty label uses the printer's default.
+// The message is formatted as in [Printer.Errorf].
+func (p *Printer) Labelf(level Level, label, format string, args ...any) {
 	if level == LevelDebug && !p.options.Debug {
 		return
 	}
+	if label = term.PlainLine(label); label == "" {
+		label = p.options.Labels[level]
+	}
 	colored := term.Colored(p.options.Writer)
-	text := p.render(level, format, args, colored)
+	text := p.render(level, label, format, args, colored)
 	write := func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -154,6 +180,12 @@ func (p *Printer) Notify(level Level, format string, args ...any) {
 		return
 	}
 	write()
+}
+
+// Labelf writes a notice with a custom label using the [Active] Printer.
+// See [Printer.Labelf].
+func Labelf(level Level, label, format string, args ...any) {
+	Active().Labelf(level, label, format, args...)
 }
 
 // Errorf writes an error notice with the [Active] Printer.

@@ -45,8 +45,28 @@ func TestDebug(t *testing.T) {
 	var buf bytes.Buffer
 	printer(&buf, Options{Debug: true}).Debugf("GET %s", Path("/x"))
 	printer(&buf, Options{Theme: Block, Debug: true}).Debugf("GET %s", Path("/x"))
-	if got, want := buf.String(), "+ GET /x\nDEBUG: GET /x\n"; got != want {
+	if got, want := buf.String(), "+ GET /x\n+ GET /x\n"; got != want {
 		t.Fatalf("debug = %q, want %q", got, want)
+	}
+}
+
+func TestMutedDebug(t *testing.T) {
+	colored(t)
+	pattern := Pattern{Match: regexp.MustCompile("GET"), Role: RoleRef}
+	for _, layout := range Themes {
+		for name, scheme := range Schemes {
+			for _, bg := range []Background{BackgroundDark, BackgroundLight} {
+				var buf bytes.Buffer
+				th := layout.WithColors(scheme).WithAutoHighlight().WithPatterns(pattern)
+				p := printer(&buf, Options{Theme: th, Debug: true, Background: bg})
+				p.Debugf("GET %s · 09:30\nretry /tmp/log", Path("/x"))
+				muted := p.palette().Levels[LevelDebug].Label
+				want := muted.Paint("+ GET /x · 09:30") + "\n" + muted.Paint("  retry /tmp/log") + "\n"
+				if got := buf.String(); got != want {
+					t.Errorf("%s/%s background %v: got %q, want %q", layout.Name, name, bg, got, want)
+				}
+			}
+		}
 	}
 }
 

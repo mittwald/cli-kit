@@ -683,6 +683,10 @@ notice.Warnf("Booking day %s was never left: the start at %s has no Gehen",
 	notice.Date(day), notice.Time(start)) // values in their role's color
 notice.Error(err)                       // plain and redacted, like every argument
 
+// Keep the level's colors and choose the label for each step.
+notice.Labelf(notice.LevelInfo, "Queued", "Job %d", 42)
+notice.Labelf(notice.LevelInfo, "Working", "Job %d", 42)
+
 // Detect values and mute separators in ordinary text.
 line := notice.Line.WithAutoHighlight().WithoutColon()
 notice.New(notice.Options{Theme: line}).Infof("Reading /tmp/report · v1.2.3 | 09:30")

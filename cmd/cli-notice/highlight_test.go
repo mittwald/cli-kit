@@ -58,11 +58,11 @@ func TestAutomaticStreamHighlights(t *testing.T) {
 }
 
 func TestNoHighlightKeepsExplicitValues(t *testing.T) {
-	frame := strings.Join([]string{"debug", "0", "09:30 - ", "path", "09:30", "", ""}, "\x00")
+	frame := strings.Join([]string{"info", "0", "09:30 - ", "path", "09:30", "", ""}, "\x00")
 	var output, stderr bytes.Buffer
-	err := run([]string{"--stream", "--theme=line", "--debug", "--color=always", "--no-highlight"},
+	err := run([]string{"--stream", "--theme=line", "--color=always", "--no-highlight"},
 		strings.NewReader(frame), &output, &stderr)
-	if err != nil || !strings.Contains(output.String(), "+ 09:30 - \x1b[") {
-		t.Fatalf("explicit debug value: got %q, err %v", output.String(), err)
+	if err != nil || !strings.Contains(output.String(), " 09:30 - \x1b[") {
+		t.Fatalf("explicit value: got %q, err %v", output.String(), err)
 	}
 }

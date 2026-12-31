@@ -17,3 +17,15 @@ func Example() {
 	// WARN: Booking day 19.11.2026 was never left: the start at 08:40 has no Gehen
 	// ERROR: request timed out: password=[REDACTED]
 }
+
+func ExamplePrinter_Labelf() {
+	p := notice.New(notice.Options{
+		Writer: os.Stdout,
+		Labels: map[notice.Level]string{notice.LevelInfo: "Queued"},
+	})
+	p.Infof("Job %d", 42)
+	p.Labelf(notice.LevelInfo, "Working", "Job %d", 42)
+	// Output:
+	// Queued: Job 42
+	// Working: Job 42
+}

@@ -97,6 +97,45 @@ class NoticeTest(unittest.TestCase):
                 plain = run(self.helpers, lang, script, CLI_NOTICE_NO_HIGHLIGHT="1", CLI_NOTICE_COLOR="always")
                 self.assertIn(message.encode(), plain)
 
+    def test_debug_is_muted_in_every_theme(self):
+        for layout in ("line", "badge", "bar", "block"):
+            for lang, script in (("bash", 'notice_debug "GET " path "/x" text " | 09:30"'),
+                                 ("python", 'n.debug("GET ", n.path("/x"), " | 09:30")')):
+                with self.subTest(layout=layout, language=lang):
+                    env = dict(CLI_NOTICE_DEBUG="1", CLI_NOTICE_THEME=layout, CLI_NOTICE_BACKGROUND="dark")
+                    self.assertEqual(run(self.helpers, lang, script, **env), b"+ GET /x | 09:30\n")
+                    output = run(self.helpers, lang, script, CLI_NOTICE_COLOR="always", **env)
+                    self.assertEqual(output, b"\033[38;5;242m+ GET /x | 09:30\033[0m\n")
+
+    def test_custom_labels_share_one_worker(self):
+        bash = """
+notice_label info Queued "Job " detail 42
+worker=$_CLI_NOTICE_PID
+notice_label info "Working: 50%" "Job 42"
+notice_info "Job 43"
+notice_warn "Retry"
+[[ $_CLI_NOTICE_PID == "$worker" ]]
+"""
+        python = """
+n.info("Job ", n.detail(42), label="Queued")
+worker = n._worker
+n.info("Job 42", label="Working: 50%")
+n.info("Job 43")
+n.warn("Retry")
+assert n._worker is worker
+"""
+        for lang, script in (("bash", bash), ("python", python)):
+            with self.subTest(language=lang):
+                output = run(self.helpers, lang, script, CLI_NOTICE_LABEL_INFO="pending")
+                self.assertEqual(output, b"Queued: Job 42\nWorking: 50%: Job 42\npending: Job 43\nWARN: Retry\n")
+
+    def test_bash_label_usage(self):
+        for command, usage in (('notice_label info Queued "Job" detail', "notice_label LEVEL LABEL"),
+                               ('notice_info "Job" detail', "notice_info")):
+            with self.subTest(command=command):
+                diagnostic = run(self.helpers, "bash", f"{command} && exit 1 || [[ $? == 2 ]]")
+                self.assertEqual(diagnostic, f"usage: {usage} MESSAGE [ROLE VALUE]...\n".encode())
+
     def test_clients_match(self):
         for layout in ("line", "badge", "bar", "block"):
             for scheme in ("default", "muted", "deep", "pastel", "nexus"):
