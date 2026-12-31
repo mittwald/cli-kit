@@ -90,6 +90,11 @@ type Theme struct {
 	// NoFill stops the background of LayoutBar and LayoutBlock at the end of
 	// the text instead of filling the line to the right edge.
 	NoFill bool
+	// NoColon omits the colon after the level in LayoutLine and plain output.
+	NoColon bool
+	// AutoHighlight colors common values and mutes spaced separators in
+	// ordinary text. Explicit values and Patterns take precedence.
+	AutoHighlight bool
 	// Patterns are highlighted in the message's own text, the text of the
 	// format and of arguments that are not a [Value].
 	Patterns []Pattern
@@ -174,6 +179,19 @@ func (t Theme) WithPadding(left, right int) Theme {
 // ending with the text.
 func (t Theme) WithoutFill() Theme {
 	t.NoFill = true
+	return t
+}
+
+// WithoutColon returns t with a space alone between label and message.
+func (t Theme) WithoutColon() Theme {
+	t.NoColon = true
+	return t
+}
+
+// WithAutoHighlight returns t with automatic highlighting of paths, URLs,
+// references, dates, times, versions, percentages, sizes and separators.
+func (t Theme) WithAutoHighlight() Theme {
+	t.AutoHighlight = true
 	return t
 }
 

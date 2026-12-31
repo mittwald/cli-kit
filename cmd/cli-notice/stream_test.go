@@ -19,6 +19,8 @@ func TestMatchesNotice(t *testing.T) {
 	t.Setenv("CLI_NOTICE_DEBUG", "1")
 	t.Setenv("CLI_NOTICE_PADDING", "")
 	t.Setenv("CLI_NOTICE_NO_FILL", "")
+	t.Setenv("CLI_NOTICE_NO_COLON", "")
+	t.Setenv("CLI_NOTICE_NO_HIGHLIGHT", "")
 	for _, layout := range notice.Themes {
 		for _, scheme := range theme.Schemes {
 			for _, bg := range []string{"dark", "light"} {
@@ -36,7 +38,7 @@ func TestMatchesNotice(t *testing.T) {
 						var in, want, got bytes.Buffer
 						printer := notice.New(notice.Options{
 							Writer: &want, Debug: true, Background: background,
-							Theme: layout.WithColors(notice.Schemes[scheme]),
+							Theme: layout.WithColors(notice.Schemes[scheme]).WithAutoHighlight(),
 						})
 						want.WriteString("ready/1\x00")
 						for _, level := range notice.Levels {

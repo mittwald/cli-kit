@@ -44,6 +44,33 @@ process listings. All modes strip terminal controls and redact recognizable
 credentials, including those split across marked values. Keep secrets out
 of logs even with redaction.
 
+## Automatic highlighting
+
+The command and both bindings highlight common values in colored messages.
+Write ordinary text to use the active scheme's value colors.
+
+```sh
+./cli-notice --no-colon info "Reading /tmp/build.log · v1.2.3 - 42% | 09:30"
+```
+
+| Color | Examples |
+|---|---|
+| Path | `/tmp/app.log`, `~/workspace`, `./src`, `C:\Logs\app.txt`, `https://example.org` |
+| Reference | `owner/repo#42`, `project!12`, `#42`, `abc1234` |
+| Date | `2026-12-31`, `31.12.2026` |
+| Time | `09:30`, `14:30:45` |
+| Detail | `v1.2.3`, `42%`, `128 MiB` |
+
+Dividers such as ` · `, ` - `, ` | `, ` • `, ` – ` and ` — ` are muted
+when surrounded by spaces. Hyphens in names and flags stay unchanged.
+Use explicit roles for values with spaces or ambiguous text. Explicit roles
+take priority and still work with `--no-highlight`. Redaction takes priority
+over all highlighting.
+
+`--no-colon` prints `INFO message` in line and plain output. It leaves
+punctuation in the message alone. Colored badges, bars and blocks already
+omit the colon.
+
 ## Bash
 
 ```bash
@@ -94,6 +121,8 @@ next message. Command flags take precedence over the environment.
 | `CLI_NOTICE_COLOR` | `--color` | auto, always, never | auto |
 | `CLI_NOTICE_DEBUG` | `--debug` | 1 enables debug messages | 0 |
 | `CLI_NOTICE_PADDING` | `--padding` | left,right columns, each 0 to 255 | 1,1 |
+| `CLI_NOTICE_NO_COLON` | `--no-colon` | 1 omits the label colon | 0 |
+| `CLI_NOTICE_NO_HIGHLIGHT` | `--no-highlight` | 1 disables automatic value and divider highlighting | 0 |
 | `CLI_NOTICE_NO_FILL` | `--no-fill` | 1 stops bar and block backgrounds at the text | 0 |
 
 Automatic color requires terminal stderr and respects `NO_COLOR` and

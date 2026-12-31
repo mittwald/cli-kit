@@ -18,7 +18,7 @@ import (
 
 type settings struct {
 	layout, scheme, background, color, padding string
-	debug, noFill                              bool
+	debug, noFill, noColon, noHighlight        bool
 }
 
 func setting(name, fallback string) string {
@@ -87,6 +87,8 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 	flags.StringVar(&s.padding, "padding", "1,1", "left,right badge padding")
 	flags.BoolVar(&s.debug, "debug", false, "show debug messages")
 	flags.BoolVar(&s.noFill, "no-fill", false, "stop backgrounds at the text")
+	flags.BoolVar(&s.noColon, "no-colon", false, "omit the colon after the level in line and plain output")
+	flags.BoolVar(&s.noHighlight, "no-highlight", false, "disable automatic value and separator highlighting")
 	flags.BoolVar(&stream, "stream", false, "read framed notices from stdin and reply on stdout")
 	flags.BoolVarP(&help, "help", "h", false, "show this help")
 	flags.BoolVar(&version, "version", false, "show the version")
@@ -116,6 +118,10 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 			s.debug = setting("DEBUG", "0") == "1"
 		case "no-fill":
 			s.noFill = setting("NO_FILL", "0") == "1"
+		case "no-colon":
+			s.noColon = setting("NO_COLON", "0") == "1"
+		case "no-highlight":
+			s.noHighlight = setting("NO_HIGHLIGHT", "0") == "1"
 		}
 	})
 	opts, err := s.options()
@@ -125,8 +131,10 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 		}
 		// Bad environment settings should not silence a script's diagnostics.
 		fmt.Fprintln(stderr, "cli-notice:", err, "- using line/default")
-		opts = notice.Options{Debug: s.debug}
+		opts = notice.Options{Theme: notice.Line, Debug: s.debug}
 	}
+	opts.Theme.NoColon = s.noColon
+	opts.Theme.AutoHighlight = !s.noHighlight
 	mode, err := term.ParseColorMode(s.color)
 	if err != nil {
 		if !stream {
