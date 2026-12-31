@@ -17,7 +17,9 @@
 // for a printer. Both keep the label's case and the level's colors.
 // A custom debug label follows the "+" on the muted line.
 // [Options.LabelWidth] aligns status columns. [Options.LabelRoles]
-// changes the color of specific labels in the line theme.
+// changes the color of specific labels in the line theme. [Options.InfoAccents]
+// distinguishes activities by color on info labels and badges while
+// preserving the usual colors for success, warnings and errors.
 //
 // The colors of a theme are [Colors]: a [Palette] for dark terminals and
 // one for light ones, picked by [Options] Background, which reads

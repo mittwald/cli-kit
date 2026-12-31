@@ -43,6 +43,10 @@ type Options struct {
 	// Keys are case-sensitive display labels. Debug lines and colored
 	// badges keep the theme's styles.
 	LabelRoles map[string]Role
+	// InfoAccents colors individual info labels in line, badge and bar
+	// layouts. Keys are case-sensitive display labels. Other levels keep
+	// their usual colors. LabelRoles takes precedence on lines.
+	InfoAccents map[string]Accent
 	// BoldLabels makes line labels bold. It leaves debug lines unchanged.
 	BoldLabels bool
 	// Background picks the theme's dark or light colors.
@@ -101,6 +105,7 @@ func New(options Options) *Printer {
 	}
 	options.LabelWidth = min(128, max(0, options.LabelWidth))
 	options.LabelRoles = maps.Clone(options.LabelRoles)
+	options.InfoAccents = maps.Clone(options.InfoAccents)
 	p := &Printer{options: options, badgeWidth: max(labelWidth, options.LabelWidth)}
 	if options.Labels != nil {
 		p.options.Labels = make(map[Level]string, len(options.Labels))

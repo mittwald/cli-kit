@@ -18,7 +18,7 @@ import (
 
 type settings struct {
 	layout, scheme, background, color, padding string
-	labelWidth, labelRoles                     string
+	labelWidth, labelRoles, infoAccents        string
 	boldLabels                                 bool
 	debug, noFill, noColon, noHighlight        bool
 }
@@ -83,6 +83,18 @@ func (s settings) options() (notice.Options, error) {
 			opts.LabelRoles[name] = role
 		}
 	}
+	if s.infoAccents != "" {
+		opts.InfoAccents = make(map[string]notice.Accent)
+		for entry := range strings.SplitSeq(s.infoAccents, ",") {
+			name, spec, _ := strings.Cut(entry, "=")
+			name = term.PlainLine(name)
+			accent, ok := notice.PastelAccents[strings.TrimSpace(spec)]
+			if name == "" || !ok {
+				return opts, errors.New("invalid info accents (use label=color pairs separated by commas)")
+			}
+			opts.InfoAccents[name] = accent
+		}
+	}
 	return opts, nil
 }
 
@@ -129,6 +141,7 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 	flags.StringVar(&label, "label", "", "display this case-sensitive label in place of the level name")
 	flags.StringVar(&s.labelWidth, "label-width", "0", "minimum label width in columns (0..128)")
 	flags.StringVar(&s.labelRoles, "label-roles", "", "theme colors for line labels, e.g. Branch=ref,File=path")
+	flags.StringVar(&s.infoAccents, "info-accents", "", "pastel colors for info labels and badges, e.g. Build=sky,Tests=peach")
 	flags.BoolVar(&s.boldLabels, "bold-labels", false, "make line labels bold")
 	flags.StringVar(&s.layout, "theme", "line", "line, badge, bar or block")
 	flags.StringVar(&s.scheme, "scheme", "default", "default, muted, deep, pastel or nexus")
@@ -170,7 +183,7 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 			return
 		}
 		switch f.Name {
-		case "theme", "scheme", "background", "color", "padding", "label-width", "label-roles":
+		case "theme", "scheme", "background", "color", "padding", "label-width", "label-roles", "info-accents":
 			_ = f.Value.Set(setting(strings.ReplaceAll(strings.ToUpper(f.Name), "-", "_"), f.DefValue))
 		case "bold-labels":
 			s.boldLabels = setting("BOLD_LABELS", "0") == "1"

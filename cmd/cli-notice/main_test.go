@@ -71,12 +71,36 @@ func TestLabel(t *testing.T) {
 	}
 }
 
+func TestInfoAccents(t *testing.T) {
+	t.Setenv("CLI_NOTICE_INFO_ACCENTS", "Build=aqua,Tests=peach")
+	t.Setenv("CLI_NOTICE_THEME", "badge")
+	t.Setenv("CLI_NOTICE_COLOR", "always")
+	t.Setenv("COLORTERM", "truecolor")
+	frame := "info:Build\x001\x00running\x00\x00info:Tests\x001\x00running\x00\x00ok:Build\x001\x00done\x00\x00"
+	var out, stderr bytes.Buffer
+	if err := run([]string{"--stream"}, strings.NewReader(frame), &out, &stderr); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"aqua", "peach"} {
+		seq := string(notice.PastelAccents[name].Background)
+		if strings.Count(out.String(), seq) != 1 || !strings.Contains(strings.Split(out.String(), "\x00")[i+1], seq) {
+			t.Errorf("expected %s on info frame %d only, got %q", name, i+1, out.String())
+		}
+	}
+	out.Reset()
+	if err := run([]string{"--info-accents=Build=rose", "--label=Build", "info", "job"}, nil, &out, &stderr); err != nil ||
+		!strings.Contains(stderr.String(), string(notice.PastelAccents["rose"].Background)) {
+		t.Errorf("flag override: %q, %v", stderr.String(), err)
+	}
+}
+
 func TestInvalidArgs(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"info"}, {"private", "message"}, {"--stream", "private"},
 		{"--theme=private"}, {"--scheme=private"}, {"--padding=1,256"},
 		{"--background=private"}, {"--color=private"}, {"--debug=private"}, {"--private"},
 		{"--label-width=129", "info", "test"}, {"--label-roles=private", "info", "test"},
+		{"--info-accents=Build=private", "info", "test"}, {"--info-accents==sky", "info", "test"},
 	} {
 		var out, stderr bytes.Buffer
 		err := run(args, nil, &out, &stderr)

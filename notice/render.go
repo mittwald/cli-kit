@@ -252,6 +252,7 @@ func (p *Printer) render(level Level, label, format string, args []any, colored 
 		label = level.String()
 	}
 	labelRole := p.options.LabelRoles[label]
+	accent, hasAccent := p.options.InfoAccents[label]
 	if level != LevelDebug && (!colored || t.Layout == LayoutLine) && p.options.LabelWidth > 0 {
 		label = term.PadLeft(label, p.options.LabelWidth)
 	}
@@ -279,6 +280,11 @@ func (p *Printer) render(level Level, label, format string, args []any, colored 
 	if t.Layout == LayoutLine {
 		if labelRole != (Role{}) {
 			lc.Label = p.termValue(pal, labelRole)
+		} else if level == LevelInfo && hasAccent {
+			lc.Label = accent.Dark
+			if p.light() {
+				lc.Label = accent.Light
+			}
 		}
 		if p.options.BoldLabels {
 			lc.Label = theme.Join(theme.Bold, lc.Label)
@@ -298,6 +304,9 @@ func (p *Printer) render(level Level, label, format string, args []any, colored 
 
 	badgeText := strings.Repeat(" ", t.Padding.Left) + term.PadRight(label, p.badgeWidth) + strings.Repeat(" ", t.Padding.Right)
 	blank := strings.Repeat(" ", term.VisibleWidth(badgeText))
+	if level == LevelInfo && hasAccent && t.Layout != LayoutBlock {
+		lc.Accent, lc.Text = accent.Background, accent.Text
+	}
 	badge := st(theme.Join(theme.Bold, lc.Accent, lc.Text))
 	for i, line := range lines {
 		switch t.Layout {
