@@ -49,6 +49,58 @@ prints them with a `+ ` prefix and a single muted color, including marked
 values. Continuation lines start with two spaces. Plain output keeps the
 same prefix and indentation.
 
+## Terminal detection and rolling output
+
+Use `cli-notice --terminal pretty` before redirecting streams. It prints
+nothing and exits 0 for yes or 1 for no. Bash has `notice_terminal pretty`
+and Python has `cli_notice.terminal("pretty")`. The available checks are
+
+| Mode | Checks |
+|---|---|
+| `stdin` | Input is a terminal, for distinguishing piped data |
+| `input`, `stdout`, `stderr` | That stream is a foreground terminal outside CI |
+| `interactive` | Terminal stdin and interactive stdout, including plain terminals |
+| `controls` | Interactive stderr with cursor controls, independent of color |
+| `color`, `animate` | Styled output on stdout or live updates on stderr, respectively |
+| `pretty` | Both `interactive` and `animate` |
+
+Automatic styling and live updates check the foreground process group
+where available, CI flags, terminal capabilities, `NO_COLOR`, color mode
+and size. An empty, unknown or dumb TERM disables styling on Unix.
+Forcing color never forces cursor movement.
+
+```bash
+source ./lib-notice
+if notice_terminal pretty; then
+    notice_roll --lines 10 --indent 2 --tee -- make test >build.log
+else
+    make test
+fi
+```
+
+`cli-notice --roll -- COMMAND ARG...` runs a command without a shell,
+keeps stdin available and shows combined output on stderr in a muted
+window. It returns the command's exit code. The last ten rows disappear
+on success and stay visible on failure. Use `--keep` to retain successful
+output. Prefer direct execution for programs that draw their own UI.
+`--roll` alone filters stdin and keeps the final rows. `--tee` also
+writes plain, redacted lines to stdout. Redirect it to a separate file.
+If stdout shares the live terminal the duplicate copy is suppressed.
+Lines over 1 MiB are replaced by
+a marker. After such an overflow, or when a multiline credential needs
+more than 64 KiB of context, subsequent lines are redacted for the rest
+of that stream.
+Carriage returns update a row. A short screen shows fewer rows
+and long lines are clipped to its width. With no suitable terminal on
+stderr every line is written in order, even after success.
+
+Python's `cli_notice.roll(["make", "test"], lines=10, indent=2)` returns
+the status. Omit the command to filter stdin. Each rolling invocation
+uses one process for the whole stream, separate from ordinary notices.
+For a picker that already owns the cursor, Python's `cli_notice.roll_frame(text)`
+returns the last ten indented lines as a list, without moving the cursor.
+It uses the streaming renderer. Go's equivalent is `Printer.RollFrame`.
+
 ## Lines without a prefix
 
 Use `heading` for a bold section heading, `muted` for quiet progress in

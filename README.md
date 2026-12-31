@@ -692,6 +692,9 @@ notice.Headingf("Files")
 notice.Textf("  %s", notice.Path("report.csv"))
 notice.Mutedf("Reading %d files", 3)
 
+// Show the last ten rows of a stream, keeping all plain lines in a log.
+err = notice.Roll(input, notice.RollOptions{Lines: 10, Indent: 2, Log: logfile, Clear: true})
+
 // Detect values and mute separators in ordinary text.
 line := notice.Line.WithAutoHighlight().WithoutColon()
 notice.New(notice.Options{Theme: line}).Infof("Reading /tmp/report · v1.2.3 | 09:30")

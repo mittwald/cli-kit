@@ -3,6 +3,8 @@
 // as muted "+ …" lines without badges, backgrounds or value highlights.
 // [Mutedf], [Headingf] and [Textf] write unprefixed progress, bold
 // headings and supporting text with the same cleanup and redaction.
+// [Roll] displays the tail of a stream in a muted window, optionally
+// copying every line to a log and clearing the window on success.
 //
 // A [Theme] sets how a notice looks. [Line] writes the label in its level's
 // color and a colon ("WARN: …"); [Badge] writes the label on its level's
@@ -38,7 +40,7 @@
 // credentials replaced (redact.Patterns), in the message and in its values.
 // Credentials are looked for in the message as it reads, values in place;
 // a notice in which one is found is written without colored values.
-// Where the writer takes no color, as term.Colored decides, a notice is
+// Where the writer takes no color, a notice is
 // plain text in every theme: "WARN: …".
 //
 // A [Printer] writes notices with its [Options]. The package-level

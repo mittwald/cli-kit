@@ -8,6 +8,11 @@ _cli_notice_file=${_cli_notice_file%/*}/cli-notice
 
 notice_available() { [[ -f $_cli_notice_file && -x $_cli_notice_file ]]; }
 
+# Test the original descriptors before redirecting the program's output.
+notice_terminal() { "$_cli_notice_file" --terminal "${1:-interactive}"; }
+# One renderer for the entire input stream or command after --.
+notice_roll() { "$_cli_notice_file" --roll "$@"; }
+
 # Close before a bare 'wait' or to pick up changed settings. Otherwise Bash
 # closes the coprocess pipes automatically when this shell exits.
 notice_close() {

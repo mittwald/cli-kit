@@ -52,7 +52,7 @@ type Options struct {
 	// leaves empty is taken from Dark.
 	Colors Colors
 	// Writer is where notices go; os.Stderr when nil. Whether they are
-	// painted is decided for it by term.Colored.
+	// painted automatically requires an interactive color terminal.
 	Writer io.Writer
 	// Debug turns on the debug notices, usually with a --verbose flag.
 	Debug bool
@@ -155,7 +155,7 @@ func (p *Printer) Debugf(format string, args ...any) { p.Notify(LevelDebug, form
 // Mutedf writes an unprefixed line in the debug color, even when Debug is off.
 func (p *Printer) Mutedf(format string, args ...any) {
 	var style theme.Style
-	if term.Colored(p.options.Writer) {
+	if p.colored() {
 		style = adapt(p.palette().Levels[LevelDebug].Label, term.TrueColor())
 	}
 	p.write(style.PaintLines(renderPlain("", p.runs("", format, args, false))))
@@ -163,7 +163,11 @@ func (p *Printer) Mutedf(format string, args ...any) {
 
 // Headingf writes an unprefixed heading, bold on color terminals.
 func (p *Printer) Headingf(format string, args ...any) {
-	p.write(theme.Bold.For(p.options.Writer).PaintLines(renderPlain("", p.runs("", format, args, false))))
+	var style theme.Style
+	if p.colored() {
+		style = theme.Bold
+	}
+	p.write(style.PaintLines(renderPlain("", p.runs("", format, args, false))))
 }
 
 // Textf writes unprefixed text with the theme's value highlights.
@@ -201,7 +205,7 @@ func (p *Printer) Labelf(level Level, label, format string, args ...any) {
 	if label = term.PlainLine(label); label == "" {
 		label = p.options.Labels[level]
 	}
-	colored := term.Colored(p.options.Writer)
+	colored := p.colored()
 	p.write(p.render(level, label, format, args, colored))
 }
 

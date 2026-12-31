@@ -228,7 +228,7 @@ func (p *Printer) patternRuns(text string) []run {
 }
 
 func (p *Printer) renderText(format string, args []any) string {
-	colored := term.Colored(p.options.Writer)
+	colored := p.colored()
 	runs := p.runs("", format, args, colored)
 	if !colored {
 		return renderPlain("", runs)

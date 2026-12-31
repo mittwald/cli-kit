@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/mittwald/cli-kit/live"
 	"github.com/mittwald/cli-kit/notice"
 	"github.com/mittwald/cli-kit/term"
 )
@@ -103,7 +104,8 @@ func serve(input io.Reader, output io.Writer, opts notice.Options, mode term.Col
 		}
 		// The client writes to its current stderr, which can change between
 		// messages. The buffer where we collect the result is never a terminal.
-		paint := mode == term.ColorAlways || (mode == term.ColorAuto && tty && term.ColorAllowed())
+		paint := mode == term.ColorAlways || (mode == term.ColorAuto && tty && live.DisplayAllowed() &&
+			(!term.IsTerminal(os.Stderr) || live.Interactive(os.Stderr)))
 		// On Windows, enable virtual-terminal processing on the inherited
 		// console before the client writes any ANSI escapes to it.
 		if paint && term.ShouldColor(term.ColorAlways, os.Stderr) {
@@ -111,7 +113,16 @@ func serve(input io.Reader, output io.Writer, opts notice.Options, mode term.Col
 		} else {
 			term.SetColorMode(term.ColorNever)
 		}
-		if err := printMessage(printer, name, label, args); err != nil {
+		if name == "window" {
+			message, ok := args[0].(string)
+			if !ok || len(args) != 1 {
+				return errors.New("window takes one plain text field")
+			}
+			for _, row := range printer.RollFrame(message, notice.RollOptions{Indent: 2}) {
+				buf.WriteString(row)
+				buf.WriteByte('\n')
+			}
+		} else if err := printMessage(printer, name, label, args); err != nil {
 			return err
 		}
 		buf.WriteByte(0)
