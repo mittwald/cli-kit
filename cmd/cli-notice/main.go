@@ -77,9 +77,11 @@ func parseLevel(name string) (notice.Level, bool) {
 
 func run(args []string, in io.Reader, out, stderr io.Writer) error {
 	var s settings
+	var label string
 	var stream, help, version bool
 	flags := pflag.NewFlagSet("cli-notice", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	flags.StringVar(&label, "label", "", "display this case-sensitive label in place of the level name")
 	flags.StringVar(&s.layout, "theme", "line", "line, badge, bar or block")
 	flags.StringVar(&s.scheme, "scheme", "default", "default, muted, deep, pastel or nexus")
 	flags.StringVar(&s.background, "background", "auto", "auto, dark or light")
@@ -132,6 +134,16 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 		// Bad environment settings should not silence a script's diagnostics.
 		fmt.Fprintln(stderr, "cli-notice:", err, "- using line/default")
 		opts = notice.Options{Theme: notice.Line, Debug: s.debug}
+	}
+	opts.Labels = make(map[notice.Level]string)
+	for _, level := range notice.Levels {
+		word := label
+		if !flags.Changed("label") {
+			word = setting("LABEL_"+level.String(), "")
+		}
+		if word != "" {
+			opts.Labels[level] = word
+		}
 	}
 	opts.Theme.NoColon = s.noColon
 	opts.Theme.AutoHighlight = !s.noHighlight

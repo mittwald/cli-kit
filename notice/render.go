@@ -55,13 +55,45 @@ func (a valueArg) Format(f fmt.State, verb rune) {
 	_, _ = io.WriteString(f, string(markOpen)+a.nonce+strconv.Itoa(i)+string(markClose))
 }
 
+// displayLabel limits the indentation added to each continuation line.
+// Keep the original single-line label for redaction across the message boundary.
+func (p *Printer) displayLabel(label string) string {
+	if !p.options.NoRedact {
+		label = redact.Patterns(label)
+	}
+	return term.Truncate(label, 128)
+}
+
+// redactMessage checks the message on its own and with the original label.
+// Check both separators regardless of layout so switching themes cannot
+// reveal a credential. If redaction spans the boundary (for example,
+// "Authorization: Basic" followed by its value), hide the whole message.
+func redactMessage(label, text string) string {
+	text = redact.Patterns(text)
+	if label == "" || text == "" {
+		return text
+	}
+	for _, sep := range []string{" ", ": "} {
+		prefix := label + sep
+		joined := redact.Patterns(prefix + text)
+		body, ok := strings.CutPrefix(joined, redact.Patterns(prefix))
+		if !ok {
+			return redact.Marker
+		}
+		if body != text {
+			return body
+		}
+	}
+	return text
+}
+
 // runs formats the message and splits it into runs. Escape sequences are
 // taken out of the message and of each value (term.Plain); credentials are
 // looked for in the message as it reads, values in place, so a label in the
 // format and a secret in a value are found together. Where redaction
 // changes anything, the notice keeps no values or matches: it is the
 // redacted text alone.
-func (p *Printer) runs(format string, args []any, colored bool) []run {
+func (p *Printer) runs(label, format string, args []any, styleValues bool) []run {
 	var values []run
 	nonce := newNonce()
 	wrapped := make([]any, len(args))
@@ -109,13 +141,16 @@ func (p *Printer) runs(format string, args []any, colored bool) []run {
 	expandTabs(pieces)
 	if !p.options.NoRedact {
 		full := plainText(pieces)
-		if redacted := redact.Patterns(full); redacted != full {
+		if redacted := redactMessage(label, full); redacted != full {
 			return []run{{text: redacted}}
 		}
 	}
+	if !styleValues {
+		return pieces
+	}
 	// Never insert color codes into a caller's escape sequences, such as
 	// the URL inside an OSC 8 hyperlink.
-	auto := colored && p.options.Theme.AutoHighlight && !p.options.KeepEscapes
+	auto := p.options.Theme.AutoHighlight && !p.options.KeepEscapes
 	var out []run
 	for _, piece := range pieces {
 		if piece.value {
@@ -193,39 +228,40 @@ func (p *Printer) patternRuns(text string) []run {
 }
 
 // render returns the notice as it is written, ending in a newline.
-func (p *Printer) render(level Level, format string, args []any, colored bool) string {
-	runs := p.runs(format, args, colored)
+func (p *Printer) render(level Level, label, format string, args []any, colored bool) string {
+	t := p.options.Theme
+	runs := p.runs(label, format, args, colored && level != LevelDebug)
+	if label != "" {
+		label = p.displayLabel(label)
+	} else if level != LevelDebug {
+		label = level.String()
+	}
+	prefix := ""
+	if level == LevelDebug {
+		prefix = "+ "
+	}
+	if label != "" {
+		prefix += label + t.colon() + " "
+	}
 	if !colored {
-		return p.renderPlain(level, runs)
+		return renderPlain(prefix, runs)
 	}
 	pal := p.palette()
 	lc := pal.Levels[level]
 	truecolor := term.TrueColor()
 	st := func(s theme.Style) theme.Style { return adapt(s, truecolor) }
-	t := p.options.Theme
+	if level == LevelDebug {
+		return st(lc.Label).PaintLines(renderPlain(prefix, runs))
+	}
 	fill := !t.NoFill && (t.Layout == LayoutBar || t.Layout == LayoutBlock)
 
 	lines := splitLines(runs)
 	var b strings.Builder
 	if t.Layout == LayoutLine {
-		label := level.String()
-		colon := t.colon()
-		indent := strings.Repeat(" ", len(label)+len(colon)+1)
+		indent := strings.Repeat(" ", term.VisibleWidth(prefix))
 		for i, line := range lines {
-			if level == LevelDebug {
-				prefix := "+ "
-				if i > 0 {
-					prefix = "  "
-				}
-				base := st(lc.Label)
-				b.WriteString(base.Sequence() + prefix)
-				p.writeRuns(&b, line, base, func(r Role) theme.Style { return st(p.termValue(pal, r)) })
-				b.WriteString(theme.Reset)
-				b.WriteByte('\n')
-				continue
-			}
 			if i == 0 {
-				b.WriteString(st(lc.Label).Paint(label) + st(pal.Separator).Paint(colon) + " ")
+				b.WriteString(st(lc.Label).Paint(label) + st(pal.Separator).Paint(t.colon()) + " ")
 			} else {
 				b.WriteString(indent)
 			}
@@ -235,8 +271,8 @@ func (p *Printer) render(level Level, format string, args []any, colored bool) s
 		return b.String()
 	}
 
-	badgeText := strings.Repeat(" ", t.Padding.Left) + fmt.Sprintf("%-*s", labelWidth, level.String()) + strings.Repeat(" ", t.Padding.Right)
-	blank := strings.Repeat(" ", len(badgeText))
+	badgeText := strings.Repeat(" ", t.Padding.Left) + term.PadRight(label, p.badgeWidth) + strings.Repeat(" ", t.Padding.Right)
+	blank := strings.Repeat(" ", term.VisibleWidth(badgeText))
 	badge := st(theme.Join(theme.Bold, lc.Accent, lc.Text))
 	for i, line := range lines {
 		switch t.Layout {
@@ -309,20 +345,16 @@ func (t Theme) colon() string {
 	return ":"
 }
 
-// renderPlain is a notice without color: "LEVEL: message", or "+ message"
-// for a debug notice in the line theme. Further lines are indented to the
-// message.
-func (p *Printer) renderPlain(level Level, runs []run) string {
-	prefix := level.String() + p.options.Theme.colon() + " "
-	if level == LevelDebug && p.options.Theme.Layout == LayoutLine {
-		prefix = "+ "
-	}
+// renderPlain writes the level or a debug "+" prefix, indenting
+// continuation lines to the start of the message.
+func renderPlain(prefix string, runs []run) string {
+	indent := strings.Repeat(" ", term.VisibleWidth(prefix))
 	var b strings.Builder
 	for i, line := range splitLines(runs) {
 		if i == 0 {
 			b.WriteString(prefix)
 		} else {
-			b.WriteString(strings.Repeat(" ", len(prefix)))
+			b.WriteString(indent)
 		}
 		b.WriteString(plainText(line))
 		b.WriteByte('\n')

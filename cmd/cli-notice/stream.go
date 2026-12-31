@@ -12,7 +12,7 @@ import (
 	"github.com/mittwald/cli-kit/term"
 )
 
-// Each request is a sequence of NUL-terminated fields: level, terminal
+// Each request is a sequence of NUL-terminated fields: level[:label], terminal
 // flag, initial text, pairs of role and value, then an empty role. Limit
 // the whole request as well as the number of values to render.
 const (
@@ -30,11 +30,8 @@ func splitField(data []byte, atEOF bool) (int, []byte, error) {
 	return 0, nil, nil
 }
 
-func message(in *bufio.Scanner) (notice.Level, bool, []any, error) {
-	level, ok := parseLevel(in.Text())
-	if !ok {
-		return 0, false, nil, errors.New("unknown notice level")
-	}
+// message reads the rest of the frame after the level field.
+func message(in *bufio.Scanner) (bool, []any, error) {
 	size := len(in.Bytes()) + 1
 	next := func() (string, error) {
 		if !in.Scan() {
@@ -51,30 +48,30 @@ func message(in *bufio.Scanner) (notice.Level, bool, []any, error) {
 	}
 	tty, err := next()
 	if err != nil {
-		return 0, false, nil, err
+		return false, nil, err
 	}
 	if tty != "0" && tty != "1" {
-		return 0, false, nil, errors.New("invalid terminal flag")
+		return false, nil, errors.New("invalid terminal flag")
 	}
 	text, err := next()
 	if err != nil {
-		return 0, false, nil, err
+		return false, nil, err
 	}
 	args := []any{text}
 	for {
 		name, err := next()
 		if err != nil {
-			return 0, false, nil, err
+			return false, nil, err
 		}
 		if name == "" {
-			return level, tty == "1", args, nil
+			return tty == "1", args, nil
 		}
 		if len(args) > maxPairs {
-			return 0, false, nil, errors.New("too many notice values")
+			return false, nil, errors.New("too many notice values")
 		}
 		value, err := next()
 		if err != nil {
-			return 0, false, nil, err
+			return false, nil, err
 		}
 		if name == "text" {
 			args = append(args, value)
@@ -88,7 +85,7 @@ func message(in *bufio.Scanner) (notice.Level, bool, []any, error) {
 			}
 		}
 		if role.Name() == "" {
-			return 0, false, nil, errors.New("unknown notice role")
+			return false, nil, errors.New("unknown notice role")
 		}
 		args = append(args, notice.Value(role, value))
 	}
@@ -105,7 +102,12 @@ func serve(input io.Reader, output io.Writer, opts notice.Options, mode term.Col
 		return err
 	}
 	for in.Scan() {
-		level, tty, args, err := message(in)
+		name, label, _ := strings.Cut(in.Text(), ":")
+		level, ok := parseLevel(name)
+		if !ok {
+			return errors.New("unknown notice level")
+		}
+		tty, args, err := message(in)
 		if err != nil {
 			return err
 		}
@@ -120,7 +122,7 @@ func serve(input io.Reader, output io.Writer, opts notice.Options, mode term.Col
 			term.SetColorMode(term.ColorNever)
 		}
 		// Only the roles are trusted. Never use message text as a format string.
-		printer.Notify(level, strings.Repeat("%s", len(args)), args...)
+		printer.Labelf(level, label, strings.Repeat("%s", len(args)), args...)
 		buf.WriteByte(0)
 		if _, err := buf.WriteTo(output); err != nil {
 			return err

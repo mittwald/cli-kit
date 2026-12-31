@@ -81,9 +81,11 @@ def _reply(stream):
             return result[:-1].decode("utf-8")
 
 
-def _notify(level, parts):
+def _notify(level, parts, label):
     global _worker
     stream = sys.stderr
+    if label:
+        level += ":" + label.replace("\0", "")
     fields = [level, "1" if stream.isatty() else "0", ""]
     if len(parts) > 1024:
         raise ValueError("too many notice values")
@@ -114,21 +116,21 @@ def _notify(level, parts):
             stream.flush()
 
 
-def error(*parts):
-    _notify("error", parts)
+def error(*parts, label=""):
+    _notify("error", parts, label)
 
 
-def warn(*parts):
-    _notify("warn", parts)
+def warn(*parts, label=""):
+    _notify("warn", parts, label)
 
 
-def info(*parts):
-    _notify("info", parts)
+def info(*parts, label=""):
+    _notify("info", parts, label)
 
 
-def ok(*parts):
-    _notify("ok", parts)
+def ok(*parts, label=""):
+    _notify("ok", parts, label)
 
 
-def debug(*parts):
-    _notify("debug", parts)
+def debug(*parts, label=""):
+    _notify("debug", parts, label)

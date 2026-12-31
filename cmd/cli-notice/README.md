@@ -44,9 +44,38 @@ process listings. All modes strip terminal controls and redact recognizable
 credentials, including those split across marked values. Keep secrets out
 of logs even with redaction.
 
+Use `--debug` or `CLI_NOTICE_DEBUG=1` to show debug messages. Every theme
+prints them with a `+ ` prefix and a single muted color, including marked
+values. Continuation lines start with two spaces. Plain output keeps the
+same prefix and indentation.
+
+## Custom labels
+
+Use `--label` to replace a level's word while keeping its colors. Labels
+keep their case. The level still controls debug filtering and styling.
+
+```sh
+./cli-notice --label Queued info "Job 42"             # Queued: Job 42
+./cli-notice --label Working --no-colon info "Job 42" # Working Job 42
+CLI_NOTICE_LABEL_WARN=Retry ./cli-notice warn "Job 42" # Retry: Job 42
+```
+
+Set defaults with `CLI_NOTICE_LABEL_ERROR`, `CLI_NOTICE_LABEL_WARN`,
+`CLI_NOTICE_LABEL_INFO`, `CLI_NOTICE_LABEL_OK` or `CLI_NOTICE_LABEL_DEBUG`.
+An explicit `--label` overrides the environment. With `--stream` it sets the
+default for all levels. A label supplied with a message takes precedence
+for that message alone. Debug labels follow the muted `+` prefix.
+
+Labels are literal text. Terminal controls are stripped, whitespace is
+normalized to one line, and labels longer than 128 display columns are
+shortened. An empty label falls back to the default. Badges fit the longest
+configured label with a minimum of five columns. A longer one-off label
+expands just that badge.
+
 ## Automatic highlighting
 
-The command and both bindings highlight common values in colored messages.
+The command and both bindings highlight common values in colored
+messages at every level except `debug`.
 Write ordinary text to use the active scheme's value colors.
 
 ```sh
@@ -77,12 +106,15 @@ omit the colon.
 export CLI_NOTICE_THEME=bar CLI_NOTICE_SCHEME=pastel CLI_NOTICE_DEBUG=1
 source ./lib-notice
 notice_info "Reading " path "$HOME/data.csv" text " on " ref "main"
+notice_label info Queued "Job " detail 42
+notice_label info Working "Job " detail 42
 notice_warn "Retry at " time "09:30"
 notice_debug "Second attempt"
 notice_ok "Saved " detail 12 text " rows"
 notice_close
 ```
 
+Use `notice_label LEVEL LABEL MESSAGE [ROLE VALUE]...` for one custom label.
 Pass a message followed by pairs of role and value. The roles are `text`,
 `date`, `time`, `detail`, `ref` and `path`. Use `notice_available` to check
 for the executable. Starting the coprocess changes `$!`. Save any background
@@ -95,6 +127,8 @@ job's PID with `job=$!` before logging and use `wait "$job"`. Call
 import cli_notice as notice
 
 notice.info("Reading ", notice.path("data.csv"), " on ", notice.ref("main"))
+notice.info("Job ", notice.detail(42), label="Queued")
+notice.info("Job ", notice.detail(42), label="Working")
 notice.warn("Retry at ", notice.time("09:30"))
 notice.error("Missing entry for ", notice.date("2026-12-30"))
 notice.ok("Saved ", notice.detail(12), " rows")
@@ -135,7 +169,9 @@ get the nearest 256-color equivalents.
 and replies, including the greeting, end in one NUL byte. Send UTF-8 fields
 on stdin in this order.
 
-1. Lowercase level and terminal flag (`1` if current stderr is a terminal, `0` otherwise).
+1. Lowercase level, optionally followed in the same field by `:` and a label
+   (for example `info:Working`). Only the first colon separates the level from the label.
+   Next send the terminal flag (`1` if current stderr is a terminal, `0` otherwise).
 2. Initial plain text, which may be empty.
 3. Zero or more role and value pairs, followed by an empty role.
 

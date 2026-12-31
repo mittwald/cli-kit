@@ -83,3 +83,12 @@ notice_warn()  { _cli_notice warn "$@"; }
 notice_info()  { _cli_notice info "$@"; }
 notice_ok()    { _cli_notice ok "$@"; }
 notice_debug() { _cli_notice debug "$@"; }
+
+# Supply a per-message label without interpreting any ordinary message as a flag.
+notice_label() {
+    if (( $# < 3 || $# % 2 != 1 )) || [[ ! $1 =~ ^(error|warn|info|ok|debug)$ ]]; then
+        printf '%s\n' 'usage: notice_label LEVEL LABEL MESSAGE [ROLE VALUE]...' >&2
+        return 2
+    fi
+    _cli_notice "$1:$2" "${@:3}"
+}

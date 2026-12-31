@@ -45,6 +45,27 @@ func TestCommand(t *testing.T) {
 	}
 }
 
+func TestLabel(t *testing.T) {
+	t.Setenv("CLI_NOTICE_LABEL_INFO", "Queued")
+	t.Setenv("CLI_NOTICE_LABEL_WARN", "Wait")
+	t.Setenv("CLI_NOTICE_COLOR", "never")
+	t.Setenv("CLI_NOTICE_NO_COLON", "0")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"info", "job"}, "Queued: job\n"},
+		{[]string{"--label", "Working", "info", "job"}, "Working: job\n"},
+		{[]string{"warn", "--label=IN Progress", "--no-colon", "job"}, "IN Progress job\n"},
+		{[]string{"--label=", "warn", "job"}, "WARN: job\n"},
+	} {
+		var out, stderr bytes.Buffer
+		if err := run(tc.args, nil, &out, &stderr); err != nil || out.Len() != 0 || stderr.String() != tc.want {
+			t.Errorf("%v: got %q, want %q, err %v", tc.args, stderr.String(), tc.want, err)
+		}
+	}
+}
+
 func TestInvalidArgs(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"info"}, {"private", "message"}, {"--stream", "private"},
@@ -76,6 +97,7 @@ func TestBadFrames(t *testing.T) {
 }
 
 func FuzzStream(f *testing.F) {
+	f.Add("info:Queued\x000\x00message\x00\x00")
 	f.Add("info\x000\x00message\x00\x00")
 	f.Add("ok\x001\x00on \x00date\x00today\x00\x00warn\x000\x00\x00\x00")
 	f.Add("warn\x00")

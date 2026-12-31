@@ -1,6 +1,6 @@
 // Package notice writes the error, warning, info, OK and debug lines of a
-// command-line tool: one line per notice on the error stream, labeled
-// ERROR, WARN, INFO, OK or DEBUG.
+// command-line tool to the error stream. Every theme prints debug notices
+// as muted "+ …" lines without badges, backgrounds or value highlights.
 //
 // A [Theme] sets how a notice looks. [Line] writes the label in its level's
 // color and a colon ("WARN: …"); [Badge] writes the label on its level's
@@ -8,6 +8,10 @@
 // level's color behind the message, and [Block] puts the whole line on the
 // level's background. Bar and Block fill the line to the right edge of the
 // terminal unless the theme says otherwise.
+//
+// [Labelf] sets a label for one notice. [Options.Labels] sets defaults
+// for a printer. Both keep the label's case and the level's colors.
+// A custom debug label follows the "+" on the muted line.
 //
 // The colors of a theme are [Colors]: a [Palette] for dark terminals and
 // one for light ones, picked by [Options] Background, which reads
