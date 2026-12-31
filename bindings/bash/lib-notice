@@ -55,8 +55,8 @@ _cli_notice() {
     while (( $# )); do
         role=$1
         case $role in
-            text|date|time|detail|ref|path) fields+=("$role" "$2") ;;
-            *) printf '%s\n' 'notice: expected text, date, time, detail, ref or path' >&2; return 2 ;;
+            text|date|time|detail|ref|path|primary|secondary) fields+=("$role" "$2") ;;
+            *) printf '%s\n' 'notice: expected text, date, time, detail, ref, path, primary or secondary' >&2; return 2 ;;
         esac
         size=$(( size + ${#1} + ${#2} + 2 ))
         shift 2
@@ -83,6 +83,9 @@ notice_warn()  { _cli_notice warn "$@"; }
 notice_info()  { _cli_notice info "$@"; }
 notice_ok()    { _cli_notice ok "$@"; }
 notice_debug() { _cli_notice debug "$@"; }
+notice_muted() { _cli_notice muted "$@"; }
+notice_heading() { _cli_notice heading "$@"; }
+notice_text() { _cli_notice text "$@"; }
 
 # Supply a per-message label without interpreting any ordinary message as a flag.
 notice_label() {

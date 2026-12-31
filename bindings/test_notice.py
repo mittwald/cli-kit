@@ -129,6 +129,36 @@ assert n._worker is worker
                 output = run(self.helpers, lang, script, CLI_NOTICE_LABEL_INFO="pending")
                 self.assertEqual(output, b"Queued: Job 42\nWorking: 50%: Job 42\npending: Job 43\nWARN: Retry\n")
 
+    def test_lines_and_status_columns(self):
+        bash = """
+notice_heading "Work"
+worker=$_CLI_NOTICE_PID
+notice_muted "100% at 09:30"
+notice_text "  " primary "data" text " " secondary "file"
+notice_label info VPN " connected"
+notice_debug "hidden"
+[[ $_CLI_NOTICE_PID == "$worker" ]]
+"""
+        python = """
+n.heading("Work")
+worker = n._worker
+n.muted("100% at 09:30")
+n.text("  ", n.primary("data"), " ", n.secondary("file"))
+n.info(" connected", label="VPN")
+n.debug("hidden")
+assert n._worker is worker
+"""
+        env = dict(CLI_NOTICE_LABEL_WIDTH="7", CLI_NOTICE_LABEL_ROLES="VPN=secondary,Wi-Fi=primary", CLI_NOTICE_BOLD_LABELS="1",
+                   CLI_NOTICE_NO_COLON="1", CLI_NOTICE_BACKGROUND="dark")
+        for lang, script in (("bash", bash), ("python", python)):
+            with self.subTest(language=lang):
+                self.assertEqual(run(self.helpers, lang, script, **env),
+                                 b"Work\n100% at 09:30\n  data file\n    VPN  connected\n")
+                output = run(self.helpers, lang, script, CLI_NOTICE_COLOR="always", **env)
+                self.assertIn(b"\033[1mWork\033[0m\n", output)
+                self.assertIn(b"\033[38;5;242m100% at 09:30\033[0m\n", output)
+                self.assertIn(b"\033[1;38;5;218m    VPN\033[0m  connected\n", output)
+
     def test_bash_label_usage(self):
         for command, usage in (('notice_label info Queued "Job" detail', "notice_label LEVEL LABEL"),
                                ('notice_info "Job" detail', "notice_info")):

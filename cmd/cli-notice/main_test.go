@@ -25,6 +25,11 @@ func TestCommand(t *testing.T) {
 		{[]string{"--color=never", "error", "--", "--secret", "password=private"}, "ERROR: --secret password=[REDACTED]\n"},
 		{[]string{"debug", "silent"}, ""},
 		{[]string{"--color=never", "debug", "--debug", "shown"}, "+ shown\n"},
+		{[]string{"--color=never", "heading", "Stage", "1"}, "Stage 1\n"},
+		{[]string{"--color=never", "muted", "password=secret"}, "password=[REDACTED]\n"},
+		{[]string{"--color=never", "text", "  50%"}, "  50%\n"},
+		{[]string{"--label-width=7", "--label=Queued", "--no-colon", "--color=never", "info", "job"}, " Queued job\n"},
+		{[]string{"--label-roles=Branch=ref", "--bold-labels", "--label=Branch", "--no-colon", "info", "job"}, "\x1b[1;38;5;218mBranch\x1b[0m job\n"},
 	} {
 		var out, stderr bytes.Buffer
 		if err := run(tc.args, nil, &out, &stderr); err != nil || out.Len() != 0 || stderr.String() != tc.want {
@@ -71,6 +76,7 @@ func TestInvalidArgs(t *testing.T) {
 		{}, {"info"}, {"private", "message"}, {"--stream", "private"},
 		{"--theme=private"}, {"--scheme=private"}, {"--padding=1,256"},
 		{"--background=private"}, {"--color=private"}, {"--debug=private"}, {"--private"},
+		{"--label-width=129", "info", "test"}, {"--label-roles=private", "info", "test"},
 	} {
 		var out, stderr bytes.Buffer
 		err := run(args, nil, &out, &stderr)

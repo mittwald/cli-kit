@@ -18,6 +18,8 @@ import (
 
 type settings struct {
 	layout, scheme, background, color, padding string
+	labelWidth, labelRoles                     string
+	boldLabels                                 bool
 	debug, noFill, noColon, noHighlight        bool
 }
 
@@ -63,16 +65,56 @@ func (s settings) options() (notice.Options, error) {
 		opts.Theme = opts.Theme.WithPadding(int(left), int(right))
 	}
 	opts.Theme.NoFill = s.noFill
+	width, err := strconv.ParseUint(s.labelWidth, 10, 8)
+	if err != nil || width > 128 {
+		return opts, errors.New("invalid label width (use 0..128)")
+	}
+	opts.LabelWidth = int(width)
+	opts.BoldLabels = s.boldLabels
+	if s.labelRoles != "" {
+		opts.LabelRoles = make(map[string]notice.Role)
+		for entry := range strings.SplitSeq(s.labelRoles, ",") {
+			name, spec, _ := strings.Cut(entry, "=")
+			name = term.PlainLine(name)
+			role := parseRole(strings.TrimSpace(spec))
+			if name == "" || role.Name() == "" {
+				return opts, errors.New("invalid label roles (use label=role pairs separated by commas)")
+			}
+			opts.LabelRoles[name] = role
+		}
+	}
 	return opts, nil
 }
 
-func parseLevel(name string) (notice.Level, bool) {
-	for _, level := range notice.Levels {
-		if strings.ToLower(level.String()) == name {
-			return level, true
+func parseRole(name string) notice.Role {
+	for _, role := range notice.Roles {
+		if role.Name() == name {
+			return role
 		}
 	}
-	return 0, false
+	return notice.Role{}
+}
+
+// Only the roles are trusted. Never use message text as a format string.
+func printMessage(p *notice.Printer, name, label string, args []any) error {
+	format := strings.Repeat("%s", len(args))
+	switch name {
+	case "heading":
+		p.Headingf(format, args...)
+	case "muted":
+		p.Mutedf(format, args...)
+	case "text":
+		p.Textf(format, args...)
+	default:
+		for _, level := range notice.Levels {
+			if strings.ToLower(level.String()) == name {
+				p.Labelf(level, label, format, args...)
+				return nil
+			}
+		}
+		return errors.New("unknown notice level")
+	}
+	return nil
 }
 
 func run(args []string, in io.Reader, out, stderr io.Writer) error {
@@ -82,6 +124,9 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 	flags := pflag.NewFlagSet("cli-notice", pflag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	flags.StringVar(&label, "label", "", "display this case-sensitive label in place of the level name")
+	flags.StringVar(&s.labelWidth, "label-width", "0", "minimum label width in columns (0..128)")
+	flags.StringVar(&s.labelRoles, "label-roles", "", "theme colors for line labels, e.g. Branch=ref,File=path")
+	flags.BoolVar(&s.boldLabels, "bold-labels", false, "make line labels bold")
 	flags.StringVar(&s.layout, "theme", "line", "line, badge, bar or block")
 	flags.StringVar(&s.scheme, "scheme", "default", "default, muted, deep, pastel or nexus")
 	flags.StringVar(&s.background, "background", "auto", "auto, dark or light")
@@ -99,7 +144,7 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 		return errors.New("invalid flag, see --help (use -- before literal messages)")
 	}
 	if help {
-		_, err := fmt.Fprint(out, "Usage: cli-notice [flags] error|warn|info|ok|debug [--] MESSAGE...\n"+
+		_, err := fmt.Fprint(out, "Usage: cli-notice [flags] error|warn|info|ok|debug|muted|heading|text [--] MESSAGE...\n"+
 			"       cli-notice --stream [flags]\n\nPrint a notice on stderr. Flags override CLI_NOTICE_* settings.\n\n"+flags.FlagUsages())
 		return err
 	}
@@ -114,8 +159,10 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 			return
 		}
 		switch f.Name {
-		case "theme", "scheme", "background", "color", "padding":
-			_ = f.Value.Set(setting(strings.ToUpper(f.Name), f.DefValue))
+		case "theme", "scheme", "background", "color", "padding", "label-width", "label-roles":
+			_ = f.Value.Set(setting(strings.ReplaceAll(strings.ToUpper(f.Name), "-", "_"), f.DefValue))
+		case "bold-labels":
+			s.boldLabels = setting("BOLD_LABELS", "0") == "1"
 		case "debug":
 			s.debug = setting("DEBUG", "0") == "1"
 		case "no-fill":
@@ -163,14 +210,12 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 		}
 		return serve(in, out, opts, mode)
 	}
-	level, ok := parseLevel(flags.Arg(0))
-	if !ok || flags.NArg() < 2 {
+	if flags.NArg() < 2 {
 		return errors.New("expected a level and a message, see --help")
 	}
 	term.SetColorMode(mode)
 	opts.Writer = stderr
-	notice.New(opts).Notify(level, "%s", strings.Join(flags.Args()[1:], " "))
-	return nil
+	return printMessage(notice.New(opts), flags.Arg(0), "", []any{strings.Join(flags.Args()[1:], " ")})
 }
 
 func main() {

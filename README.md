@@ -687,6 +687,11 @@ notice.Error(err)                       // plain and redacted, like every argume
 notice.Labelf(notice.LevelInfo, "Queued", "Job %d", 42)
 notice.Labelf(notice.LevelInfo, "Working", "Job %d", 42)
 
+// Unprefixed lines share terminal detection and redaction.
+notice.Headingf("Files")
+notice.Textf("  %s", notice.Path("report.csv"))
+notice.Mutedf("Reading %d files", 3)
+
 // Detect values and mute separators in ordinary text.
 line := notice.Line.WithAutoHighlight().WithoutColon()
 notice.New(notice.Options{Theme: line}).Infof("Reading /tmp/report · v1.2.3 | 09:30")

@@ -125,7 +125,7 @@ var Schemes = map[theme.Scheme]Colors{
 
 // levelSpec is one level of a dark palette, in the color notation of
 // [color]: label, accent, text, tint, tint text, and the block values of
-// the built-in roles in the order of [Roles].
+// the five data roles in the order used by roleStyles.
 type levelSpec struct {
 	level                               Level
 	label, accent, text, tint, tintText string
@@ -160,9 +160,13 @@ func lightPalette(values [5]string, separator string, levels ...lightSpec) Palet
 
 func roleStyles(values [5]string) map[Role]theme.Style {
 	styles := make(map[Role]theme.Style, len(Roles))
-	for i, role := range Roles {
+	for i, role := range [...]Role{RoleDate, RoleTime, RoleDetail, RoleRef, RolePath} {
 		styles[role] = fg(values[i])
 	}
+	// Reuse each palette's contrasting accents, including on colored blocks.
+	// Custom palettes can override either role independently.
+	styles[RolePrimary] = styles[RoleDate]
+	styles[RoleSecondary] = styles[RoleRef]
 	return styles
 }
 

@@ -29,3 +29,14 @@ func ExamplePrinter_Labelf() {
 	// Queued: Job 42
 	// Working: Job 42
 }
+
+func ExamplePrinter_Headingf() {
+	p := notice.New(notice.Options{Writer: os.Stdout})
+	p.Headingf("Files")
+	p.Textf("  %s", notice.Path("report.csv"))
+	p.Mutedf("1 file")
+	// Output:
+	// Files
+	//   report.csv
+	// 1 file
+}

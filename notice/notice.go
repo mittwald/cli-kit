@@ -2,11 +2,13 @@ package notice
 
 import (
 	"io"
+	"maps"
 	"os"
 	"sync"
 	"sync/atomic"
 
 	"github.com/mittwald/cli-kit/term"
+	"github.com/mittwald/cli-kit/theme"
 )
 
 // Background is the background of the terminal a notice goes to, which
@@ -33,6 +35,16 @@ type Options struct {
 	// Labels replaces the default words for individual levels, preserving case.
 	// An empty label uses the built-in word. A debug label follows the "+".
 	Labels map[Level]string
+	// LabelWidth right-aligns line and plain labels in at least this many
+	// display columns (up to 128). It also sets a minimum badge width.
+	// Debug lines keep their own prefix and spacing.
+	LabelWidth int
+	// LabelRoles gives specific line labels a value role's theme color.
+	// Keys are case-sensitive display labels. Debug lines and colored
+	// badges keep the theme's styles.
+	LabelRoles map[string]Role
+	// BoldLabels makes line labels bold. It leaves debug lines unchanged.
+	BoldLabels bool
 	// Background picks the theme's dark or light colors.
 	Background Background
 	// Colors are set over the theme's colors, one color at a time: a color
@@ -87,7 +99,9 @@ func New(options Options) *Printer {
 	case t.Colors.Dark.Levels == nil:
 		options.Theme.Colors = Default // a theme that sets no colors of its own
 	}
-	p := &Printer{options: options, badgeWidth: labelWidth}
+	options.LabelWidth = min(128, max(0, options.LabelWidth))
+	options.LabelRoles = maps.Clone(options.LabelRoles)
+	p := &Printer{options: options, badgeWidth: max(labelWidth, options.LabelWidth)}
 	if options.Labels != nil {
 		p.options.Labels = make(map[Level]string, len(options.Labels))
 		for level, word := range options.Labels {
@@ -138,6 +152,25 @@ func (p *Printer) Successf(format string, args ...any) { p.Notify(LevelOK, forma
 // [Printer.Errorf].
 func (p *Printer) Debugf(format string, args ...any) { p.Notify(LevelDebug, format, args...) }
 
+// Mutedf writes an unprefixed line in the debug color, even when Debug is off.
+func (p *Printer) Mutedf(format string, args ...any) {
+	var style theme.Style
+	if term.Colored(p.options.Writer) {
+		style = adapt(p.palette().Levels[LevelDebug].Label, term.TrueColor())
+	}
+	p.write(style.PaintLines(renderPlain("", p.runs("", format, args, false))))
+}
+
+// Headingf writes an unprefixed heading, bold on color terminals.
+func (p *Printer) Headingf(format string, args ...any) {
+	p.write(theme.Bold.For(p.options.Writer).PaintLines(renderPlain("", p.runs("", format, args, false))))
+}
+
+// Textf writes unprefixed text with the theme's value highlights.
+func (p *Printer) Textf(format string, args ...any) {
+	p.write(p.renderText(format, args))
+}
+
 // Error writes err as an error notice. A nil err writes nothing.
 func (p *Printer) Error(err error) {
 	if err != nil {
@@ -169,7 +202,10 @@ func (p *Printer) Labelf(level Level, label, format string, args ...any) {
 		label = p.options.Labels[level]
 	}
 	colored := term.Colored(p.options.Writer)
-	text := p.render(level, label, format, args, colored)
+	p.write(p.render(level, label, format, args, colored))
+}
+
+func (p *Printer) write(text string) {
 	write := func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -202,6 +238,15 @@ func Successf(format string, args ...any) { Active().Successf(format, args...) }
 
 // Debugf writes a debug notice with the [Active] Printer.
 func Debugf(format string, args ...any) { Active().Debugf(format, args...) }
+
+// Mutedf writes a muted line with the [Active] Printer.
+func Mutedf(format string, args ...any) { Active().Mutedf(format, args...) }
+
+// Headingf writes a heading with the [Active] Printer.
+func Headingf(format string, args ...any) { Active().Headingf(format, args...) }
+
+// Textf writes unprefixed text with the [Active] Printer.
+func Textf(format string, args ...any) { Active().Textf(format, args...) }
 
 // Error writes err as an error notice with the [Active] Printer.
 func Error(err error) { Active().Error(err) }

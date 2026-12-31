@@ -42,6 +42,14 @@ def path(value):
     return _Value("path", value)
 
 
+def primary(value):
+    return _Value("primary", value)
+
+
+def secondary(value):
+    return _Value("secondary", value)
+
+
 def _close():
     global _worker
     if _worker is not None:
@@ -134,3 +142,15 @@ def ok(*parts, label=""):
 
 def debug(*parts, label=""):
     _notify("debug", parts, label)
+
+
+def muted(*parts):
+    _notify("muted", parts, "")
+
+
+def heading(*parts):
+    _notify("heading", parts, "")
+
+
+def text(*parts):
+    _notify("text", parts, "")

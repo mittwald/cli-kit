@@ -77,13 +77,7 @@ func message(in *bufio.Scanner) (bool, []any, error) {
 			args = append(args, value)
 			continue
 		}
-		var role notice.Role
-		for _, r := range notice.Roles {
-			if r.Name() == name {
-				role = r
-				break
-			}
-		}
+		role := parseRole(name)
 		if role.Name() == "" {
 			return false, nil, errors.New("unknown notice role")
 		}
@@ -103,10 +97,6 @@ func serve(input io.Reader, output io.Writer, opts notice.Options, mode term.Col
 	}
 	for in.Scan() {
 		name, label, _ := strings.Cut(in.Text(), ":")
-		level, ok := parseLevel(name)
-		if !ok {
-			return errors.New("unknown notice level")
-		}
 		tty, args, err := message(in)
 		if err != nil {
 			return err
@@ -121,8 +111,9 @@ func serve(input io.Reader, output io.Writer, opts notice.Options, mode term.Col
 		} else {
 			term.SetColorMode(term.ColorNever)
 		}
-		// Only the roles are trusted. Never use message text as a format string.
-		printer.Labelf(level, label, strings.Repeat("%s", len(args)), args...)
+		if err := printMessage(printer, name, label, args); err != nil {
+			return err
+		}
 		buf.WriteByte(0)
 		if _, err := buf.WriteTo(output); err != nil {
 			return err
