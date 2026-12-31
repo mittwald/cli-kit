@@ -683,6 +683,10 @@ notice.Warnf("Booking day %s was never left: the start at %s has no Gehen",
 	notice.Date(day), notice.Time(start)) // values in their role's color
 notice.Error(err)                       // plain and redacted, like every argument
 
+// Detect values and mute separators in ordinary text.
+line := notice.Line.WithAutoHighlight().WithoutColon()
+notice.New(notice.Options{Theme: line}).Infof("Reading /tmp/report · v1.2.3 | 09:30")
+
 mr := notice.NewRole("merge request", notice.RoleColors{Dark: theme.Fg256(218), Light: theme.Fg256(125)})
 th := notice.Block.WithPatterns(notice.Pattern{Match: regexp.MustCompile(`[\w./-]+![0-9]+`), Role: mr})
 ```

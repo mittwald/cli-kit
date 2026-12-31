@@ -20,7 +20,9 @@
 // built-in roles, and [NewRole] makes one of a tool's own, with colors for
 // both backgrounds. A [Pattern] gives a role to whatever a regular
 // expression matches in the message's own text, such as a merge request
-// reference.
+// reference. [Theme.WithAutoHighlight] detects common values and mutes
+// spaced separators in ordinary text. Explicit roles and custom patterns
+// take priority. [Theme.WithoutColon] leaves one space after a line label.
 //
 // Every notice is made safe before it is written: escape sequences and
 // control characters are taken out (term.Plain) and recognizable

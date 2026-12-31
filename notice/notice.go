@@ -47,7 +47,8 @@ type Options struct {
 	Around func(write func())
 	// KeepEscapes leaves escape sequences and control characters in the
 	// text of a message and its arguments instead of making it plain with
-	// term.Plain.
+	// term.Plain. It disables automatic highlighting to preserve sequences
+	// such as terminal hyperlinks.
 	//
 	// Use it only for text the program wrote itself. Text from a server, a
 	// file or an error can then move the cursor, rewrite earlier lines or
@@ -77,7 +78,7 @@ func New(options Options) *Printer {
 	}
 	switch t := options.Theme; {
 	case t.Name == "" && t.Layout == LayoutLine && t.Colors.Dark.Levels == nil && t.Colors.Light.Levels == nil &&
-		t.Padding == (Padding{}) && !t.NoFill && len(t.Patterns) == 0:
+		t.Padding == (Padding{}) && !t.NoFill && !t.NoColon && !t.AutoHighlight && len(t.Patterns) == 0:
 		options.Theme = Line // the zero Theme
 	case t.Colors.Dark.Levels == nil:
 		options.Theme.Colors = Default // a theme that sets no colors of its own

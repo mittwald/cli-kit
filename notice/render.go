@@ -61,7 +61,7 @@ func (a valueArg) Format(f fmt.State, verb rune) {
 // format and a secret in a value are found together. Where redaction
 // changes anything, the notice keeps no values or matches: it is the
 // redacted text alone.
-func (p *Printer) runs(format string, args []any) []run {
+func (p *Printer) runs(format string, args []any, colored bool) []run {
 	var values []run
 	nonce := newNonce()
 	wrapped := make([]any, len(args))
@@ -110,16 +110,25 @@ func (p *Printer) runs(format string, args []any) []run {
 	if !p.options.NoRedact {
 		full := plainText(pieces)
 		if redacted := redact.Patterns(full); redacted != full {
-			return p.patternRuns(redacted)
+			return []run{{text: redacted}}
 		}
 	}
+	// Never insert color codes into a caller's escape sequences, such as
+	// the URL inside an OSC 8 hyperlink.
+	auto := colored && p.options.Theme.AutoHighlight && !p.options.KeepEscapes
 	var out []run
 	for _, piece := range pieces {
 		if piece.value {
 			out = append(out, piece)
 			continue
 		}
-		out = append(out, p.patternRuns(piece.text)...)
+		for _, r := range p.patternRuns(piece.text) {
+			if auto && !r.value {
+				out = highlight(out, r.text)
+			} else {
+				out = append(out, r)
+			}
+		}
 	}
 	return out
 }
@@ -185,7 +194,7 @@ func (p *Printer) patternRuns(text string) []run {
 
 // render returns the notice as it is written, ending in a newline.
 func (p *Printer) render(level Level, format string, args []any, colored bool) string {
-	runs := p.runs(format, args)
+	runs := p.runs(format, args, colored)
 	if !colored {
 		return p.renderPlain(level, runs)
 	}
@@ -200,19 +209,23 @@ func (p *Printer) render(level Level, format string, args []any, colored bool) s
 	var b strings.Builder
 	if t.Layout == LayoutLine {
 		label := level.String()
-		indent := strings.Repeat(" ", len(label)+2)
+		colon := t.colon()
+		indent := strings.Repeat(" ", len(label)+len(colon)+1)
 		for i, line := range lines {
 			if level == LevelDebug {
 				prefix := "+ "
 				if i > 0 {
 					prefix = "  "
 				}
-				b.WriteString(st(lc.Label).Paint(prefix + plainText(line)))
+				base := st(lc.Label)
+				b.WriteString(base.Sequence() + prefix)
+				p.writeRuns(&b, line, base, func(r Role) theme.Style { return st(p.termValue(pal, r)) })
+				b.WriteString(theme.Reset)
 				b.WriteByte('\n')
 				continue
 			}
 			if i == 0 {
-				b.WriteString(st(lc.Label).Paint(label) + st(pal.Separator).Paint(":") + " ")
+				b.WriteString(st(lc.Label).Paint(label) + st(pal.Separator).Paint(colon) + " ")
 			} else {
 				b.WriteString(indent)
 			}
@@ -237,6 +250,10 @@ func (p *Printer) render(level Level, format string, args []any, colored bool) s
 			}
 			b.WriteByte(' ')
 			p.writeRuns(&b, line, base, func(r Role) theme.Style {
+				if r == separator {
+					// Keep the level's contrasting foreground on a solid block.
+					return theme.Dim
+				}
 				return st(theme.Join(theme.Bold, p.accentValue(pal, level, r)))
 			})
 			b.WriteByte(' ')
@@ -285,11 +302,18 @@ func (p *Printer) writeRuns(b *strings.Builder, line []run, base theme.Style, st
 	}
 }
 
+func (t Theme) colon() string {
+	if t.NoColon {
+		return ""
+	}
+	return ":"
+}
+
 // renderPlain is a notice without color: "LEVEL: message", or "+ message"
 // for a debug notice in the line theme. Further lines are indented to the
 // message.
 func (p *Printer) renderPlain(level Level, runs []run) string {
-	prefix := level.String() + ": "
+	prefix := level.String() + p.options.Theme.colon() + " "
 	if level == LevelDebug && p.options.Theme.Layout == LayoutLine {
 		prefix = "+ "
 	}
@@ -308,6 +332,9 @@ func (p *Printer) renderPlain(level Level, runs []run) string {
 
 // termValue is the color of a value on the terminal's own background.
 func (p *Printer) termValue(pal Palette, r Role) theme.Style {
+	if r == separator {
+		return pal.Separator
+	}
 	if s := pal.Values[r]; s != "" {
 		return s
 	}

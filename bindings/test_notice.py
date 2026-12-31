@@ -84,6 +84,19 @@ class NoticeTest(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr, b"WARN: 100% done\n")
 
+    def test_auto_highlights_and_colon(self):
+        message = "Reading /tmp/app.log · v1.2.3 - 42% | 09:30"
+        for lang, script in (("bash", f'notice_info "{message}"'), ("python", f'n.info("{message}")')):
+            with self.subTest(language=lang):
+                self.assertEqual(run(self.helpers, lang, script, CLI_NOTICE_NO_COLON="1"),
+                                 f"INFO {message}\n".encode())
+                painted = run(self.helpers, lang, script, CLI_NOTICE_NO_COLON="1", CLI_NOTICE_COLOR="always")
+                for token in ("INFO", "/tmp/app.log", "·", "v1.2.3", "-", "42%", "|", "09:30"):
+                    self.assertIn(f"m{token}\033[0m".encode(), painted)
+                self.assertNotIn(b"m:\033", painted)
+                plain = run(self.helpers, lang, script, CLI_NOTICE_NO_HIGHLIGHT="1", CLI_NOTICE_COLOR="always")
+                self.assertIn(message.encode(), plain)
+
     def test_clients_match(self):
         for layout in ("line", "badge", "bar", "block"):
             for scheme in ("default", "muted", "deep", "pastel", "nexus"):
