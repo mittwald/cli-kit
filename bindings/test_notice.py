@@ -3,6 +3,9 @@ import os
 from pathlib import Path
 import pty
 import shutil
+import signal
+import struct
+import fcntl
 import subprocess
 import sys
 import tempfile
@@ -83,6 +86,89 @@ class NoticeTest(unittest.TestCase):
         result = subprocess.run(command, capture_output=True, check=True, env={"PATH": os.environ["PATH"]})
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr, b"WARN: 100% done\n")
+
+    def test_terminal_and_roll(self):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, slave)
+        self.addCleanup(os.close, master)
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 5, 28, 0, 0))
+        env = {"PATH": os.environ["PATH"], "TERM": "xterm"}
+
+        def probe(mode, **kwargs):
+            streams = dict(stdin=slave, stdout=slave, stderr=slave, env=env)
+            streams.update(kwargs)
+            return subprocess.run([self.helpers / "cli-notice", "--terminal", mode],
+                                  timeout=5, **streams).returncode
+
+        self.assertEqual(probe("pretty"), 0)
+        for key in ("stdin", "stdout", "stderr"):
+            self.assertEqual(probe("pretty", **{key: subprocess.DEVNULL}), 1)
+        for settings in (dict(CI="true"), dict(TERM="dumb"), dict(TERM=""),
+                         dict(NO_COLOR=""), dict(CLI_NOTICE_COLOR="never")):
+            self.assertEqual(probe("pretty", env={**env, **settings}), 1)
+        self.assertEqual(probe("interactive", env={**env, "NO_COLOR": ""}), 0)
+        self.assertEqual(probe("animate", stdin=subprocess.DEVNULL), 0)
+        for code in (0, 17):
+            result = subprocess.run([self.helpers / "cli-notice", "--roll", "--tee", "--",
+                                     "sh", "-c", f"seq 1 11; echo failed >&2; exit {code}"],
+                                    stdout=subprocess.PIPE, stderr=slave, env=env, timeout=5)
+            self.assertEqual(result.returncode, code)
+            self.assertEqual(result.stdout, b"1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\nfailed\n")
+            output = os.read(master, 8192).replace(b"\r", b"")
+            self.assertIn(b"  + failed", output)
+            self.assertEqual(output.endswith(b"\033[J"), code == 0)
+            if code:
+                tail = output.rsplit(b"\033[J", 1)[-1]
+                self.assertEqual(tail.count(b"  + "), 4)
+                self.assertIn(b"  + 9", tail)
+
+    def test_roll_interrupt_drains_cleanup(self):
+        command = [self.helpers / "cli-notice", "--roll", "--", sys.executable, "-c", """
+import signal, sys, time
+def cleanup(*_):
+    time.sleep(.05)
+    print('cleanup')
+    sys.exit(23)
+signal.signal(signal.SIGINT, cleanup)
+print('ready', flush=True)
+time.sleep(5)
+"""]
+        with subprocess.Popen(command, start_new_session=True, stderr=subprocess.PIPE) as proc:
+            self.assertEqual(proc.stderr.readline(), b"  + ready\n")
+            os.killpg(proc.pid, signal.SIGINT)
+            self.assertEqual(proc.communicate(timeout=6)[1], b"  + cleanup\n")
+            self.assertEqual(proc.returncode, 23)
+        wrapper = """import cli_notice as notice, sys
+try:
+    notice.roll(sys.argv[1:])
+except KeyboardInterrupt:
+    sys.exit(42)
+"""
+        with subprocess.Popen([sys.executable, "-c", wrapper, *command[3:]], cwd=self.helpers,
+                              start_new_session=True, stderr=subprocess.PIPE) as proc:
+            self.assertEqual(proc.stderr.readline(), b"  + ready\n")
+            os.killpg(proc.pid, signal.SIGINT)
+            self.assertEqual(proc.communicate(timeout=6)[1], b"  + cleanup\n")
+            self.assertEqual(proc.returncode, 42)
+
+    def test_roll_bindings(self):
+        killed = subprocess.run([self.helpers / "cli-notice", "--roll", "--", "sh", "-c", "kill -TERM $$"])
+        self.assertEqual(killed.returncode, 143)
+        self.assertEqual(run(self.helpers, "bash", "echo input | notice_roll; notice_roll -- true"), b"  + input\n")
+        run(self.helpers, "python", """
+import contextlib, io
+out, err = io.StringIO(), io.StringIO()
+with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+    assert n.roll(stdin=io.StringIO('data'), tee=True) == 0
+assert out.getvalue() == 'data\\n' and err.getvalue() == '  + data\\n'
+assert n.roll_frame('password=value') == ['  + password=[REDACTED]']
+assert n.roll_frame('0123456789\\n' * 100000 + 'tail')[-1] == '  + tail'
+assert n.roll_frame('\\n'.join(map(str,range(40)))) == ['  + '+str(i) for i in range(30,40)]
+""")
+        for lang, script in (("bash", "! notice_terminal pretty; notice_roll -- sh -c 'echo ok'"),
+                             ("python", "assert not n.terminal('pretty'); assert n.roll(['sh', '-c', 'echo ok']) == 0")):
+            self.assertEqual(run(self.helpers, lang, script, CLI_NOTICE_COLOR="always"), b"  + ok\n")
+            self.assertEqual(run(self.helpers, lang, script, tty=True, CI="true"), b"  + ok\n")
 
     def test_auto_highlights_and_colon(self):
         message = "Reading /tmp/app.log · v1.2.3 - 42% | 09:30"

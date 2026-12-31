@@ -119,6 +119,9 @@ func printMessage(p *notice.Printer, name, label string, args []any) error {
 
 func run(args []string, in io.Reader, out, stderr io.Writer) error {
 	var s settings
+	var probe string
+	var roll, tee, keep bool
+	var window notice.RollOptions
 	var label string
 	var stream, help, version bool
 	flags := pflag.NewFlagSet("cli-notice", pflag.ContinueOnError)
@@ -137,6 +140,12 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 	flags.BoolVar(&s.noColon, "no-colon", false, "omit the colon after the level in line and plain output")
 	flags.BoolVar(&s.noHighlight, "no-highlight", false, "disable automatic value and separator highlighting")
 	flags.BoolVar(&stream, "stream", false, "read framed notices from stdin and reply on stdout")
+	flags.StringVar(&probe, "terminal", "", "silent test: interactive, pretty, input, stdin, stdout, stderr, controls, color or animate")
+	flags.BoolVar(&roll, "roll", false, "display stdin or a command after -- in a rolling window")
+	flags.IntVar(&window.Lines, "lines", 10, "maximum rolling rows (1..1000)")
+	flags.IntVar(&window.Indent, "indent", 2, "spaces before the rolling + prefix (0..128)")
+	flags.BoolVar(&tee, "tee", false, "also copy plain rolling output to stdout")
+	flags.BoolVar(&keep, "keep", false, "keep the window after a successful command")
 	flags.BoolVarP(&help, "help", "h", false, "show this help")
 	flags.BoolVar(&version, "version", false, "show the version")
 	if err := flags.Parse(args); err != nil {
@@ -145,7 +154,9 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 	}
 	if help {
 		_, err := fmt.Fprint(out, "Usage: cli-notice [flags] error|warn|info|ok|debug|muted|heading|text [--] MESSAGE...\n"+
-			"       cli-notice --stream [flags]\n\nPrint a notice on stderr. Flags override CLI_NOTICE_* settings.\n\n"+flags.FlagUsages())
+			"       cli-notice --stream [flags]\n"+
+			"       cli-notice --roll [flags] [-- COMMAND [ARG...]]\n"+
+			"       cli-notice --terminal MODE\n\nPrint a notice on stderr. Flags override CLI_NOTICE_* settings.\n\n"+flags.FlagUsages())
 		return err
 	}
 	if version {
@@ -173,9 +184,18 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 			s.noHighlight = setting("NO_HIGHLIGHT", "0") == "1"
 		}
 	})
+	if probe != "" {
+		if flags.NArg() != 0 || stream || roll {
+			return errors.New("--terminal takes only a mode")
+		}
+		return terminal(probe, s.color, in, out, stderr)
+	}
+	if roll && (stream || flags.NArg() > 0 && flags.ArgsLenAtDash() != 0) {
+		return errors.New("use --roll [-- COMMAND ...] without --stream")
+	}
 	opts, err := s.options()
 	if err != nil {
-		if !stream {
+		if !stream && !roll {
 			return err
 		}
 		// Bad environment settings should not silence a script's diagnostics.
@@ -196,7 +216,7 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 	opts.Theme.AutoHighlight = !s.noHighlight
 	mode, err := term.ParseColorMode(s.color)
 	if err != nil {
-		if !stream {
+		if !stream && !roll {
 			return errors.New("invalid color mode (use auto, always or never)")
 		}
 		fmt.Fprintln(stderr, "cli-notice: invalid color mode - using auto")
@@ -210,16 +230,33 @@ func run(args []string, in io.Reader, out, stderr io.Writer) error {
 		}
 		return serve(in, out, opts, mode)
 	}
-	if flags.NArg() < 2 {
+	if !roll && flags.NArg() < 2 {
 		return errors.New("expected a level and a message, see --help")
 	}
 	term.SetColorMode(mode)
 	opts.Writer = stderr
+	if roll {
+		if window.Lines < 1 || window.Lines > 1000 || window.Indent < 0 || window.Indent > 128 {
+			return errors.New("expected --lines 1..1000 and --indent 0..128")
+		}
+		if tee {
+			window.Log = out
+		}
+		p := notice.New(opts)
+		if flags.NArg() == 0 {
+			return p.Roll(in, window)
+		}
+		window.Clear = !keep
+		return runCommand(p, window, in, flags.Args())
+	}
 	return printMessage(notice.New(opts), flags.Arg(0), "", []any{strings.Join(flags.Args()[1:], " ")})
 }
 
 func main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+		if code, ok := silentStatus(err); ok {
+			os.Exit(code)
+		}
 		fmt.Fprintln(os.Stderr, "cli-notice:", err)
 		os.Exit(1)
 	}
