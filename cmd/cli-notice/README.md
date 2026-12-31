@@ -160,6 +160,21 @@ export CLI_NOTICE_LABEL_ROLES=Branch=ref,File=path
 ./cli-notice info --label File /tmp/report.csv
 ```
 
+To distinguish activities while they run, assign pastel colors to
+case-sensitive info labels with `--info-accents`. Choose from `sky`, `aqua`,
+`peach`, `indigo`, `lavender`, `rose`, `sand`, `slate` and `orchid`.
+The colors apply to badges in the badge and bar themes and to text in
+the line theme. An explicit line label role takes precedence. Blocks,
+plain output and other levels keep their usual appearance.
+
+```sh
+export CLI_NOTICE_THEME=badge CLI_NOTICE_SCHEME=pastel
+export CLI_NOTICE_INFO_ACCENTS=Build=aqua,Tests=peach
+./cli-notice info --label Build compiling
+./cli-notice info --label Tests running
+./cli-notice ok --label Build complete
+```
+
 ## Automatic highlighting
 
 The command and both bindings highlight common values in colored
@@ -246,6 +261,7 @@ next message. Command flags take precedence over the environment.
 | `CLI_NOTICE_LABEL_WIDTH` | `--label-width` | minimum label width in columns, 0 to 128 | 0 |
 | `CLI_NOTICE_BOLD_LABELS` | `--bold-labels` | 1 makes line labels bold | 0 |
 | `CLI_NOTICE_LABEL_ROLES` | `--label-roles` | comma-separated label=role pairs | none |
+| `CLI_NOTICE_INFO_ACCENTS` | `--info-accents` | comma-separated label=color pairs | none |
 | `CLI_NOTICE_NO_COLON` | `--no-colon` | 1 omits the label colon | 0 |
 | `CLI_NOTICE_NO_HIGHLIGHT` | `--no-highlight` | 1 disables automatic value and divider highlighting | 0 |
 | `CLI_NOTICE_NO_FILL` | `--no-fill` | 1 stops bar and block backgrounds at the text | 0 |

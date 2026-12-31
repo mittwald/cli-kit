@@ -92,6 +92,24 @@ var Pastel = Colors{
 	),
 }
 
+// PastelAccents are named colors for [Options.InfoAccents]. The badge
+// backgrounds stay distinct even on 256-color terminals.
+var PastelAccents = map[string]Accent{
+	"sky":      pastelAccent("#B4D8F0", "#1F6FA8", "#0D2638"),
+	"aqua":     pastelAccent("#8CE5E1", "#006D70", "#073836"),
+	"peach":    pastelAccent("#FFB888", "#984718", "#42200C"),
+	"indigo":   pastelAccent("#95AEFA", "#3A50A2", "#142554"),
+	"lavender": pastelAccent("#D1BAFA", "#6943A4", "#30204F"),
+	"rose":     pastelAccent("#F5B6DA", "#923564", "#481530"),
+	"sand":     pastelAccent("#F8EDA4", "#816400", "#392F04"),
+	"slate":    pastelAccent("#C2C7CF", "#495564", "#202933"),
+	"orchid":   pastelAccent("#DE98E8", "#883491", "#42154A"),
+}
+
+func pastelAccent(color, light, ink string) Accent {
+	return Accent{Dark: fg(color), Light: fg(light), Background: bg(color), Text: fg(ink)}
+}
+
 // Nexus are the colors of the Nexus web interface: its indigo for info,
 // its green for success, the salmon of internal notes for warnings.
 var Nexus = Colors{

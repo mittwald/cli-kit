@@ -129,6 +129,14 @@ type Palette struct {
 	Separator theme.Style
 }
 
+// Accent distinguishes an activity by its info label. Dark and Light
+// color line labels on the corresponding terminal backgrounds. Background
+// and Text form a contrasting pair for badges on either terminal.
+type Accent struct {
+	Dark, Light      theme.Style
+	Background, Text theme.Style
+}
+
 // LevelColors are the colors of one level.
 type LevelColors struct {
 	// Label colors the label of LayoutLine, and a debug line as a whole.

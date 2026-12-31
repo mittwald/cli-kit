@@ -65,6 +65,59 @@ func TestStatusColumns(t *testing.T) {
 	}
 }
 
+func TestInfoAccents(t *testing.T) {
+	colored(t)
+	accent := PastelAccents["peach"]
+	for _, layout := range Themes {
+		for _, background := range []Background{BackgroundDark, BackgroundLight} {
+			var actual, reference bytes.Buffer
+			opts := Options{Theme: layout, Background: background, Debug: true, LabelWidth: 7}
+			plain := printer(&reference, opts)
+			opts.InfoAccents = map[string]Accent{"Build": accent}
+			p := printer(&actual, opts)
+			delete(opts.InfoAccents, "Build")
+			for _, level := range Levels {
+				if level != LevelInfo || layout.Layout == LayoutBlock {
+					p.Labelf(level, "Build", "done")
+					plain.Labelf(level, "Build", "done")
+				}
+			}
+			p.Labelf(LevelInfo, "build", "other")
+			plain.Labelf(LevelInfo, "build", "other")
+			if actual.String() != reference.String() {
+				t.Errorf("%s: changed other levels or unmatched labels", layout.Name)
+			}
+			if layout.Layout == LayoutBlock {
+				continue
+			}
+			actual.Reset()
+			p.Labelf(LevelInfo, "Build", "one\ntwo")
+			want := theme.Join(theme.Bold, accent.Background, accent.Text).Paint(" Build   ")
+			if layout.Layout == LayoutLine {
+				color := accent.Dark
+				if background == BackgroundLight {
+					color = accent.Light
+				}
+				want = color.Paint("  Build")
+			}
+			if !strings.HasPrefix(actual.String(), want) {
+				t.Errorf("%s: got %q, want prefix %q", layout.Name, actual.String(), want)
+			}
+		}
+	}
+}
+
+func TestDistinctPastelAccents(t *testing.T) {
+	seen := map[theme.Style]string{}
+	for name, accent := range PastelAccents {
+		color := adapt(accent.Background, false)
+		if previous := seen[color]; previous != "" {
+			t.Errorf("%s and %s share background %q", name, previous, color)
+		}
+		seen[color] = name
+	}
+}
+
 func TestThemeAccents(t *testing.T) {
 	colored(t)
 	for name, colors := range Schemes {
