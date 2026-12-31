@@ -1,6 +1,8 @@
 // Package notice writes the error, warning, info, OK and debug lines of a
 // command-line tool to the error stream. Every theme prints debug notices
 // as muted "+ …" lines without badges, backgrounds or value highlights.
+// [Mutedf], [Headingf] and [Textf] write unprefixed progress, bold
+// headings and supporting text with the same cleanup and redaction.
 //
 // A [Theme] sets how a notice looks. [Line] writes the label in its level's
 // color and a colon ("WARN: …"); [Badge] writes the label on its level's
@@ -12,6 +14,8 @@
 // [Labelf] sets a label for one notice. [Options.Labels] sets defaults
 // for a printer. Both keep the label's case and the level's colors.
 // A custom debug label follows the "+" on the muted line.
+// [Options.LabelWidth] aligns status columns. [Options.LabelRoles]
+// changes the color of specific labels in the line theme.
 //
 // The colors of a theme are [Colors]: a [Palette] for dark terminals and
 // one for light ones, picked by [Options] Background, which reads
@@ -21,7 +25,8 @@
 //
 // Values in a message are marked with a [Role], so they stand out in a
 // color of their own: [Date], [Time], [Detail], [Ref] and [Path] mark the
-// built-in roles, and [NewRole] makes one of a tool's own, with colors for
+// data roles. [Primary] and [Secondary] distinguish related activities
+// or resources. [NewRole] makes one of a tool's own, with colors for
 // both backgrounds. A [Pattern] gives a role to whatever a regular
 // expression matches in the message's own text, such as a merge request
 // reference. [Theme.WithAutoHighlight] detects common values and mutes

@@ -227,6 +227,21 @@ func (p *Printer) patternRuns(text string) []run {
 	return runs
 }
 
+func (p *Printer) renderText(format string, args []any) string {
+	colored := term.Colored(p.options.Writer)
+	runs := p.runs("", format, args, colored)
+	if !colored {
+		return renderPlain("", runs)
+	}
+	pal, truecolor := p.palette(), term.TrueColor()
+	var b strings.Builder
+	for _, line := range splitLines(runs) {
+		p.writeRuns(&b, line, "", func(r Role) theme.Style { return adapt(p.termValue(pal, r), truecolor) })
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
 // render returns the notice as it is written, ending in a newline.
 func (p *Printer) render(level Level, label, format string, args []any, colored bool) string {
 	t := p.options.Theme
@@ -235,6 +250,10 @@ func (p *Printer) render(level Level, label, format string, args []any, colored 
 		label = p.displayLabel(label)
 	} else if level != LevelDebug {
 		label = level.String()
+	}
+	labelRole := p.options.LabelRoles[label]
+	if level != LevelDebug && (!colored || t.Layout == LayoutLine) && p.options.LabelWidth > 0 {
+		label = term.PadLeft(label, p.options.LabelWidth)
 	}
 	prefix := ""
 	if level == LevelDebug {
@@ -258,6 +277,12 @@ func (p *Printer) render(level Level, label, format string, args []any, colored 
 	lines := splitLines(runs)
 	var b strings.Builder
 	if t.Layout == LayoutLine {
+		if labelRole != (Role{}) {
+			lc.Label = p.termValue(pal, labelRole)
+		}
+		if p.options.BoldLabels {
+			lc.Label = theme.Join(theme.Bold, lc.Label)
+		}
 		indent := strings.Repeat(" ", term.VisibleWidth(prefix))
 		for i, line := range lines {
 			if i == 0 {

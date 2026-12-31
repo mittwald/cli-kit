@@ -46,10 +46,14 @@ var (
 	RoleRef = Role{&roleSpec{name: "ref"}}
 	// RolePath is a file or a URL.
 	RolePath = Role{&roleSpec{name: "path"}}
+	// RolePrimary highlights the main activity or resource.
+	RolePrimary = Role{&roleSpec{name: "primary"}}
+	// RoleSecondary distinguishes a related activity or resource.
+	RoleSecondary = Role{&roleSpec{name: "secondary"}}
 )
 
 // Roles lists the built-in roles.
-var Roles = []Role{RoleDate, RoleTime, RoleDetail, RoleRef, RolePath}
+var Roles = []Role{RoleDate, RoleTime, RoleDetail, RoleRef, RolePath, RolePrimary, RoleSecondary}
 
 // NewRole makes a role of a tool's own, colored by colors wherever a palette
 // does not color it. Dark and Light must both be set, so the role reads on
@@ -76,8 +80,7 @@ func (r Role) Name() string {
 // out (redact.Patterns) unless the [Options] say otherwise.
 func Value(r Role, v any) any { return value{role: r, v: v} }
 
-// Date marks v as a date: [Value] with [RoleDate]. Time, Detail, Ref and
-// Path do the same for the other built-in roles.
+// Date marks v as a date: [Value] with [RoleDate].
 func Date(v any) any { return Value(RoleDate, v) }
 
 // Time marks v as a time of day; see [Date].
@@ -91,6 +94,12 @@ func Ref(v any) any { return Value(RoleRef, v) }
 
 // Path marks v as a file or a URL; see [Date].
 func Path(v any) any { return Value(RolePath, v) }
+
+// Primary marks v as the main activity or resource; see [Date].
+func Primary(v any) any { return Value(RolePrimary, v) }
+
+// Secondary marks v as a related activity or resource; see [Date].
+func Secondary(v any) any { return Value(RoleSecondary, v) }
 
 type value struct {
 	role Role

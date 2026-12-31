@@ -49,6 +49,24 @@ prints them with a `+ ` prefix and a single muted color, including marked
 values. Continuation lines start with two spaces. Plain output keeps the
 same prefix and indentation.
 
+## Lines without a prefix
+
+Use `heading` for a bold section heading, `muted` for quiet progress in
+the theme's debug color, and `text` for supporting lines with highlighted
+values. All three are visible without `--debug` and preserve indentation.
+They have no label or badge. Headings and muted lines use one style across
+the whole line. Terminal detection, cleanup and redaction still apply.
+
+```sh
+./cli-notice heading "Files"
+./cli-notice text "  /tmp/report.csv"
+./cli-notice muted "Reading 128 MiB"
+```
+
+In Bash, call `notice_heading`, `notice_text` and `notice_muted`. In Python,
+call `cli_notice.heading`, `cli_notice.text` and `cli_notice.muted`. The
+bindings accept the same message parts as `info` and reuse its renderer.
+
 ## Custom labels
 
 Use `--label` to replace a level's word while keeping its colors. Labels
@@ -71,6 +89,24 @@ normalized to one line, and labels longer than 128 display columns are
 shortened. An empty label falls back to the default. Badges fit the longest
 configured label with a minimum of five columns. A longer one-off label
 expands just that badge.
+
+Use `--label-width=7` to right-align labels in a seven-column field in line
+and plain output. Wider labels expand the field for that message. Colored
+badges use the width as a minimum and retain their left alignment.
+`--bold-labels` emphasizes line labels. `--label-roles` assigns a theme
+color to a specific line label. Specify comma-separated `label=role` pairs
+with case-sensitive labels and roles from `date`, `time`, `detail`, `ref`,
+`path`, `primary` or `secondary`. Use `primary` for the main activity and
+`secondary` for a related one, for example `Build=primary,Tests=secondary`.
+Both follow the selected scheme and terminal background. Debug lines keep
+their usual spacing and color.
+
+```sh
+export CLI_NOTICE_LABEL_WIDTH=7 CLI_NOTICE_NO_COLON=1 CLI_NOTICE_BOLD_LABELS=1
+export CLI_NOTICE_LABEL_ROLES=Branch=ref,File=path
+./cli-notice info --label Branch main
+./cli-notice info --label File /tmp/report.csv
+```
 
 ## Automatic highlighting
 
@@ -116,7 +152,7 @@ notice_close
 
 Use `notice_label LEVEL LABEL MESSAGE [ROLE VALUE]...` for one custom label.
 Pass a message followed by pairs of role and value. The roles are `text`,
-`date`, `time`, `detail`, `ref` and `path`. Use `notice_available` to check
+`date`, `time`, `detail`, `ref`, `path`, `primary` and `secondary`. Use `notice_available` to check
 for the executable. Starting the coprocess changes `$!`. Save any background
 job's PID with `job=$!` before logging and use `wait "$job"`. Call
 `notice_close` before a bare `wait`, which also waits for the renderer.
@@ -135,7 +171,7 @@ notice.ok("Saved ", notice.detail(12), " rows")
 ```
 
 Put the extracted directory on `sys.path` when running from elsewhere.
-Pass ordinary arguments or values marked with the five role functions.
+Pass ordinary arguments or values marked with the role functions.
 Use `notice.available()` to check for the executable. Threads share one
 renderer. Forked processes start their own.
 
@@ -155,6 +191,9 @@ next message. Command flags take precedence over the environment.
 | `CLI_NOTICE_COLOR` | `--color` | auto, always, never | auto |
 | `CLI_NOTICE_DEBUG` | `--debug` | 1 enables debug messages | 0 |
 | `CLI_NOTICE_PADDING` | `--padding` | left,right columns, each 0 to 255 | 1,1 |
+| `CLI_NOTICE_LABEL_WIDTH` | `--label-width` | minimum label width in columns, 0 to 128 | 0 |
+| `CLI_NOTICE_BOLD_LABELS` | `--bold-labels` | 1 makes line labels bold | 0 |
+| `CLI_NOTICE_LABEL_ROLES` | `--label-roles` | comma-separated label=role pairs | none |
 | `CLI_NOTICE_NO_COLON` | `--no-colon` | 1 omits the label colon | 0 |
 | `CLI_NOTICE_NO_HIGHLIGHT` | `--no-highlight` | 1 disables automatic value and divider highlighting | 0 |
 | `CLI_NOTICE_NO_FILL` | `--no-fill` | 1 stops bar and block backgrounds at the text | 0 |
@@ -171,6 +210,7 @@ on stdin in this order.
 
 1. Lowercase level, optionally followed in the same field by `:` and a label
    (for example `info:Working`). Only the first colon separates the level from the label.
+   For an unprefixed line send `text`, `muted` or `heading` without a label.
    Next send the terminal flag (`1` if current stderr is a terminal, `0` otherwise).
 2. Initial plain text, which may be empty.
 3. Zero or more role and value pairs, followed by an empty role.
