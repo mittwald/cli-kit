@@ -145,6 +145,9 @@ func (l *list) renderRowWith(position, n int, widths []int) string {
 		write(columnGap, "")
 		write(item.Action, actionStyle)
 	}
+	if strong && l.color && l.selectionBG != "" {
+		return withBackground(b.String(), l.selectionBG)
+	}
 	if !highlight {
 		return b.String()
 	}

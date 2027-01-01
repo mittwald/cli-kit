@@ -181,7 +181,17 @@ func (h *Headless) ANSILines(color bool) []string {
 		var line, run strings.Builder
 		var style theme.Style
 		flush := func() {
-			line.WriteString(attributes(style, color).Paint(run.String()))
+			if run.Len() == 0 {
+				return
+			}
+			s := attributes(style, color)
+			if s != "" {
+				writeSGR(&line, string(s))
+			}
+			line.WriteString(run.String())
+			if s != "" {
+				line.WriteString(theme.Reset)
+			}
 			run.Reset()
 		}
 		for x := range h.buf.w {

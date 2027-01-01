@@ -43,6 +43,7 @@ func newTUICommand() *cobra.Command {
 				return fmt.Errorf("--bubbles %q is not one of %v", bubbles, tui.BubbleShapeNames())
 			}
 			app := newTicketApp(progress == "top", shape, opts...)
+			bindTheme(app, &s)
 			err := app.Run()
 			if errors.Is(err, tui.ErrNotATerminal) {
 				fmt.Fprintln(os.Stderr, "demo: tui needs a terminal")
@@ -53,7 +54,7 @@ func newTUICommand() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&mouse, "mouse", false, "take clicks and the wheel")
 	cmd.Flags().BoolVar(&altScreen, "alt-screen", false, "draw on the alternate screen and leave nothing behind, not on the main screen")
-	cmd.Flags().StringVar(&scheme, "theme", string(theme.SchemeNexus), "the color scheme: default, muted, deep, pastel or nexus")
+	demoThemeFlag(cmd, &scheme)
 	cmd.Flags().StringVar(&bubbles, "bubbles", "filled", "the shape of the speech bubbles: filled, ruled or above (b cycles them)")
 	cmd.Flags().StringVar(&progress, "progress", "bottom", "where the progress bar covers the list while it loads: top or bottom")
 	return cmd

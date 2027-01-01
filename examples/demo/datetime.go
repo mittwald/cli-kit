@@ -31,7 +31,7 @@ func newDateTimeCommand() *cobra.Command {
 		Use:   "datetime",
 		Short: "Edit dates, times and ranges with calendar dropdowns (needs a terminal)",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			options.hint = hint
 			options.showExamples = !hideExamples && examples == "true"
 			// Keep the original --examples=TEXT shorthand for a custom hint.
@@ -54,7 +54,7 @@ func newDateTimeCommand() *cobra.Command {
 			}
 			if rangeMode != "" {
 				opts := pick.DateTimeRangeOptions{
-					Format: format, Calendar: pick.CalendarTwoMonths, Scheme: scheme,
+					Format: format, Calendar: pick.CalendarTwoMonths, ThemeCycle: &scheme,
 					Holidays: holidays, ShowDayCounts: !options.hideCounts, AllowDayCountToggle: true,
 					ReadOnly: options.readOnly, TypeToEdit: true,
 					ShowExamples: options.showExamples, Hint: options.hint, AllowExampleToggle: true,
@@ -70,24 +70,21 @@ func newDateTimeCommand() *cobra.Command {
 				default:
 					return fmt.Errorf("invalid --range %q, use date, time or datetime", rangeMode)
 				}
-				start, end, err := pick.DateTimeRange(os.Stdin, os.Stderr, opts)
-				if err != nil {
-					return datePromptError(err)
-				}
-				fmt.Printf("%s..%s\n", start.Format(layout), end.Format(layout))
-				return nil
+				return runResultDemo(cmd, &scheme, func() (string, error) {
+					start, end, err := pick.DateTimeRange(os.Stdin, os.Stderr, opts)
+					return start.Format(layout) + ".." + end.Format(layout), err
+				})
 			}
 			if inline {
-				t, err := pick.DateTime(os.Stdin, os.Stderr, pick.DateTimeOptions{
-					Prompt: "When?", Format: format, Calendar: pick.CalendarTwoMonths, Scheme: scheme,
+				opts := pick.DateTimeOptions{
+					Prompt: "When?", Format: format, Calendar: pick.CalendarTwoMonths, ThemeCycle: &scheme,
 					Holidays: holidays, ReadOnly: options.readOnly, TypeToEdit: true,
 					ShowExamples: options.showExamples, Hint: options.hint, AllowExampleToggle: true,
-				})
-				if err != nil {
-					return datePromptError(err)
 				}
-				fmt.Println(t.Format(time.RFC3339))
-				return nil
+				return runResultDemo(cmd, &scheme, func() (string, error) {
+					t, err := pick.DateTime(os.Stdin, os.Stderr, opts)
+					return t.Format(time.RFC3339), err
+				})
 			}
 			app := newDateTimeApp(time.Now().Truncate(time.Minute), options, format, scheme, holidays...)
 			err = app.Run()
@@ -107,7 +104,7 @@ func newDateTimeCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&inline, "inline", false, "prompt in place and print the chosen timestamp")
 	cmd.Flags().StringVar(&rangeMode, "range", "", "prompt inline for a range (date, time or datetime)")
 	cmd.Flags().StringVar(&holidayFile, "holidays", "", "bank holiday file (.ics all-day events or one YYYY-MM-DD per line)")
-	cmd.Flags().StringVar(&schemeName, "theme", string(theme.SchemeNexus), "initial theme (default, muted, deep, pastel or nexus)")
+	demoThemeFlag(cmd, &schemeName)
 	cmd.Flags().StringVar(&dateFormat, "date-format", string(tui.DateISO), "numeric date format (YYYY-MM-DD, DD.MM.YYYY or MM/DD/YYYY)")
 	return cmd
 }
@@ -138,14 +135,6 @@ func readHolidays(path string) ([]time.Time, error) {
 		dates = append(dates, day)
 	}
 	return dates, scanner.Err()
-}
-
-func datePromptError(err error) error {
-	if errors.Is(err, pick.ErrNotATerminal) {
-		fmt.Fprintln(os.Stderr, "demo: datetime needs a terminal")
-		return nil
-	}
-	return ignoreAbort(err)
 }
 
 type dateField interface {
@@ -320,12 +309,7 @@ func newDateTimeApp(now time.Time, options dateDemoOptions, format tui.DateForma
 		tui.Fit(tui.NewLegend()), tui.Fit(status),
 	)
 	app = tui.New(root, tui.WithScheme(scheme), tui.WithMouse(), tui.WithAlternateScreen())
-	cycleTheme := app.Keymap().Bind("theme", func() {
-		if app.Theme() != tui.PlainTheme {
-			scheme = theme.Schemes[(slices.Index(theme.Schemes, scheme)+1)%len(theme.Schemes)]
-			tui.WithScheme(scheme)(app)
-		}
-	}, "f4").InGroup("Demo")
+	cycleTheme := bindTheme(app, &scheme)
 	cycleFormat := app.Keymap().Bind("date format", func() {
 		formats := []tui.DateFormat{tui.DateISO, tui.DateDMY, tui.DateMDY}
 		setFormat(formats[(slices.Index(formats, format)+1)%len(formats)])

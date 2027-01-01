@@ -199,6 +199,8 @@ const (
 // TypedNote and RangeUnit, and the names and lines of its Views) are shown
 // as plain single-line text, as the rows are (see Item).
 type Options struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle *theme.Scheme
 	// Title is the question, drawn above the rows. It may hold one %s where
 	// Subject goes.
 	Title string
@@ -478,7 +480,8 @@ func runList(in, out *os.File, opts Options) (*list, error) {
 	_, height := session.size()
 	state := newList(opts, height, session.color)
 	state.theme = session.theme
-	err = session.drive(state, opts.MaxVisible)
+	state.theme.Title = firstStyle(opts.TitleStyle, state.theme.Title)
+	err = session.drive(state, opts.MaxVisible, opts.ThemeCycle)
 	// The list is left narrowed however it ended, since the next list asked
 	// is about the same rows.
 	if opts.Lens != nil {

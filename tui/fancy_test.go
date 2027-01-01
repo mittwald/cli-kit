@@ -120,6 +120,17 @@ func TestThemeOf(t *testing.T) {
 	}
 }
 
+func TestWriteSGRKeepsColorArgumentsTogether(t *testing.T) {
+	const prefix = "1;38;2;38;48;58;48;2;1;2;3;58;5;141"
+	for _, color := range []string{"38;2;1;2;3", "48;5;240", "58;2;38;48;58"} {
+		var out strings.Builder
+		writeSGR(&out, prefix+";"+color)
+		if want := "\x1b[" + prefix + "m\x1b[" + color + "m"; out.String() != want {
+			t.Errorf("got %q, want %q", out.String(), want)
+		}
+	}
+}
+
 func TestTo256(t *testing.T) {
 	saved := trueColor
 	t.Cleanup(func() { trueColor = saved })

@@ -17,7 +17,7 @@ import (
 )
 
 func newBigTextCommand() *cobra.Command {
-	var font, intro, loop string
+	var font, intro, loop, schemeName string
 	var colors []string
 	var opts bigtext.Options
 	var anim bigtext.Animation
@@ -27,6 +27,10 @@ func newBigTextCommand() *cobra.Command {
 		Use:   "bigtext [text...]",
 		Short: "Browse fonts and effects, or pass text to print a heading",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			scheme, ok := theme.ParseScheme(schemeName)
+			if !ok {
+				return fmt.Errorf("invalid --theme %q, choose from %v", schemeName, theme.Schemes)
+			}
 			opts.Font, anim.Intro, anim.Loop = bigtext.Font(font), bigtext.Intro(intro), bigtext.Loop(loop)
 			if !slices.Contains(bigtext.Fonts, opts.Font) {
 				return fmt.Errorf("choose a font from %v", bigtext.Fonts)
@@ -64,7 +68,7 @@ func newBigTextCommand() *cobra.Command {
 				if !cmd.Flags().Changed("loop") {
 					anim.Loop = bigtext.Shine
 				}
-				err := newBigTextApp(text, opts, anim, stops...).Run()
+				err := newBigTextApp(scheme, text, opts, anim, stops...).Run()
 				if !errors.Is(err, tui.ErrNotATerminal) {
 					return err
 				}
@@ -84,6 +88,7 @@ func newBigTextCommand() *cobra.Command {
 			return anim.Play(ctx, cmd.OutOrStdout(), text, opts, face, shadow)
 		},
 	}
+	demoThemeFlag(cmd, &schemeName)
 	flags := cmd.Flags()
 	flags.StringVar(&font, "font", "banner", fmt.Sprint("lettering ", bigtext.Fonts))
 	flags.StringSliceVar(&colors, "colors", nil, "palette of comma-separated hex colors or indices 16–255")
@@ -99,9 +104,8 @@ func newBigTextCommand() *cobra.Command {
 	return cmd
 }
 
-func newBigTextApp(text string, opts bigtext.Options, anim bigtext.Animation, custom ...theme.Style) *tui.App {
+func newBigTextApp(scheme theme.Scheme, text string, opts bigtext.Options, anim bigtext.Animation, custom ...theme.Style) *tui.App {
 	var app *tui.App
-	scheme := theme.SchemeNexus
 	active := true
 	palette := "preset"
 	if anim.HasColors() {
@@ -173,10 +177,7 @@ func newBigTextApp(text string, opts bigtext.Options, anim bigtext.Animation, cu
 	}, "s")
 	keys.Bind("replay", replay, "r")
 	keys.Bind("pause", func() { active = !active; heading.SetActive(active) }, "space")
-	keys.Bind("theme", func() {
-		scheme = theme.Schemes[(slices.Index(theme.Schemes, scheme)+1)%len(theme.Schemes)]
-		tui.WithScheme(scheme)(app)
-	}, "f4")
+	bindTheme(app, &scheme)
 	keys.Bind("quit", app.Quit, "q", "esc")
 	return app
 }

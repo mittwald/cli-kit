@@ -149,3 +149,8 @@ func (l *list) runPendingLoad() {
 		work()()
 	}
 }
+
+// drive exercises a normal prompt without optional theme switching.
+func drive(state screenState, screen *renderer, size func() (int, int), maxVisible int, source input) error {
+	return runPrompt(state, screen, size, maxVisible, source, nil)
+}

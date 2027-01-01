@@ -16,6 +16,8 @@ const (
 
 // AgeOptions configures an inline age in whole seconds.
 type AgeOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle      *theme.Scheme
 	Prompt, Subject string
 	Value           time.Duration
 	// Min and Max are inclusive. Both zero leaves the age unrestricted.
@@ -34,8 +36,8 @@ type AgeOptions struct {
 	Validate             func(time.Duration) error
 }
 
-// Age asks for an elapsed duration such as "2d 3h". It uses the same keys
-// as Number. Enter submits the exact duration, including any hidden units.
+// Age asks for an elapsed duration such as "2d 3h". Tab formats typed
+// text in place. Enter submits the exact duration, including any hidden units.
 func Age(in, out *os.File, opts AgeOptions) (time.Duration, error) {
 	s, err := openTerminal(in, out, true)
 	if err != nil {
@@ -46,7 +48,7 @@ func Age(in, out *os.File, opts AgeOptions) (time.Duration, error) {
 	if err := p.field.ConfigErr(); err != nil {
 		return 0, err
 	}
-	if err := s.drive(p, 0); err != nil {
+	if err := s.drive(p, 0, opts.ThemeCycle); err != nil {
 		return 0, err
 	}
 	return p.field.Value(), nil

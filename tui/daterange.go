@@ -215,12 +215,12 @@ func cutRange(text string, mode DateTimeMode) (string, string, bool) {
 
 // Type or paste a pair into the first field. A clock on its own in the
 // second half then inherits the start date, even for "tomorrow 9am..11am".
-func (r *DateTimeRangeInput) split(text string) bool {
+func (r *DateTimeRangeInput) split(text string, interactive bool) bool {
 	left, right, ok := cutRange(text, r.start.mode)
 	if !ok {
 		return false
 	}
-	t, err := r.start.format.parseDateTime(left, r.start.mode, r.start.ref, r.start.value, false)
+	t, err := r.start.parse(left, r.start.reference(), r.start.value, false)
 	if err != nil {
 		return false
 	}
@@ -230,8 +230,13 @@ func (r *DateTimeRangeInput) split(text string) bool {
 		r.original = &datePair{r.start.value, r.end.value}
 	}
 	r.start.SetValue(t)
-	r.end.SetValue(t)
-	if r.start.app != nil {
+	// An endpoint on a timeline already has its own date and UTC offset.
+	if r.end.timeline == nil {
+		r.end.SetValue(t)
+	} else {
+		r.end.SetValue(r.end.value)
+	}
+	if interactive && r.start.app != nil {
 		r.start.app.Focus(r.end)
 	}
 	r.end.HandlePaste(strings.TrimSpace(right))
@@ -251,7 +256,7 @@ func (r *DateTimeRangeInput) endReference(text string) (time.Time, time.Time, er
 	if m := datedClock.FindStringSubmatch(s); m != nil {
 		day = m[1]
 	}
-	ref, base := r.end.ref, r.end.value
+	ref, base := r.end.reference(), r.end.value
 	if nameIndex(weekdays[:], strings.TrimSuffix(day, ".")) >= 0 {
 		return start, base, err
 	}
@@ -272,17 +277,12 @@ func (r *DateTimeRangeInput) configureCalendar(cal *Calendar, active *DateTimeIn
 	}
 	cal.OnSelect = func(time.Time) {
 		first, last := cal.bounds()
-		active.app.Pop()
 		// Commit together. Keep any nonexistent local clock editable.
 		r.updating = true
 		r.start.setDay(first, start, first.Day())
 		r.end.setDay(last, end, last.Day())
 		r.updating = false
-		active.app.Focus(active)
 		r.changed()
-	}
-	if r.OnCalendarOpen != nil {
-		r.OnCalendarOpen(cal)
 	}
 }
 

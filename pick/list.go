@@ -44,8 +44,10 @@ type list struct {
 	// fields are the searchable parts of every item, lowered once.
 	fields [][]MatchField
 
-	color bool
-	theme theme.Theme
+	color       bool
+	theme       theme.Theme
+	titleStyle  theme.Style
+	selectionBG theme.Style
 	// frame is what the block keeps of the lines around the rows on the
 	// terminal it is drawn on, and visible how many rows that leaves.
 	frame   frame
@@ -142,6 +144,7 @@ func newList(opts Options, height int, color bool) *list {
 		dismissOnBackspace: opts.DismissOnBackspace,
 	}
 	if opts.TitleStyle != "" {
+		l.titleStyle = opts.TitleStyle
 		l.theme.Title = opts.TitleStyle
 	}
 	l.scoped = opts.scoped()

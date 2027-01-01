@@ -24,8 +24,13 @@ import (
 const (
 	enterScreen = "\x1b[?1049h" + enterMain
 	leaveScreen = leaveMain + "\x1b[?1049l"
-	enterMain   = "\x1b[?25l\x1b[?2004h"
-	leaveMain   = "\x1b[?2004l\x1b[0m\x1b[?25h"
+	enterMain   = "\x1b[?25l\x1b[?2004h" + keyboardOn
+	leaveMain   = keyboardOff + "\x1b[?2004l\x1b[0m\x1b[?25h"
+	// Request distinct reports for keys such as Ctrl-Tab. Use xterm's
+	// modifyOtherKeys and push kitty's disambiguation flag on the active
+	// screen. Pop it before leaving that screen and reset modifyOtherKeys.
+	keyboardOn  = "\x1b[>4;2m\x1b[>1u"
+	keyboardOff = "\x1b[<u\x1b[>4m"
 	mouseOn     = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
 	mouseOff    = "\x1b[?1006l\x1b[?1002l\x1b[?1000l"
 )

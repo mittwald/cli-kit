@@ -452,7 +452,7 @@ type Button struct {
 	label    string
 	disabled bool
 	keymap   *Keymap
-	// app is the application the button was last drawn in, which moves
+	// app is the application the button belongs to, which moves
 	// the focus for the arrow keys.
 	app *App
 	// style is the solid color of the button, the theme's badges where
@@ -515,9 +515,11 @@ func (b *Button) HandleMouse(m Mouse) bool {
 	return false
 }
 
+// Attach connects the Button to the application before keyboard input.
+func (b *Button) Attach(a *App) { b.app = a }
+
 // Draw draws the button.
 func (b *Button) Draw(c Canvas) {
-	b.app = c.App()
 	th := c.Theme()
 	style := th.BadgeBlurred
 	switch {
@@ -610,9 +612,11 @@ func (s *Select) HandleMouse(m Mouse) bool {
 	return false
 }
 
+// Attach connects the Select to the application before keyboard input.
+func (s *Select) Attach(a *App) { s.app = a }
+
 // Draw draws the option shown and an arrow.
 func (s *Select) Draw(c Canvas) {
-	s.app = c.App()
 	th := c.Theme()
 	style := th.Field
 	if c.Focused(s) {

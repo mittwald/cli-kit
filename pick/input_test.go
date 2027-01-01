@@ -440,3 +440,54 @@ func TestEditorLaysOutALongValue(t *testing.T) {
 		t.Errorf("laying out %d runes three times took %v", runes, elapsed)
 	}
 }
+
+func TestExpandedTextPrompt(t *testing.T) {
+	for keys, want := range map[string]string{
+		"email address\r":  "email address",
+		"\r team\r":        "Atlas team",
+		"\x1bOQ\x1b[B\r\r": "Orion",
+	} {
+		p := newTextPrompt(InputOptions{
+			Prompt: "Project", Hint: "Choose or type", Value: "Atlas",
+			Presets: []string{"Atlas", "Orion"}, ReadOnly: true, TypeToEdit: true,
+		}, painter{theme: th})
+		var out strings.Builder
+		input := &scriptedInput{chunks: [][]byte{[]byte(keys)}}
+		if err := drive(p, &renderer{w: &out}, fixedSize(80, 16), 0, input); err != nil {
+			t.Fatal(err)
+		}
+		if got := p.field.Value(); got != want || !strings.Contains(out.String(), "Choose or type") {
+			t.Fatalf("%q: got %q, want %q\n%s", keys, got, want, out.String())
+		}
+	}
+}
+
+func TestExpandedTextSecret(t *testing.T) {
+	p := newTextPrompt(InputOptions{
+		Prompt: "Password", Hint: "Keep it safe", Value: "private",
+		Secret: true, Presets: []string{"never show"}, ReadOnly: true, TypeToEdit: true,
+	}, painter{theme: th})
+	p.resize(0, 10)
+	p.screen.Type("example")
+	p.screen.Press("f2")
+	got := strings.Join(p.render(60), "\n")
+	if p.app.Layers() != 0 || strings.ContainsAny(got, "•▾") || strings.Contains(got, "example") || !strings.Contains(got, "Keep it safe") {
+		t.Fatal(got)
+	}
+	if p.apply(key{kind: keyBack}) != actionNone || p.field.Value() != "private" || p.apply(key{kind: keyBack}) != actionBack {
+		t.Fatal("Esc should first undo, then cancel")
+	}
+}
+
+func TestExpandedTextPresetNormalization(t *testing.T) {
+	for _, raw := range []string{"Atlas\rBeacon", "Atlas\tBeacon"} {
+		presets := []string{raw}
+		p := newTextPrompt(InputOptions{Value: raw, Presets: presets}, painter{theme: th})
+		want := p.field.Value()
+		p.field.SetValue("before")
+		p.screen.Press("f2", "enter")
+		if got := p.field.Value(); got != want || presets[0] != raw {
+			t.Errorf("preset %q: selected %q, want %q, caller slice %q", raw, got, want, presets)
+		}
+	}
+}

@@ -15,6 +15,8 @@ type datePair struct {
 type dateEditSession struct {
 	active bool
 	datePair
+	// Punches before this preview, including periods edited later.
+	punches []punchSnapshot
 }
 
 // SetReadOnly keeps the field focusable, requiring Enter, e or i before
@@ -27,7 +29,11 @@ func (d *DateTimeInput) SetReadOnly(on bool) *DateTimeInput {
 	} else if on != (d.session != nil) {
 		d.session = nil
 		if on {
-			d.finishText()
+			if d.timeline != nil {
+				d.resetPeriod()
+			} else {
+				d.finishText()
+			}
 			d.session = &dateEditSession{}
 		}
 	}
@@ -42,7 +48,9 @@ func (r *DateTimeRangeInput) SetReadOnly(on bool) *DateTimeRangeInput {
 	}
 	var session *dateEditSession
 	if on {
-		if r.original != nil && r.Err() != nil {
+		if r.start.timeline != nil {
+			r.start.resetPeriod()
+		} else if r.original != nil && r.Err() != nil {
 			r.SetValue(r.original.first, r.original.last)
 		}
 		r.start.finishText()
@@ -83,13 +91,19 @@ func (d *DateTimeInput) beginEdit() {
 	if !d.ReadOnly() {
 		return
 	}
-	s := d.session
-	s.active = true
+	// Give each edit its own identity so an old calendar cannot apply
+	// a selection to a later edit of the same field.
+	s := &dateEditSession{active: true}
 	d.pendingI = false
 	if d.span == nil {
+		d.session = s
 		s.first = d.value
 	} else {
+		d.span.start.session, d.span.end.session = s, s
 		s.first, s.last = d.span.start.value, d.span.end.value
+	}
+	if d.timeline != nil {
+		s.punches = d.timeline.snapshotPunches()
 	}
 }
 
@@ -116,10 +130,15 @@ func (d *DateTimeInput) saveEdit() bool {
 		d.finishText()
 	}
 	d.session.active = false
+	d.session.punches = nil
 	return true
 }
 
 func (d *DateTimeInput) cancelEdit() {
+	if d.timeline != nil {
+		d.cancelPunch()
+		return
+	}
 	s := d.session
 	s.active = false
 	if d.span != nil {

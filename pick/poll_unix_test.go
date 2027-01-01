@@ -24,14 +24,17 @@ func TestFileInputGraceJoinsSplitEscape(t *testing.T) {
 	defer w.Close()
 	in := newFileInput(r)
 	defer in.close()
-	go func() {
-		_, _ = w.Write([]byte{0x1b})
-		time.Sleep(10 * time.Millisecond)
-		_, _ = w.Write([]byte("[B"))
-	}()
+	if _, err := w.Write([]byte{0x1b}); err != nil {
+		t.Fatal(err)
+	}
 	first, err := in.read()
 	if err != nil || string(first) != "\x1b" {
 		t.Fatalf("read = %q, %v", first, err)
+	}
+	// Write the rest only after read returns. A pipe can combine both
+	// writes if the reader is slow to run, even with a delay between them.
+	if _, err := w.Write([]byte("[B")); err != nil {
+		t.Fatal(err)
 	}
 	if got := string(in.grace()); got != "[B" {
 		t.Errorf("grace = %q, want the rest of the sequence", got)

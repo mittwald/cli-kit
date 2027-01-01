@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -63,5 +64,35 @@ func TestAgeColorsPreserveText(t *testing.T) {
 	h.Press("left")
 	if x, y := h.Cursor(); x != 5 || y != 0 || h.Screen() != " 5m 5s" {
 		t.Errorf("scrolled text %q, cursor %d,%d", h.Screen(), x, y)
+	}
+}
+
+func TestAgePresetStyleSequences(t *testing.T) {
+	saved := trueColor
+	t.Cleanup(func() { trueColor = saved })
+	trueColor = func() bool { return true }
+
+	th := Schemes[theme.SchemePastel].Dark
+	field := NewAgeInput(dayDuration).SetPresets(dayDuration, 7*dayDuration)
+	h := NewHeadless(New(VBox(Fit(field)), WithTheme(th)), 44, 5)
+	h.Press("f2")
+	unit := h.buf.at(2, 1)
+	if unit.text != "d" || background(unit.style) != background(th.Cursor) {
+		t.Fatal(h.Screen())
+	}
+	sgr := regexp.MustCompile(`\x1b\[([0-9;]*)m`)
+	for name, out := range map[string]string{
+		"inline": h.ANSILines(true)[1],
+		"full":   h.buf.diff(nil, true),
+	} {
+		for _, match := range sgr.FindAllStringSubmatch(out, -1) {
+			if n := strings.Count(match[1], ";") + 1; n > 16 {
+				t.Fatalf("%s emitted %d SGR parameters in one sequence: %q", name, n, match[0])
+			}
+		}
+		// Adjacent sequences should still set exactly the cell's original style.
+		if !strings.Contains(strings.ReplaceAll(out, "m\x1b[", ";"), string(unit.style)+"md") {
+			t.Fatalf("%s lost unit style: %q", name, out)
+		}
 	}
 }

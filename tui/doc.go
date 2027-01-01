@@ -47,10 +47,11 @@
 //     value); any widget that is [Animated] keeps the screen redrawing,
 //     until [WithIdlePause] lets the application rest
 //   - Input: [Input], [NumberInput], [AgeInput], [DateTimeInput], [DateTimeRangeInput], [Calendar],
-//     [TextArea], [Toggle] (checkbox or switch),
+//     [Timeline] (punches or editable periods), [TextArea], [Toggle] (checkbox or switch),
 //     [RadioGroup], [CheckList], [Select], [Button], [Form]
-//   - Choosing: [List] (a list or a table, with a filter, marks, cells of
-//     several styles and pages loaded on demand)
+//   - Choosing: [List] (a list or table with filtering, marks, row ranges
+//     and pages loaded on demand), [NewSelectOrType] and [NewSelectManyOrType]
+//     (choose existing options or supply custom values)
 //   - Layers: [Dialog], [App.Push], [App.Confirm], [App.Prompt],
 //     [App.Choose], [App.Menu], [App.EditText]
 //   - Chrome: [NewTitleBar], [Legend], [StatusBar], the help on "?", a

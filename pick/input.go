@@ -8,16 +8,19 @@ import (
 
 	"github.com/mittwald/cli-kit/term"
 	"github.com/mittwald/cli-kit/theme"
+	"github.com/mittwald/cli-kit/tui"
 )
 
-// InputOptions configures one text prompt. The prompt is a single line with
-// the terminal's own cursor in the text, so it reads like any other prompt a
-// terminal puts up.
+// InputOptions configures one text prompt. By default it uses one line
+// with the terminal's own cursor. Hints, presets and read-only editing
+// place the prompt above a field with a key legend.
 //
 // Prompt, Subject and Value are shown as plain single-line text: escape
 // sequences and control characters in them are dropped, and a line break or
 // a tab becomes a space.
 type InputOptions struct {
+	// ThemeCycle enables F4 and stores the current scheme across prompts.
+	ThemeCycle *theme.Scheme
 	// Prompt is written in front of the value, with one %s where Subject
 	// goes, such as "Name for %s: ". Anything more to say belongs on a line
 	// the caller prints before the prompt, which stays on screen when the
@@ -32,6 +35,16 @@ type InputOptions struct {
 	Value string
 	// Secret draws nothing for what is typed, the way a password prompt does.
 	Secret bool
+	// Hint appears below the field.
+	Hint string
+	// Presets offers suggested values on F2. Secret prompts ignore presets.
+	Presets []string
+	// ReadOnly locks the field until Enter, e, i or F2 starts editing.
+	ReadOnly bool
+	// TypeToEdit lets typing replace a locked value, including initial e and i.
+	TypeToEdit bool
+	// Scheme selects the theme of the expanded field.
+	Scheme theme.Scheme
 }
 
 // Input draws a one-line text field and returns what was typed. The field
@@ -46,18 +59,39 @@ type InputOptions struct {
 // is one step. A value longer than the line scrolls with the caret, an
 // ellipsis standing where text is out of sight.
 func Input(in, out *os.File, opts InputOptions) (string, error) {
-	session, err := openTerminal(in, out, false)
+	expanded := opts.ReadOnly || opts.Hint != "" || !opts.Secret && len(opts.Presets) > 0
+	session, err := openTerminal(in, out, expanded)
 	if err != nil {
 		return "", err
 	}
 	defer session.close()
 
+	if expanded {
+		p := newTextPrompt(opts, painter{color: session.color, theme: session.theme})
+		if err := session.drive(p, 0, opts.ThemeCycle); err != nil {
+			return "", err
+		}
+		return p.field.Value(), nil
+	}
 	state := newEditor(opts, session.color)
 	state.theme = session.theme
-	if err := session.drive(state, 0); err != nil {
+	if err := session.drive(state, 0, opts.ThemeCycle); err != nil {
 		return "", err
 	}
 	return state.answer(), nil
+}
+
+func newTextPrompt(opts InputOptions, paint painter) *stepPrompt[*tui.Input] {
+	if opts.Secret {
+		opts.Presets = nil
+	}
+	field := tui.NewInput().SetSecret(opts.Secret).SetHint(opts.Hint).SetPresets(plainLines(opts.Presets)...).
+		SetReadOnly(opts.ReadOnly).SetTypeToEdit(opts.TypeToEdit)
+	field.SetValue(plainLine(opts.Value))
+	p := newStepPrompt(field, paint, opts.Scheme, opts.Prompt, opts.Subject, "", len(opts.Presets), opts.TypeToEdit)
+	p.text, p.secret = true, opts.Secret
+	field.OnSubmit = func(string) { p.submitted = true }
+	return p
 }
 
 // editor is the state of the one-line text field. Like the list it is pure,

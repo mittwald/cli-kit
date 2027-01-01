@@ -129,7 +129,7 @@ func newSpinnersCommand() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&schemeName, "theme", string(theme.SchemeNexus), "initial color scheme")
+	demoThemeFlag(cmd, &schemeName)
 	cmd.Flags().StringVar(&inline, "inline", "", "show one inline spinner: dots, orbit, bars, wave, bounce, scan, squares, slants, arrows")
 	cmd.Flags().StringVar(&name, "preset", string(spinner.Themed), "colors: theme, mono, plain, rainbow, police, aurora, fire")
 	cmd.Flags().StringSliceVar(&colors, "colors", nil, "one color or comma-separated colors, overriding the preset")
@@ -237,10 +237,7 @@ func newSpinnersApp(scheme theme.Scheme, title string, settings spinnerSettings)
 			w.SetInterval(settings.configure(animations[i].animation).Interval())
 		}
 	}, "s")
-	keys.Bind("theme", func() {
-		scheme = theme.Schemes[(slices.Index(theme.Schemes, scheme)+1)%len(theme.Schemes)]
-		tui.WithScheme(scheme)(app)
-	}, "f4")
+	bindTheme(app, &scheme)
 	keys.Bind("font", func() {
 		font = (font + 1) % len(bigtext.Fonts)
 		heading.SetFont(bigtext.Fonts[font])
